@@ -61,7 +61,13 @@
                 </div>
                 <p class="waitlist-status" role="status" aria-live="polite"></p>
               </form>
-              <a class="btn btn-secondary" href="#self-hosted">Self-host with Docker</a>
+              <div class="hero-secondary-actions">
+                <a class="btn btn-secondary" href="#walkthrough">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5L8 5.5z"/></svg>
+                  <span>Watch 60s walkthrough</span>
+                </a>
+                <a class="btn btn-secondary" href="#self-hosted">Self-host with Docker</a>
+              </div>
             </div>
             <ul class="hero-facts" aria-label="Key product facts">
               <li>
@@ -88,6 +94,87 @@
           <img class="showcase-mac" src="/assets/showcase-mac.png" alt="Lumetto on macOS in the Brass dark theme showing calendars, quick capture, and the tasks sidebar" width="1920" height="1200">
           <img class="showcase-ios" src="/assets/showcase-ios.png" alt="Lumetto on iPhone in the Paper light theme showing the 3-day calendar" width="900" height="1840">
         </div>
+      </div>
+    </section>
+
+    <section class="band" id="walkthrough" aria-labelledby="walkthrough-heading">
+      <div class="wrap">
+        <div class="band-heading">
+          <h2 id="walkthrough-heading">See Lumetto in 60 seconds.</h2>
+          <p>A guided walkthrough of the unified desk, Paper / Brass / Midnight themes, Busy Mirroring, Organize my day, Obsidian prep notes, and Made for iPhone Duo &mdash; with live captions.</p>
+        </div>
+
+        <div class="desk-plate walkthrough-plate" id="walkthrough-player" data-captions="on" data-started="false">
+          <div class="plate-head">
+            <span>60-Second Walkthrough &middot; 1080p</span>
+            <div class="walkthrough-head-controls">
+              <button type="button" class="cc-toggle" id="walkthrough-cc-toggle" aria-pressed="true" aria-controls="walkthrough-caption-bar">CC: On</button>
+              <span class="plate-head-meta tabular" id="walkthrough-time">0:00 / 1:00</span>
+            </div>
+          </div>
+
+          <div class="walkthrough-stage">
+            <video id="walkthrough-video" class="walkthrough-video" controls playsinline preload="metadata" poster="/assets/walkthrough-poster.jpg" width="1920" height="1080">
+              <source src="/assets/walkthrough.mp4" type="video/mp4">
+              <track kind="captions" src="/assets/walkthrough-en.vtt" srclang="en" label="English">
+              <p>Your browser does not support embedded MP4 video. <a href="/assets/walkthrough.mp4">Download the 60-second walkthrough (MP4)</a>.</p>
+            </video>
+            <button type="button" class="walkthrough-play-overlay" id="walkthrough-play-btn" aria-label="Play 60-second Lumetto walkthrough video">
+              <span class="walkthrough-play-badge">
+                <span class="walkthrough-play-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5L8 5.5z"/></svg>
+                </span>
+                <span>Play 60s walkthrough</span>
+              </span>
+            </button>
+          </div>
+
+          <div class="walkthrough-caption-bar" id="walkthrough-caption-bar">
+            <span class="cc-badge" aria-hidden="true">CC</span>
+            <p class="walkthrough-caption-text" id="walkthrough-caption-text" aria-live="polite">Calendar, Apple Reminders, Trello &amp; Markdown notes &mdash; on one calm desk.</p>
+          </div>
+
+          <div class="walkthrough-chapters" role="group" aria-label="Walkthrough chapters">
+            <button type="button" class="chapter-btn" data-seek="0" aria-current="true">
+              <span class="chapter-time tabular">0:00</span>
+              <span class="chapter-label">Overview</span>
+            </button>
+            <button type="button" class="chapter-btn" data-seek="13.8">
+              <span class="chapter-time tabular">0:14</span>
+              <span class="chapter-label">Themes</span>
+            </button>
+            <button type="button" class="chapter-btn" data-seek="20">
+              <span class="chapter-time tabular">0:20</span>
+              <span class="chapter-label">Busy Mirroring</span>
+            </button>
+            <button type="button" class="chapter-btn" data-seek="33">
+              <span class="chapter-time tabular">0:33</span>
+              <span class="chapter-label">Organize my day</span>
+            </button>
+            <button type="button" class="chapter-btn" data-seek="39.5">
+              <span class="chapter-time tabular">0:40</span>
+              <span class="chapter-label">Obsidian &amp; AI</span>
+            </button>
+            <button type="button" class="chapter-btn" data-seek="46">
+              <span class="chapter-time tabular">0:46</span>
+              <span class="chapter-label">iPhone Duo &amp; Docker</span>
+            </button>
+          </div>
+        </div>
+
+        <details class="walkthrough-transcript">
+          <summary>Read full transcript (60s)</summary>
+          <ol class="transcript-list">
+            <li><span class="transcript-time tabular">0:00</span><span><em>[Warm ambient Rhodes piano]</em> Calendar, Apple Reminders, Trello &amp; Markdown notes &mdash; on one calm desk.</span></li>
+            <li><span class="transcript-time tabular">0:08</span><span>Free core forever &middot; Reads calendars &amp; reminders directly via EventKit, with private iCloud sync and zero Lumetto servers.</span></li>
+            <li><span class="transcript-time tabular">0:14</span><span>Three high-contrast lighting themes &middot; Paper, Brass, and Midnight.</span></li>
+            <li><span class="transcript-time tabular">0:20</span><span>Busy Mirroring (Pro) &middot; Block work hours as plain &ldquo;Busy&rdquo; &mdash; titles, locations, and notes never cross accounts.</span></li>
+            <li><span class="transcript-time tabular">0:33</span><span>Organize my day (Pro) &middot; Splits long tasks into open calendar gaps for your approval before anything is scheduled.</span></li>
+            <li><span class="transcript-time tabular">0:40</span><span>Markdown / Obsidian Vault (Pro) &middot; Non-destructive meeting prep notes with Apple Intelligence, OpenAI, Anthropic, or local Ollama.</span></li>
+            <li><span class="transcript-time tabular">0:46</span><span>Made for iPhone Duo &middot; Zero telemetry &middot; Plus a 100% free MIT self-hosted Docker edition.</span></li>
+            <li><span class="transcript-time tabular">0:55</span><span>Free core forever &middot; Universal Purchase across iPhone, iPad, and Mac &middot; lumetto.dev</span></li>
+          </ol>
+        </details>
       </div>
     </section>
 

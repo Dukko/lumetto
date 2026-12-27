@@ -240,8 +240,145 @@
     }
   }
 
+  function formatTimecode(sec) {
+    var total = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
+    var mins = Math.floor(total / 60);
+    var rem = total % 60;
+    return mins + ":" + (rem < 10 ? "0" + rem : String(rem));
+  }
+
+  function initWalkthroughPlayer() {
+    var player = document.getElementById("walkthrough-player");
+    var video = document.getElementById("walkthrough-video");
+    var playBtn = document.getElementById("walkthrough-play-btn");
+    var ccToggle = document.getElementById("walkthrough-cc-toggle");
+    var captionEl = document.getElementById("walkthrough-caption-text");
+    var timeEl = document.getElementById("walkthrough-time");
+    if (!player || !video || !captionEl || !timeEl) return;
+
+    var FALLBACK_CUES = [
+      { start: 0.0, end: 8.0, text: "[Warm ambient Rhodes piano] Calendar, Apple Reminders, Trello & Markdown notes \u2014 on one calm desk." },
+      { start: 8.0, end: 13.8, text: "Free core forever \u00b7 Reads calendars & reminders directly via EventKit, with private iCloud sync and zero Lumetto servers." },
+      { start: 13.8, end: 20.0, text: "Three high-contrast lighting themes \u00b7 Paper, Brass, and Midnight." },
+      { start: 20.0, end: 33.0, text: 'Busy Mirroring (Pro) \u00b7 Block work hours as plain "Busy" \u2014 titles, locations, and notes never cross accounts.' },
+      { start: 33.0, end: 39.5, text: "Organize my day (Pro) \u00b7 Splits long tasks into open calendar gaps for your approval before anything is scheduled." },
+      { start: 39.5, end: 46.0, text: "Markdown / Obsidian Vault (Pro) \u00b7 Non-destructive meeting prep notes with Apple Intelligence, OpenAI, Anthropic, or local Ollama." },
+      { start: 46.0, end: 55.0, text: "Made for iPhone Duo \u00b7 Zero telemetry \u00b7 Plus a 100% free MIT self-hosted Docker edition." },
+      { start: 55.0, end: 60.5, text: "Free core forever \u00b7 Universal Purchase across iPhone, iPad, and Mac \u00b7 lumetto.dev" }
+    ];
+
+    var chapters = Array.prototype.slice.call(player.querySelectorAll(".chapter-btn[data-seek]"));
+    var track = video.textTracks && video.textTracks.length ? video.textTracks[0] : null;
+    var captionsOn = true;
+
+    function getCaptionText(currentTime) {
+      if (track && track.activeCues && track.activeCues.length) {
+        var chosen = track.activeCues[track.activeCues.length - 1];
+        for (var c = 0; c < track.activeCues.length; c++) {
+          var candidate = track.activeCues[c];
+          if (currentTime >= candidate.startTime && currentTime < candidate.endTime) {
+            chosen = candidate;
+            break;
+          }
+        }
+        return String(chosen.text || "").replace(/\s*\n\s*/g, " ").trim();
+      }
+      for (var i = 0; i < FALLBACK_CUES.length; i++) {
+        var cue = FALLBACK_CUES[i];
+        if (currentTime >= cue.start && currentTime < cue.end) {
+          return cue.text;
+        }
+      }
+      return FALLBACK_CUES[FALLBACK_CUES.length - 1].text;
+    }
+
+    function updateChapters(currentTime) {
+      if (!chapters.length) return;
+      var activeIdx = 0;
+      for (var i = 0; i < chapters.length; i++) {
+        var start = parseFloat(chapters[i].getAttribute("data-seek") || "0");
+        if (currentTime + 0.05 >= start) {
+          activeIdx = i;
+        }
+      }
+      for (var j = 0; j < chapters.length; j++) {
+        if (j === activeIdx) {
+          chapters[j].setAttribute("aria-current", "true");
+        } else {
+          chapters[j].removeAttribute("aria-current");
+        }
+      }
+    }
+
+    function syncUI() {
+      var now = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+      var dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 60;
+      timeEl.textContent = formatTimecode(now) + " / " + formatTimecode(dur);
+      var text = getCaptionText(now);
+      if (captionEl.textContent !== text) {
+        captionEl.textContent = text;
+      }
+      updateChapters(now);
+    }
+
+    if (track) {
+      // Load WebVTT cues silently without colliding with the video's built-in lower-third pill.
+      track.mode = "hidden";
+      track.addEventListener("cuechange", syncUI);
+    }
+
+    video.addEventListener("loadedmetadata", syncUI);
+    video.addEventListener("timeupdate", syncUI);
+    video.addEventListener("seeked", syncUI);
+    video.addEventListener("play", function () {
+      player.dataset.started = "true";
+    });
+
+    if (playBtn) {
+      playBtn.addEventListener("click", function () {
+        player.dataset.started = "true";
+        video.play().catch(function () {
+          // Autoplay or decoding may require native controls in restricted contexts.
+        });
+      });
+    }
+
+    if (ccToggle) {
+      ccToggle.addEventListener("click", function () {
+        captionsOn = !captionsOn;
+        player.dataset.captions = captionsOn ? "on" : "off";
+        ccToggle.setAttribute("aria-pressed", captionsOn ? "true" : "false");
+        ccToggle.textContent = captionsOn ? "CC: On" : "CC: Off";
+        if (track) {
+          track.mode = captionsOn ? "hidden" : "disabled";
+        }
+      });
+    }
+
+    for (var k = 0; k < chapters.length; k++) {
+      (function (btn) {
+        btn.addEventListener("click", function () {
+          var targetSec = parseFloat(btn.getAttribute("data-seek") || "0");
+          player.dataset.started = "true";
+          try {
+            video.currentTime = targetSec;
+          } catch (e) {
+            // Seek may throw before metadata arrives; wait for loadedmetadata.
+          }
+          timeEl.textContent = formatTimecode(targetSec) + " / " + formatTimecode(Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 60);
+          captionEl.textContent = getCaptionText(targetSec);
+          updateChapters(targetSec);
+          video.play().catch(function () {});
+        });
+      })(chapters[k]);
+    }
+
+    syncUI();
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     initTheme();
+    initWalkthroughPlayer();
     initOrganizeDemo();
     initMirrorDemo();
     initDockerCopy();
