@@ -1,5 +1,10 @@
 services:
   lumetto:
+    # Prebuilt multi-arch image (linux/amd64, linux/arm64) once published publicly on GHCR:
+    #   docker compose pull && docker compose up -d
+    # To build locally from source instead:
+    #   docker compose up -d --build
+    image: ghcr.io/dukko/lumetto:latest
     build: .
     container_name: lumetto
     restart: unless-stopped
