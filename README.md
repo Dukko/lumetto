@@ -24,8 +24,10 @@ A calm, local-first productivity workspace unifying **Calendar**, **Reminders**,
 
 ```bash
 cp .env.example .env
-docker compose up -d
+docker compose pull && docker compose up -d
 ```
+
+This pulls the prebuilt multi-arch image (`ghcr.io/dukko/lumetto:latest` for `linux/amd64` and `linux/arm64`). To build locally from source instead, run `docker compose up -d --build`.
 
 Open `http://localhost:8430`.
 

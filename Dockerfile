@@ -1,5 +1,10 @@
 FROM python:3.12-slim
 
+LABEL org.opencontainers.image.title="Lumetto" \
+      org.opencontainers.image.description="Calm, local-first productivity workspace unifying Calendar, Reminders, Trello, and optional Markdown/Obsidian meeting prep" \
+      org.opencontainers.image.source="https://github.com/Dukko/lumetto" \
+      org.opencontainers.image.licenses="MIT"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     LUMETTO_DATA_DIR=/data

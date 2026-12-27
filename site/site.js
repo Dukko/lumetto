@@ -162,10 +162,89 @@
     document.body.removeChild(ta);
   }
 
+  function initWaitlistForms() {
+    var forms = document.querySelectorAll("[data-waitlist-form]");
+    if (!forms.length) return;
+    var emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+    function bindForm(form) {
+      var input = form.querySelector('input[name="email"]');
+      var hp = form.querySelector('input[name="website"]');
+      var button = form.querySelector('button[type="submit"]');
+      var status = form.querySelector(".waitlist-status");
+      if (!input || !button || !status) return;
+
+      var defaultLabel = button.textContent || "Notify me on launch";
+      var source = form.getAttribute("data-waitlist-source") || "site";
+
+      function setStatus(message, kind) {
+        status.textContent = message || "";
+        status.classList.remove("is-success", "is-error");
+        if (kind) status.classList.add(kind === "success" ? "is-success" : "is-error");
+      }
+
+      form.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var email = (input.value || "").trim().toLowerCase();
+        if (!email || !emailRe.test(email)) {
+          setStatus("Please enter a valid email address.", "error");
+          input.focus();
+          return;
+        }
+
+        button.disabled = true;
+        button.textContent = "Joining\u2026";
+        setStatus("", null);
+
+        fetch("/api/waitlist", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: email,
+            source: source,
+            website: hp ? hp.value : ""
+          })
+        })
+          .then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (data) {
+              return { ok: res.ok, data: data };
+            });
+          })
+          .then(function (result) {
+            if (!result.ok || !result.data || result.data.ok !== true) {
+              var msg = (result.data && result.data.error) || "Could not join right now. Please try again.";
+              setStatus(msg, "error");
+              button.disabled = false;
+              button.textContent = defaultLabel;
+              return;
+            }
+            if (result.data.alreadyRegistered) {
+              setStatus("You\u2019re already on the list \u2014 we\u2019ll email you on launch day.", "success");
+            } else {
+              setStatus("You\u2019re on the list \u2014 one email on launch day.", "success");
+            }
+            input.value = "";
+            button.disabled = false;
+            button.textContent = defaultLabel;
+          })
+          .catch(function () {
+            setStatus("Network error \u2014 please try again in a moment.", "error");
+            button.disabled = false;
+            button.textContent = defaultLabel;
+          });
+      });
+    }
+
+    for (var i = 0; i < forms.length; i++) {
+      bindForm(forms[i]);
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     initTheme();
     initOrganizeDemo();
     initMirrorDemo();
     initDockerCopy();
+    initWaitlistForms();
   });
 })();

@@ -560,6 +560,119 @@ main {
   margin-bottom: 22px;
 }
 
+.hero-actions-waitlist {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+/* Waitlist form (inline D1 signup, zero trackers) */
+.waitlist-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.waitlist-form-hero {
+  width: 100%;
+  max-width: 460px;
+}
+
+.waitlist-form-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.waitlist-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 240px;
+  max-width: 100%;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.2;
+  transition: border-color 150ms var(--ease-lamp), box-shadow 150ms var(--ease-lamp);
+}
+
+.waitlist-input::placeholder {
+  color: var(--text-muted);
+}
+
+.waitlist-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.hero-band .waitlist-input {
+  background: var(--hero-surface);
+  color: var(--hero-text);
+  border-color: var(--hero-border);
+}
+
+.hero-band .waitlist-input::placeholder {
+  color: var(--hero-text-muted);
+}
+
+.hero-band .waitlist-input:focus {
+  border-color: var(--hero-accent);
+  box-shadow: 0 0 0 3px var(--hero-glow);
+}
+
+.waitlist-form .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.waitlist-hp {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.waitlist-status {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  min-height: 1.2em;
+}
+
+.waitlist-status:empty {
+  display: none;
+}
+
+.waitlist-status.is-success {
+  color: var(--personal-ink);
+}
+
+.waitlist-status.is-error {
+  color: var(--work-ink);
+}
+
+.hero-band .waitlist-status {
+  color: var(--hero-text-secondary);
+}
+
+.hero-band .waitlist-status.is-success {
+  color: #a9dfc0;
+}
+
+.hero-band .waitlist-status.is-error {
+  color: #f4b2b2;
+}
+
 .hero-facts {
   list-style: none;
   margin: 0;
@@ -1782,6 +1895,17 @@ th {
 
   .hero-facts {
     grid-template-columns: 1fr;
+  }
+
+  .waitlist-form-row {
+    flex-direction: column;
+  }
+
+  .waitlist-input,
+  .waitlist-form,
+  .waitlist-form .btn,
+  .closing-actions {
+    width: 100%;
   }
 
   .showcase-stage {

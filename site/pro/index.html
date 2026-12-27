@@ -139,8 +139,15 @@
         <div class="closing-bar">
           <p>App Store launch is coming soon. Get one email when Lumetto is ready to download.</p>
           <div class="closing-actions">
-            <!-- Launch day: replace href with your live App Store URL -->
-            <a class="btn btn-primary" href="mailto:support@lumetto.dev?subject=Lumetto%20App%20Store%20Launch%20Notification&amp;body=Please%20let%20me%20know%20when%20Lumetto%20launches%20on%20the%20App%20Store.">Notify me on App Store launch</a>
+            <!-- Launch day: replace waitlist form with your live App Store URL -->
+            <form class="waitlist-form" data-waitlist-form data-waitlist-source="pro" novalidate>
+              <div class="waitlist-form-row">
+                <input class="waitlist-input" type="email" name="email" required autocomplete="email" inputmode="email" placeholder="you@domain.com" aria-label="Email address for App Store launch notification">
+                <input class="waitlist-hp" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+                <button type="submit" class="btn btn-primary">Notify me on launch</button>
+              </div>
+              <p class="waitlist-status" role="status" aria-live="polite"></p>
+            </form>
             <a class="btn btn-secondary" href="/support/#self-hosted">Self-host with Docker</a>
           </div>
         </div>
