@@ -100,6 +100,14 @@ async function handleWaitlist(request, env) {
   const rawSource = typeof data.source === "string" ? data.source.trim().toLowerCase() : "site";
   const source = ALLOWED_SOURCES.has(rawSource) ? rawSource : "site";
 
+  if (!env.WAITLIST_DB) {
+    console.log(JSON.stringify({ event: "waitlist_preview_disabled", source }));
+    return jsonResponse(
+      { ok: false, error: "Waitlist is disabled in preview deployments." },
+      503
+    );
+  }
+
   try {
     const res = await env.WAITLIST_DB.prepare(
       "INSERT OR IGNORE INTO waitlist (email, source) VALUES (?, ?)"
