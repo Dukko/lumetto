@@ -1,0 +1,357 @@
+import AppIntents
+import BackgroundTasks
+import Combine
+import SwiftUI
+
+@main
+struct LumettoApp: App {
+    @StateObject private var store: Store
+    @Environment(\.scenePhase) private var scenePhase
+    private let shared: Store
+    /// Also listed in support/App-Info.plist.
+    private static let refreshTask = "app.lumetto.client.refresh"
+
+    init() {
+        let store = Store()
+        _store = StateObject(wrappedValue: store)
+        shared = store
+        Alerts.shared.openLink = { UIApplication.shared.open($0) }
+        Alerts.shared.attach(store, requestAuthorization: false)
+        // Shortcuts work with the same Store, so there is only ever one queue of waiting changes.
+        AppDependencyManager.shared.add(dependency: store)
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            SceneRoot(store: store)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { Self.askForRefresh() }
+        }
+        // Without push, this is how the phone hears of dismissals and changes while closed. iOS
+        // decides when it runs.
+        .backgroundTask(.appRefresh(Self.refreshTask)) { await refreshInBackground() }
+    }
+
+    private static func askForRefresh() {
+        let request = BGAppRefreshTaskRequest(identifier: refreshTask)
+        request.earliestBeginDate = .now + 15 * 60
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    @MainActor private func refreshInBackground() async {
+        Self.askForRefresh()
+        await shared.refresh()
+        await shared.enableEventKit(requestIfUndetermined: false)
+        await shared.runScheduledMirrorIfEnabled()
+        await Alerts.shared.sync()
+        await LiveMeeting.sync(shared, canStart: false)
+    }
+}
+
+enum Page: Hashable { case today, week, tasks, vault }
+
+/// Everything that can be shown in a sheet.
+enum Route: Identifiable {
+    case event(Event)
+    case reminder(Reminder)
+    case card(Card)
+    case capture(CaptureKind, day: Date?)
+    case mirror
+    case settings
+    case newEvent(Date)
+    case findTime(TaskItem)
+    case plan(PlanRequest)
+    case gotTime
+    case agent
+    case paywall(ProFeature?)
+
+    var id: String {
+        switch self {
+        case .event(let e): "e" + e.key
+        case .reminder(let r): "r" + r.id
+        case .card(let c): "c" + c.id
+        case .capture(let k, _): "new" + k.rawValue
+        case .mirror: "mirror"
+        case .settings: "settings"
+        case .newEvent(let d): "at" + d.ISO8601Format()
+        case .findTime(let t): "time" + t.id
+        case .plan(let request): "plan" + request.title
+        case .gotTime: "gotTime"
+        case .agent: "agent"
+        case .paywall(let f): "paywall:" + (f?.rawValue ?? "all")
+        }
+    }
+
+    init(_ task: TaskItem) {
+        switch task {
+        case .reminder(let r): self = .reminder(r)
+        case .card(let c): self = .card(c)
+        }
+    }
+}
+
+private struct SceneRoot: View {
+    let store: Store
+    @StateObject private var mobile: Mobile
+
+    init(store: Store) {
+        self.store = store
+        _mobile = StateObject(wrappedValue: Mobile(store: store))
+    }
+
+    var body: some View {
+        RootView()
+            .environmentObject(store)
+            .environmentObject(mobile)
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var mobile: Mobile
+    @ObservedObject private var entitlements = EntitlementStore.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.openURL) private var openURL
+    @AppStorage("theme") private var theme = AppTheme.dark
+    @AppStorage(OnboardingState.completedKey) private var onboardingCompleted = OnboardingState.initialCompleted()
+    /// Whether there is another meeting today to show above the tab bar.
+    @State private var hasNext = false
+    private let minute = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
+
+    private var readyToLaunch: Bool { onboardingCompleted || store.isDemoMode }
+
+    private var toastLift: CGFloat {
+        if horizontalSizeClass == .regular { return hasNext ? 76 : 28 }
+        if verticalSizeClass == .compact { return 72 }
+        return 130
+    }
+
+    var body: some View {
+        // Before any child draws. The .id below redraws them all when another theme is picked;
+        // light and dark switch by themselves, leaving sheets and scrolling alone.
+        Palette.current = theme.appPalette
+        return Group {
+            if readyToLaunch {
+                mainTabs
+            } else {
+                OnboardingView(isInitialSetup: true) {
+                    onboardingCompleted = true
+                }
+            }
+        }
+        .id(theme)
+        .sheet(item: $entitlements.paywallFeature) { feature in
+            PaywallSheet(highlightedFeature: feature)
+        }
+        // On the window rather than preferredColorScheme, which leaves an open sheet in the old
+        // look and doesn't go back when the theme returns to Match System.
+        .onChange(of: theme, initial: true) { _, theme in
+            let style: UIUserInterfaceStyle = switch theme.scheme {
+            case .dark: .dark
+            case .light: .light
+            default: .unspecified
+            }
+            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                for window in scene.windows { window.overrideUserInterfaceStyle = style }
+            }
+        }
+        .tint(theme.palette(dark: scheme == .dark).brass)
+    }
+
+    private var mainTabs: some View {
+        nextUp(TabView(selection: $mobile.page) {
+            Tab("Today", systemImage: "calendar.day.timeline.left", value: Page.today) { TodayView() }
+            Tab("Week", systemImage: "calendar", value: Page.week) { WeekView() }
+            Tab("Tasks", systemImage: "checklist", value: Page.tasks) { TasksView() }
+            Tab("Vault", systemImage: "book.closed", value: Page.vault) { VaultTab() }
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        .tabBarMinimizeBehavior(.onScrollDown))
+        .onChange(of: store.data.calendar, initial: true) { checkNext() }
+        .onChange(of: store.hidden) { checkNext() }
+        .onChange(of: store.hiddenLists) { checkNext() }
+        .onChange(of: store.iCloudEvents) { checkNext() }
+        .onChange(of: store.hiddenEvents) { checkNext() }
+        .onChange(of: store.showHidden) { checkNext() }
+        .onReceive(minute) { _ in checkNext() }
+        .sheet(item: $mobile.route) { RouteSheet(route: $0).toastOverlay() }
+        .sheet(isPresented: $store.needsSignIn) {
+            NavigationStack {
+                SignInView {
+                    store.needsSignIn = false
+                    Task { await mobile.reload(force: true) }
+                }
+                .ignoresSafeArea(edges: .bottom)
+                .navigationTitle("Sign in")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { store.needsSignIn = false } }
+                    // The way out when the address or token in Settings is wrong.
+                    if API.credentials.server != nil || API.credentials.token != nil {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("Use usual server") {
+                                API.update { $0 = Credentials() }
+                                store.needsSignIn = false
+                                Task { await mobile.reload(force: true) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .toastOverlay(lift: toastLift)
+        .task {
+            await store.enableEventKit(requestIfUndetermined: false)
+            await Alerts.shared.plan()
+        }
+        .task(id: store.dataMode) { await store.followChanges(requestIfUndetermined: false) }
+        // Widgets and controls.
+        .onOpenURL { if let link = DeepLink($0) { open(link) } }
+        .onReceive(NotificationCenter.default.publisher(for: AppInbox.arrived)) { _ in takeInbox() }
+        .onAppear(perform: takeInbox)
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { checkNext(); Task { await mobile.becameActive() } }
+        }
+    }
+
+    private func takeInbox() {
+        guard let action = AppInbox.pending else { return }
+        AppInbox.pending = nil
+        if action == .capture { open(.capture) }
+    }
+
+    private func open(_ link: DeepLink) {
+        if case .join(let url) = link { return openURL(url) }
+        // Something being written stays on screen.
+        switch mobile.route {
+        case .capture, .newEvent: return
+        default: break
+        }
+        switch link {
+        case .today: mobile.route = nil; mobile.page = .today; mobile.select(.now)
+        case .tasks: mobile.route = nil; mobile.page = .tasks
+        case .capture: mobile.route = .capture(.quick, day: nil)
+        case .day(let date): mobile.route = nil; mobile.page = .today; mobile.select(date)
+        case .event(let key):
+            mobile.page = .today
+            if let event = store.event(key: key) {
+                if let start = event.startDate { mobile.select(start) }
+                mobile.route = .event(event)
+            }
+        case .task(let id):
+            mobile.page = .tasks
+            if let task = mobile.tasks.first(where: { $0.id == id }) { mobile.route = Route(task) }
+        case .join: break
+        }
+    }
+
+    private func checkNext() {
+        hasNext = store.nextMeeting(after: .now) != nil
+        Task { await LiveMeeting.sync(store, canStart: scenePhase == .active) }
+    }
+
+    /// The bar takes no room when there is nothing to put in it (iOS 26.1 and later).
+    @ViewBuilder private func nextUp(_ tabs: some View) -> some View {
+        if #available(iOS 26.1, *) {
+            tabs.tabViewBottomAccessory(isEnabled: hasNext) { NextUp() }
+        } else {
+            tabs.tabViewBottomAccessory { NextUp() }
+        }
+    }
+}
+
+struct RouteSheet: View {
+    let route: Route
+
+    var body: some View {
+        switch route {
+        case .event(let e): EventSheet(event: e)
+        case .reminder(let r): ReminderSheet(reminder: r)
+        case .card(let c): CardSheet(card: c)
+        case .capture(let kind, let day): CaptureSheet(kind: kind, day: day)
+        case .mirror: MirrorSheet()
+        case .settings: SettingsSheet()
+        case .newEvent(let start): CaptureSheet(kind: .event, day: start, at: start)
+        case .findTime(let task): FindTimeSheet(task: task)
+        case .plan(let request): PlanSheet(request: request)
+        case .gotTime: GotTimeSheet()
+        case .agent: AgentSheet()
+        case .paywall(let f): PaywallSheet(highlightedFeature: f)
+        }
+    }
+}
+
+/// The agent, over whatever was on screen. Closing it keeps the conversation.
+struct AgentSheet: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var mobile: Mobile
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var agent = AgentModel.shared
+
+    var body: some View {
+        NavigationStack {
+            AgentView()
+                .background(Color.canvas)
+                .navigationTitle("Agent")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(role: .close) { dismiss() }
+                    }
+                    ToolbarItem(placement: .principal) { AgentModelMenu() }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("New chat", systemImage: "square.and.pencil") { agent.clear() }
+                            .disabled(agent.messages.isEmpty)
+                    }
+                }
+        }
+        .onAppear { agent.day = mobile.day }
+    }
+}
+
+/// The current or next meeting, above the tab bar.
+struct NextUp: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var mobile: Mobile
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let now = context.date
+            if let event = store.nextMeeting(after: now), let start = event.startDate, let end = event.endDate {
+                HStack(spacing: 10) {
+                    Capsule().fill(event.tint).frame(width: 4, height: 28)
+                    Button { mobile.route = .event(event) } label: {
+                        VStack(alignment: .leading, spacing: 0) {
+                            GlyphTitle(title: event.summary ?? "Untitled").font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text(start <= now ? "Now · until \(end.clock)" : "\(start.clock) · in \(countdown(start.timeIntervalSince(now)))")
+                                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if let url = event.meetingURL {
+                        Button("Join") { openURL(url) }.buttonStyle(.borderedProminent).controlSize(.small)
+                    }
+                }
+                .padding(.horizontal, 16)
+            } else {
+                Text(store.data.calendar == nil ? "Loading…" : "No more meetings today")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        // The glass alone lets the list behind show through the words.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.surface)
+    }
+
+    private func countdown(_ seconds: TimeInterval) -> String {
+        let m = max(1, Int(seconds / 60))
+        return m < 60 ? "\(m) min" : "\(m / 60)h \(m % 60)m"
+    }
+}

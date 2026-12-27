@@ -1,0 +1,263 @@
+import SwiftUI
+
+extension AppTheme {
+    /// Nil follows macOS.
+    var appearance: NSAppearance? {
+        switch self {
+        case .dark, .midnight: NSAppearance(named: .darkAqua)
+        case .paper: NSAppearance(named: .aqua)
+        case .system: nil
+        }
+    }
+}
+
+/// Stored settings and what they are before anyone changes them.
+enum Prefs {
+    typealias Number = (key: String, value: Int)
+    static let theme = (key: "theme", value: AppTheme.dark)
+    static let firstHour: Number = ("firstHour", 0)
+    static let lastHour: Number = ("lastHour", 24)
+    static let openHour: Number = ("openHour", 7)
+    static let hourHeight: Number = ("hourHeight", 60)
+
+    static func int(_ setting: Number) -> Int {
+        UserDefaults.standard.object(forKey: setting.key) as? Int ?? setting.value
+    }
+}
+
+private func hourName(_ hour: Int) -> String {
+    let midnight = Calendar.current.startOfDay(for: .now)
+    if hour == 24 { return "Midnight (end of day)" }
+    return Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: midnight)!
+        .formatted(date: .omitted, time: .shortened)
+}
+
+/// Opens Settings on the Connections tab.
+struct ConnectionsButton: View {
+    let title: String
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Button(title, systemImage: "link") {
+            UserDefaults.standard.set("connections", forKey: "settingsTab")
+            openSettings()
+        }
+    }
+}
+
+private enum SettingsTab: String, CaseIterable {
+    // The raw values are stored in "settingsTab".
+    case calendar, lists, appearance, new, alerts, sync, connections
+
+    var title: String { self == .new ? "New Items" : rawValue.capitalized }
+
+    var icon: String {
+        switch self {
+        case .calendar: "calendar"
+        case .lists: "checklist"
+        case .appearance: "paintpalette"
+        case .new: "plus.circle"
+        case .alerts: "bell"
+        case .sync: "arrow.triangle.2.circlepath"
+        case .connections: "link"
+        }
+    }
+}
+
+struct SettingsView: View {
+    @AppStorage("settingsTab") private var tab = SettingsTab.calendar.rawValue
+
+    var body: some View {
+        TabView(selection: $tab) {
+            ForEach(SettingsTab.allCases, id: \.rawValue) { item in
+                Tab(item.title, systemImage: item.icon, value: item.rawValue) { page(item) }
+            }
+        }
+        // Tabs that don't fit go into a ">>" menu that can't be clicked here, so the window
+        // grows with the number of tabs.
+        .frame(width: CGFloat(SettingsTab.allCases.count) * 90)
+    }
+
+    @ViewBuilder private func page(_ item: SettingsTab) -> some View {
+        switch item {
+        case .calendar: CalendarSettings()
+        case .lists: ListSettings()
+        case .appearance: AppearanceSettings()
+        case .new: NewItemSettings()
+        case .alerts: Form { AlertChoices() }.formStyle(.grouped)
+        case .sync: SyncSettings()
+        case .connections: ConnectionsForm().formStyle(.grouped).frame(height: 520)
+        }
+    }
+}
+
+private struct CalendarSettings: View {
+    @EnvironmentObject var store: Store
+    @AppStorage(Prefs.firstHour.key) private var firstHour = Prefs.firstHour.value
+    @AppStorage(Prefs.lastHour.key) private var lastHour = Prefs.lastHour.value
+    @AppStorage(Prefs.openHour.key) private var openHour = Prefs.openHour.value
+
+    var body: some View {
+        Form {
+            Section("Hours shown") {
+                Picker("From", selection: $firstHour) {
+                    ForEach(0..<lastHour, id: \.self) { Text(hourName($0)).tag($0) }
+                }
+                Picker("To", selection: $lastHour) {
+                    ForEach((firstHour + 1)...24, id: \.self) { Text(hourName($0)).tag($0) }
+                }
+                Picker("Scrolled to when opened", selection: $openHour) {
+                    ForEach(0..<24, id: \.self) { Text(hourName($0)).tag($0) }
+                }
+            }
+            Picker("Days shown", selection: Binding(get: { store.dayCount }, set: { store.setDayCount($0) })) {
+                ForEach(1...14, id: \.self) { Text("\($0)").tag($0) }
+            }
+            Toggle("Hide working locations", isOn: $store.hideWorkLocations)
+            Toggle("Show completed tasks", isOn: $store.showDone)
+            #if DEBUG
+            Section {
+                Toggle("Screenshot Demo Mode", isOn: Binding(
+                    get: { store.isDemoMode },
+                    set: { store.setDemoMode($0) }
+                ))
+            } header: {
+                Text("Developer")
+            } footer: {
+                Text("Shows sample calendars, tasks, and vault notes in memory without touching your real data.")
+                    .foregroundStyle(.secondary)
+            }
+            #endif
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct ListSettings: View {
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        Form {
+            if store.isLocalMode {
+                ForEach(store.accountGroups) { group in
+                    Section(group.title) { CalendarChoices(account: group.slug) }
+                }
+            } else {
+                Section("Work calendars") { CalendarChoices(account: "work") }
+                Section("Personal calendars") { CalendarChoices(account: "personal") }
+                Section("iCloud calendars") {
+                    ICloudToggle()
+                    if store.useICloud { CalendarChoices(account: ICloudCalendars.account) }
+                }
+            }
+            Section("Apple Reminders") { ReminderChoices() }
+            Section("Trello") { TrelloChoices() }
+        }
+        .formStyle(.grouped)
+        .frame(height: 480)
+    }
+}
+
+private struct SyncSettings: View {
+    @ObservedObject private var sync = SettingsSync.shared
+    @ObservedObject private var cloud = CloudKitSyncManager.shared
+    @EnvironmentObject var store: Store
+    @StateObject private var confirmSignOut = Box(false)
+
+    var body: some View {
+        Form {
+            if store.isLocalMode {
+                Section("iCloud Private Sync") {
+                    LabeledContent("Container", value: CloudKitSyncManager.containerIdentifier)
+                    LabeledContent("Status", value: cloudStatusText)
+                    Button("Sync Now") { Task { await sync.sync() } }
+                }
+            }
+            Section {
+                ForEach(SyncGroup.allCases) { group in
+                    Toggle(group.title, isOn: Binding(get: { group.isOn }, set: { sync.setOn(group, $0) }))
+                }
+            } header: {
+                Text("Keep the same on every device")
+            } footer: {
+                Text(store.isLocalMode
+                     ? "Synced privately through your iCloud account. Switched off, this Mac keeps its own."
+                     : "Switched off, this Mac keeps its own. The switches apply to this Mac only.")
+                    .foregroundStyle(.secondary)
+            }
+            if !store.isLocalMode {
+                Section {
+                    Button("Sign Out & Clear Cache…", role: .destructive) { confirmSignOut.value = true }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .confirmationDialog("Sign out of Lumetto on this Mac?", isPresented: $confirmSignOut.value) {
+            Button("Sign Out", role: .destructive) { Task { await store.signOut() } }
+        } message: {
+            if !store.pending.isEmpty { Text("Changes still waiting to send will be lost.") }
+        }
+    }
+
+    private var cloudStatusText: String {
+        switch cloud.status {
+        case .idle: "Ready"
+        case .syncing: "Syncing…"
+        case .synced(let date): "Synced \(date.formatted(date: .omitted, time: .shortened))"
+        case .unavailable(let reason): reason
+        case .error(let msg): msg
+        }
+    }
+}
+
+private struct AppearanceSettings: View {
+    @AppStorage(Prefs.theme.key) private var theme = Prefs.theme.value
+    @AppStorage(Prefs.hourHeight.key) private var hourHeight = Prefs.hourHeight.value
+    @AppStorage("menuBarExtra") private var inMenuBar = true
+
+    var body: some View {
+        Form {
+            Picker("Theme", selection: $theme) {
+                ForEach(AppTheme.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            Picker("Hour height", selection: $hourHeight) {
+                Text("Compact").tag(44)
+                Text("Regular").tag(60)
+                Text("Roomy").tag(84)
+            }
+            .pickerStyle(.segmented)
+            Toggle("Show in the menu bar", isOn: $inMenuBar)
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct NewItemSettings: View {
+    @EnvironmentObject var store: Store
+    @AppStorage("defaultAccount") private var account = "personal"
+    @AppStorage("defaultMinutes") private var minutes = 60
+    @AppStorage("defaultReminderList") private var reminderList = ""
+
+    var body: some View {
+        Form {
+            Picker("Calendar for new events", selection: $account) {
+                if store.isLocalMode && !store.accountGroups.isEmpty {
+                    ForEach(store.accountGroups) { group in
+                        Text(group.title).tag(group.slug)
+                    }
+                } else {
+                    Text("Personal").tag("personal")
+                    Text("Work").tag("work")
+                }
+            }
+            Picker("Event length", selection: $minutes) {
+                ForEach([15, 30, 45, 60, 90, 120], id: \.self) { Text("\($0) minutes").tag($0) }
+            }
+            Picker("Reminder list", selection: $reminderList) {
+                Text("Default list").tag("")
+                ForEach(store.lists) { Text($0.title).tag($0.id) }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}

@@ -1,0 +1,340 @@
+import XCTest
+@testable import LumettoCore
+
+/// Nothing here may touch the real outbox, App Group or Keychain: only the pure rules.
+final class OutboxTests: XCTestCase {
+    private func change(_ method: String, _ path: String, _ body: [String: Any]? = nil) -> PendingChange {
+        PendingChange(method: method, path: path, body: body.flatMap { try? JSONSerialization.data(withJSONObject: $0) })
+    }
+
+    func testOldestSendableGoesFirst() {
+        var refused = change("PATCH", "/trello/cards/a", ["name": "x"])
+        refused.problem = "No"
+        let waiting = change("PATCH", "/trello/cards/\(PendingChange.tempPrefix)1", ["name": "y"])
+        let first = change("PATCH", "/trello/cards/b", ["name": "z"])
+        let second = change("DELETE", "/calendar/events/personal/primary/e")
+        XCTAssertEqual(PendingChange.nextSendable(in: [refused, waiting, first, second]), first)
+        XCTAssertNil(PendingChange.nextSendable(in: [refused, waiting]))
+    }
+
+    func testDeletingSomethingNeverSentForgetsIt() {
+        var created = change("POST", "/calendar/events", ["summary": "Lunch"])
+        created.tempID = PendingChange.tempPrefix + "1"
+        var pending: [PendingChange] = []
+        PendingChange.queue(created, into: &pending, sending: nil)
+        PendingChange.queue(change("DELETE", "/calendar/events/personal/primary/\(created.tempID!)"), into: &pending, sending: nil)
+        XCTAssertEqual(pending, [])
+    }
+
+    func testDeleteIsKeptWhileItsCreateIsBeingSent() {
+        var created = change("POST", "/calendar/events", ["summary": "Lunch"])
+        created.tempID = PendingChange.tempPrefix + "1"
+        var pending = [created]
+        PendingChange.queue(change("DELETE", "/calendar/events/personal/primary/\(created.tempID!)"), into: &pending, sending: created.id)
+        XCTAssertEqual(pending.count, 2)
+    }
+
+    func testNeedsSignInIsRetriedAndSaysSo() {
+        for method in ["POST", "PATCH", "DELETE"] {
+            XCTAssertEqual(change(method, "/trello/cards").failure(NeedsSignIn()), .retry(needsSignIn: true))
+        }
+    }
+
+    func testCreateIsNotRepeatedWhenItMayHaveArrived() {
+        let lost = URLError(.networkConnectionLost)
+        XCTAssertEqual(change("PATCH", "/trello/cards/a").failure(lost), .retry(needsSignIn: false))
+        guard case .refused(let why) = change("POST", "/trello/cards").failure(lost) else { return XCTFail("retried a create") }
+        XCTAssertTrue(why.contains("may already be saved"))
+        XCTAssertEqual(change("POST", "/trello/cards").failure(URLError(.notConnectedToInternet)), .retry(needsSignIn: false))
+    }
+
+    func testServerStatuses() {
+        let gone = ServerError(errorDescription: "Gone", status: 410)
+        XCTAssertEqual(change("DELETE", "/calendar/events/a/b/c").failure(gone), .done)
+        XCTAssertEqual(change("PATCH", "/calendar/events/a/b/c").failure(gone), .refused("Gone"))
+        XCTAssertEqual(change("POST", "/trello/cards").failure(ServerError(errorDescription: nil, status: 521)), .retry(needsSignIn: false))
+    }
+
+    func testOptimisticEventKeepsItsCalendar() {
+        var created = change("POST", "/calendar/events", ["summary": "Lunch", "account": "work", "calendarId": "work"])
+        created.tempID = PendingChange.tempPrefix + "1"
+        var data = Overview(calendar: CalendarData(events: []))
+        created.apply(to: &data)
+        created.apply(to: &data)
+        XCTAssertEqual(data.calendar?.events?.map(\.calendarId), ["work"])
+
+        var patched = data
+        change("PATCH", "/calendar/events/work/other/\(created.tempID!)", ["summary": "No"]).apply(to: &patched)
+        XCTAssertEqual(patched.calendar?.events?.first?.summary, "Lunch", "another calendar's event must not change")
+        change("PATCH", "/calendar/events/work/work/\(created.tempID!)", ["summary": "Dinner"]).apply(to: &patched)
+        XCTAssertEqual(patched.calendar?.events?.first?.summary, "Dinner")
+    }
+
+    func testTitles() {
+        XCTAssertEqual(change("POST", "/reminders", ["title": "Milk"]).title(card: nil, event: nil), "New reminder “Milk”")
+        XCTAssertEqual(change("POST", "/calendar/events/a/b/c/rsvp", ["response": "accepted"]).title(card: nil, event: "Review"), "Reply to “Review”")
+    }
+
+    func testServerNameReplacesStandIn() {
+        var next = change("PATCH", "/trello/cards/\(PendingChange.tempPrefix)1", ["name": "y"])
+        XCTAssertTrue(next.isWaiting)
+        next.rename(PendingChange.tempPrefix + "1", to: "real")
+        XCTAssertEqual(next.path, "/trello/cards/real")
+        XCTAssertFalse(next.isWaiting)
+    }
+}
+
+final class SettingsMergeTests: XCTestCase {
+    private let early = "2026-12-25T10:00:00.000+00:00", late = "2026-12-25T11:00:00.000+00:00"
+
+    func testLastWriterWins() {
+        XCTAssertTrue(SettingsMerge.keepsLocal(dirty: true, mine: late, theirs: early))
+        XCTAssertFalse(SettingsMerge.keepsLocal(dirty: true, mine: early, theirs: late))
+        XCTAssertFalse(SettingsMerge.keepsLocal(dirty: false, mine: late, theirs: early), "already sent")
+        // Compared as instants, not as text.
+        XCTAssertFalse(SettingsMerge.keepsLocal(dirty: true, mine: "2026-12-25T12:00:00.000+02:00", theirs: late))
+    }
+
+    func testCalendarsNotLoadedYetWait() {
+        XCTAssertFalse(SettingsMerge.visibilitySettled(key: "icloud/Home", matched: false))
+        XCTAssertFalse(SettingsMerge.visibilitySettled(key: "reminders/Errands", matched: false))
+        XCTAssertTrue(SettingsMerge.visibilitySettled(key: "icloud/Home", matched: true))
+        XCTAssertTrue(SettingsMerge.visibilitySettled(key: "personal/primary", matched: false))
+        XCTAssertTrue(SettingsMerge.isEarly(rejectedKey: "icloud/Home"))
+    }
+
+    func testKeysOfOtherClientsAreNotOurs() {
+        XCTAssertFalse(SettingsMerge.newItemKeys.contains("contextMode"))
+        XCTAssertEqual(SettingsMerge.newItemKeys.count, 3)
+    }
+
+    func testValuesKeepTheirType() throws {
+        let values: [PrefValue] = [.bool(true), .number(3), .string("Paper")]
+        let back = try JSONDecoder().decode([PrefValue].self, from: JSONEncoder().encode(values))
+        XCTAssertEqual(back, values)
+        XCTAssertEqual(PrefValue.number(3).int, 3)
+        XCTAssertNil(PrefValue.number(3.5).int)
+    }
+}
+
+final class DateTests: XCTestCase {
+    private var calendar: Calendar { .current }
+    private func day(_ y: Int, _ m: Int, _ d: Int) -> Date { calendar.date(from: DateComponents(year: y, month: m, day: d))! }
+
+    func testOffsetsNameTheSameInstant() {
+        let utc = DateParser.parse("2026-12-25T18:00:00Z")
+        XCTAssertNotNil(utc)
+        XCTAssertEqual(DateParser.parse("2026-12-25T12:00:00-06:00"), utc)
+        // The server writes microseconds.
+        XCTAssertEqual(DateParser.parse("2026-12-25T18:00:00.123456+00:00")!.timeIntervalSince(utc!), 0, accuracy: 1)
+    }
+
+    func testTimesWithoutAnOffsetAreLocal() {
+        XCTAssertEqual(DateParser.parse("2026-12-25T09:30:00"),
+                       calendar.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 9, minute: 30)))
+        XCTAssertEqual(DateParser.parse("2026-12-25"), day(2026, 12, 25))
+    }
+
+    func testAllDayIgnoresTheOffset() {
+        let event = Event(id: "a", start: "2026-12-25T00:00:00+14:00", end: "2026-12-26T00:00:00+14:00", allDay: true)
+        XCTAssertEqual(event.startDate, day(2026, 12, 25))
+        XCTAssertEqual(event.lastDay, day(2026, 12, 25))
+    }
+
+    func testOutOfOfficeRangeIsInclusiveAndOthersExclusive() {
+        let ooo = Event.allDayRange(from: day(2026, 12, 25), through: day(2026, 12, 27), ooo: true)
+        XCTAssertEqual([ooo.start, ooo.end], ["2026-12-25", "2026-12-27"])
+        let plain = Event.allDayRange(from: day(2026, 12, 25), through: day(2026, 12, 27), ooo: false)
+        XCTAssertEqual([plain.start, plain.end], ["2026-12-25", "2026-12-28"])
+        // A last day before the first means one day.
+        XCTAssertEqual(Event.allDayRange(from: day(2026, 12, 25), through: day(2026, 12, 1), ooo: true).end, "2026-12-25")
+    }
+}
+
+final class CollapseTests: XCTestCase {
+    private func event(_ id: String, _ account: String, _ title: String = "Stand up", readOnly: Bool? = nil) -> Event {
+        Event(id: id, account: account, summary: title, start: "2026-12-25T15:00:00Z", end: "2026-12-25T15:30:00Z", readOnly: readOnly)
+    }
+
+    func testSameMeetingOnTwoCalendarsShowsOnce() {
+        let out = Event.collapsed([event("p", "personal", "stand  UP", readOnly: true), event("u", "work")])
+        XCTAssertEqual(out.count, 1)
+        XCTAssertEqual(out[0].id, "u", "the copy you can edit stands for both")
+        XCTAssertEqual(out[0].copies?.count, 2)
+    }
+
+    func testTwoOnOneCalendarStayApart() {
+        XCTAssertEqual(Event.collapsed([event("a", "personal"), event("b", "personal")]).count, 2)
+    }
+}
+
+final class CaptureTests: XCTestCase {
+    // A Friday.
+    private let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 25, hour: 8))!
+
+    func testDayAndTimeWords() {
+        let items = CaptureDates.items(from: [.init(kind: "event", title: "Dentist", day: "tomorrow", time: "3pm")],
+                                       sentence: "Dentist tomorrow at 3pm @work", now: now)
+        XCTAssertEqual(items.map(\.title), ["Dentist"])
+        XCTAssertEqual(items.first?.account, "work")
+        XCTAssertEqual(items.first?.start, Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 15)))
+        XCTAssertEqual(items.first?.allDay, false)
+    }
+
+    func testUndatedReminder() {
+        let items = CaptureDates.items(from: [.init(kind: "reminder", title: "Call the bank")], sentence: "Call the bank", now: now)
+        XCTAssertEqual(items.first?.hasDate, false)
+        XCTAssertNil(items.first?.request.body["due"])
+        XCTAssertEqual(items.first?.request.path, "/reminders")
+    }
+}
+
+final class GotTimeTests: XCTestCase {
+    override func setUp() {
+        GotTime.defaults = UserDefaults(suiteName: "LumettoCoreTests")!
+        GotTime.defaults.removePersistentDomain(forName: "LumettoCoreTests")
+    }
+    override func tearDown() { GotTime.defaults.removePersistentDomain(forName: "LumettoCoreTests") }
+
+    func testLengthWrittenInTheTask() {
+        XCTAssertEqual(GotTime.written("Sort mail (15 min)"), 15)
+        XCTAssertEqual(GotTime.written("Grade 2 hours"), 120)
+        XCTAssertNil(GotTime.written("Call in 2 hours"), "says when, not how long")
+        XCTAssertEqual(GotTime.written("Form", notes: "(~5 min)"), 5)
+    }
+
+    func testOwnChoiceWinsAndBudgetFilters() {
+        GotTime.choose(30, for: "Sort mail (15 min)")
+        XCTAssertEqual(GotTime.estimate("sort  mail (15 min)", notes: nil)?.minutes, 30)
+        let titles = ["Sort mail (15 min)", "Email Sam (5 min)", "Report (2 hours)", "Mystery"]
+        XCTAssertEqual(titles.filter { GotTime.fits($0, notes: nil, in: 15) }, ["Email Sam (5 min)"])
+    }
+
+    func testCallsNeedOfficeHours() {
+        let saturday = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 10))!
+        XCTAssertFalse(GotTime.possible("Call the district", at: saturday))
+        XCTAssertTrue(GotTime.possible("Water plants", at: saturday))
+    }
+}
+
+final class LayoutTests: XCTestCase {
+    func testOverlapsGoSideBySide() {
+        let out = sideBySide([(540, 600), (570, 630), (600, 660), (700, 730)])
+        XCTAssertEqual(out.map(\.column), [0, 1, 0, 0])
+        XCTAssertEqual(out.map(\.columns), [2, 2, 2, 1])
+        XCTAssertTrue(sideBySide([]).isEmpty)
+    }
+
+    func testStableHashIsFNV1a() {
+        XCTAssertEqual(stableHash(""), 0xcbf29ce484222325)
+        XCTAssertEqual(stableHash("a"), 0xaf63dc4c8601ec8c)
+    }
+}
+
+/// A temporary file and a pretend Keychain: the real sign-in is never read or written.
+final class SessionStoreTests: XCTestCase {
+    private final class Fake: SecretStore {
+        var data: Data?
+        var works = true
+        func read() -> Data? { data }
+        func write(_ new: Data) -> Bool { if works { data = new }; return works }
+        func delete() { data = nil }
+    }
+    private let file = FileManager.default.temporaryDirectory.appendingPathComponent("session-\(UUID()).json")
+    private var exists: Bool { FileManager.default.fileExists(atPath: file.path) }
+    override func tearDown() { try? FileManager.default.removeItem(at: file) }
+
+    func testAnOldSignInMovesToTheKeychain() throws {
+        try Data(#"{"cookie":"a=1"}"#.utf8).write(to: file)
+        let keychain = Fake(), store = SessionStore(keychain: keychain, file: file)
+        XCTAssertEqual(store.load().cookie, "a=1")
+        store.migrate()
+        XCTAssertFalse(exists)
+        XCTAssertEqual(store.load().cookie, "a=1")
+    }
+
+    func testTheFileStaysWhenTheKeychainRefuses() throws {
+        try Data(#"{"cookie":"a=1"}"#.utf8).write(to: file)
+        let keychain = Fake()
+        keychain.works = false
+        let store = SessionStore(keychain: keychain, file: file)
+        store.migrate()
+        XCTAssertTrue(exists)
+        XCTAssertEqual(store.load().cookie, "a=1")
+    }
+
+    func testAFailedWriteDoesNotLeaveTheOldOneBehind() {
+        let keychain = Fake(), store = SessionStore(keychain: keychain, file: file)
+        store.save(Credentials(cookie: "old"))
+        XCTAssertFalse(exists)
+        keychain.works = false
+        store.save(Credentials(cookie: "new"))
+        XCTAssertNil(keychain.data)
+        XCTAssertEqual(store.load().cookie, "new")
+    }
+
+    func testWithoutAKeychainTheFileIsPrivateAndForgettable() throws {
+        let store = SessionStore(keychain: nil, file: file)
+        store.save(Credentials(token: "lm_x"))
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+        store.save(Credentials())
+        XCTAssertFalse(exists)
+    }
+
+    func testServerAddresses() {
+        XCTAssertEqual(ServerAddress.url("desk.example.com/path?q=1")?.absoluteString, "https://desk.example.com")
+        XCTAssertEqual(ServerAddress.url("http://100.101.1.2:8000")?.absoluteString, "http://100.101.1.2:8000")
+        XCTAssertNotNil(ServerAddress.url("http://arduino.local:8000"))
+        XCTAssertNil(ServerAddress.url("http://desk.example.com"), "no plain http over the internet")
+        XCTAssertNil(ServerAddress.url("http://10.evil.example.com"))
+        XCTAssertNil(ServerAddress.url("https://user:pw@desk.example.com"))
+        XCTAssertNil(ServerAddress.url(""))
+        XCTAssertEqual(Credentials(server: "http://desk.example.com").serverURL, ServerAddress.usual)
+    }
+
+    func testSigningARequest() {
+        var request = URLRequest(url: ServerAddress.usual)
+        Credentials(cookie: "a=1", token: "lm_x").sign(&request)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Cookie"), "a=1")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer lm_x")
+    }
+}
+
+final class MeetingTests: XCTestCase {
+    private var calendar: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        return c
+    }()
+    private let now = ISO8601DateFormatter().date(from: "2026-03-10T12:00:00Z")!
+
+    private func event(_ id: String, _ start: String, _ end: String, type: String? = nil) -> Event {
+        Event(id: id, account: "work", start: start, end: end, eventType: type)
+    }
+
+    func testNextMeetingSkipsOverAndOutOfOfficeAndOtherDays() {
+        let events = [
+            event("over", "2026-03-10T10:00:00Z", "2026-03-10T11:00:00Z"),
+            event("ooo", "2026-03-10T11:00:00Z", "2026-03-10T18:00:00Z", type: "outOfOffice"),
+            event("later", "2026-03-10T15:00:00Z", "2026-03-10T16:00:00Z"),
+            event("soon", "2026-03-10T12:20:00Z", "2026-03-10T13:00:00Z"),
+            event("tomorrow", "2026-03-11T08:00:00Z", "2026-03-11T09:00:00Z"),
+        ]
+        XCTAssertEqual(events.nextMeeting(after: now, calendar: calendar)?.id, "soon")
+        XCTAssertEqual(events.imminentMeeting(at: now, calendar: calendar)?.id, "soon")
+        XCTAssertNil([events[2]].imminentMeeting(at: now, calendar: calendar))
+        XCTAssertNil([events[4]].nextMeeting(after: now, calendar: calendar))
+    }
+
+    func testDueByTodayKeepsOpenOverdueAndTodayOldestFirst() {
+        func task(_ id: String, _ due: String?, done: Bool = false) -> TaskItem {
+            .reminder(Reminder(id: id, listId: "l", listTitle: "L", title: id, notes: nil, due: due,
+                               allDay: false, flagged: false, completed: done, recurrence: nil))
+        }
+        let tasks = [task("today", "2026-03-10T17:00:00Z"), task("old", "2026-03-01T09:00:00Z"),
+                     task("done", "2026-03-09T09:00:00Z", done: true), task("next", "2026-03-11T09:00:00Z"),
+                     task("undated", nil)]
+        XCTAssertEqual(tasks.dueByToday(now, calendar: calendar).map(\.title), ["old", "today"])
+    }
+}

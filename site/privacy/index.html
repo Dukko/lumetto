@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en" data-theme="paper">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy — Lumetto</title>
+  <meta name="description" content="Lumetto collects no personal data, analytics, or advertising identifiers. Your schedule, tasks, and notes stay on your devices and in your private iCloud.">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=JetBrains+Mono:wght@400;500&family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>try{var t=localStorage.getItem('lumetto-site-theme');if(t==='paper'||t==='brass'||t==='midnight')document.documentElement.dataset.theme=t;}catch(e){}</script>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/site.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/">
+        <img src="/assets/icon.png" alt="Lumetto icon" width="28" height="28">
+        <span>Lumetto</span>
+      </a>
+      <div class="header-right">
+        <nav class="nav" aria-label="Primary">
+          <a href="/pro/">Pro</a>
+          <a href="/support/">Support</a>
+          <a href="/privacy/" aria-current="page">Privacy</a>
+          <a href="/terms/">Terms</a>
+        </nav>
+        <div class="lamp-switch" role="group" aria-label="Desk lighting theme">
+          <button type="button" class="lamp-btn" data-theme-set="paper" aria-pressed="true">Paper</button>
+          <button type="button" class="lamp-btn" data-theme-set="brass" aria-pressed="false">Brass</button>
+          <button type="button" class="lamp-btn" data-theme-set="midnight" aria-pressed="false">Midnight</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <article class="wrap narrow prose">
+      <h1>Privacy Policy</h1>
+      <p class="meta">Last updated: December 26, 2026</p>
+
+      <p>Lumetto is built to keep your schedule, tasks, and notes on your own devices.</p>
+
+      <h2>Data We Collect</h2>
+      <ul>
+        <li><strong>None.</strong> Lumetto does not operate tracking servers, collect analytics, sell personal data, or run advertising SDKs.</li>
+      </ul>
+
+      <h2>How Your Data Is Processed</h2>
+      <ul>
+        <li><strong>Calendars &amp; Reminders (Apple Apps):</strong> Accessed locally through Apple EventKit with your explicit permission. Event titles, locations, and reminders stay on-device unless you enable optional integrations below.</li>
+        <li><strong>Cross-Device Preferences (CloudKit):</strong> In the App Store edition, display settings, custom colors, icons, hidden-event flags, and time-block links sync via your private Apple iCloud (CloudKit) database. The developer cannot read this data.</li>
+        <li><strong>Trello (Optional):</strong> When you connect Trello, your API credentials are stored locally in the Apple Keychain (or <code>.data/config.json</code> with <code>0600</code> permissions in self-hosted mode) and sent only to <code>api.trello.com</code>.</li>
+        <li><strong>Google Calendar (Optional Self-Hosted):</strong> Uses only <code>calendar</code> and <code>userinfo.profile</code> scopes (no Gmail scope). OAuth tokens are stored exclusively inside your self-hosted <code>.data/</code> directory.</li>
+        <li><strong>Markdown / Obsidian Vault (Optional Pro):</strong> Accessed strictly within folders you explicitly select (Security-Scoped Bookmarks on Apple platforms or <code>LUMETTO_VAULT_PATH</code> when self-hosted). Lumetto creates meeting prep notes non-destructively (<code>O_CREAT | O_EXCL</code>) and never overwrites existing notes.</li>
+        <li><strong>BYOK AI Assistant (Optional Pro):</strong> Only when you configure your own API key (OpenAI, Anthropic, or local Ollama), relevant calendar, task, or note excerpts for your prompt are sent directly from your device or server to the provider you chose.</li>
+        <li><strong>Payments &amp; Subscriptions:</strong> In-App Purchases and subscriptions are processed entirely by Apple StoreKit. Lumetto never sees your payment card or billing address.</li>
+      </ul>
+
+      <h2>Deleting Your Data</h2>
+      <ul>
+        <li>Disconnect integrations inside <strong>Settings &rarr; Connections</strong> to remove stored tokens immediately.</li>
+        <li>Uninstalling the app removes local data; iCloud data can be managed in <strong>System Settings &rarr; Apple Account &rarr; iCloud</strong>.</li>
+      </ul>
+
+      <h2>Contact</h2>
+      <p>Questions or privacy requests: <a href="mailto:support@lumetto.dev">support@lumetto.dev</a>.</p>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <span class="footer-brand">
+        <img src="/assets/icon.png" alt="Lumetto icon" width="22" height="22">
+        <span>&copy; 2026 Lumetto</span>
+      </span>
+      <div class="footer-links">
+        <a href="/">Home</a>
+        <a href="/pro/">Pro</a>
+        <a href="/terms/">Terms of Use</a>
+        <a href="/support/">Support</a>
+        <a href="mailto:support@lumetto.dev">support@lumetto.dev</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,337 @@
+import SwiftUI
+
+extension AppTheme {
+    /// Nil follows the phone.
+    var scheme: ColorScheme? {
+        switch self {
+        case .dark, .midnight: .dark
+        case .paper: .light
+        case .system: nil
+        }
+    }
+}
+
+private func hourName(_ hour: Int) -> String {
+    if hour == 24 { return "Midnight" }
+    return Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: .now)!
+        .formatted(date: .omitted, time: .shortened)
+}
+
+struct SettingsSheet: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var mobile: Mobile
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("theme") private var theme = AppTheme.dark
+    @AppStorage("firstHour") private var firstHour = 6
+    @AppStorage("lastHour") private var lastHour = 23
+    @AppStorage("openHour") private var openHour = 7
+    @AppStorage("defaultAccount") private var account = "personal"
+    @AppStorage("defaultMinutes") private var minutes = 60
+    @AppStorage("defaultReminderList") private var reminderList = ""
+    @State private var confirmSignOut = false
+    @State private var showingOnboarding = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Appearance") {
+                    Picker("Theme", selection: $theme) {
+                        ForEach(AppTheme.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                }
+                Section("Day view hours") {
+                    Picker("From", selection: $firstHour) {
+                        ForEach(0..<lastHour, id: \.self) { Text(hourName($0)).tag($0) }
+                    }
+                    Picker("To", selection: $lastHour) {
+                        ForEach((firstHour + 1)...24, id: \.self) { Text(hourName($0)).tag($0) }
+                    }
+                    Picker("Opens at", selection: $openHour) {
+                        ForEach(0..<24, id: \.self) { Text(hourName($0)).tag($0) }
+                    }
+                }
+                Section("New items") {
+                    Picker("Calendar", selection: $account) {
+                        if store.isLocalMode && !store.accountGroups.isEmpty {
+                            ForEach(store.accountGroups) { group in
+                                Text(group.title).tag(group.slug)
+                            }
+                        } else {
+                            Text("Personal").tag("personal")
+                            Text("Work").tag("work")
+                        }
+                    }
+                    Picker("Event length", selection: $minutes) {
+                        ForEach([15, 30, 45, 60, 90, 120], id: \.self) { Text("\($0) minutes").tag($0) }
+                    }
+                    Picker("Reminder list", selection: $reminderList) {
+                        Text("Default list").tag("")
+                        ForEach(store.lists) { Text($0.title).tag($0.id) }
+                    }
+                }
+                AlertChoices()
+                Section("Show") {
+                    NavigationLink("Calendars") { CalendarChoices() }
+                    NavigationLink { ListChoices() } label: { LabeledContent("Task lists", value: store.trelloListSummary ?? "") }
+                    if !store.hiddenEvents.isEmpty {
+                        NavigationLink("Hidden events") {
+                            Form { HiddenEventRows() }.navigationTitle("Hidden events")
+                        }
+                    }
+                    Toggle("Hide working locations", isOn: $store.hideWorkLocations)
+                    Toggle("Completed tasks", isOn: $store.showDone)
+                }
+                Section {
+                    NavigationLink("Sync") { SyncChoices() }
+                    NavigationLink("Connections & Pro") { ConnectionsForm().navigationTitle("Connections") }
+                }
+                #if DEBUG
+                Section {
+                    Toggle("Screenshot Demo Mode", isOn: Binding(
+                        get: { store.isDemoMode },
+                        set: { store.setDemoMode($0) }
+                    ))
+                } header: {
+                    Text("Developer")
+                } footer: {
+                    Text("Shows sample calendars, tasks, and vault notes in memory without touching your real data.")
+                }
+                #endif
+                if !store.isLocalMode {
+                    ServerSettings {
+                        store.overviewETag = nil
+                        Task { await mobile.reload(force: true) }
+                    }
+                    Section {
+                        Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirmSignOut = true }
+                    }
+                }
+                Section("About") {
+                    Button("Run Setup Assistant", systemImage: "sparkles.rectangle.stack") {
+                        showingOnboarding = true
+                    }
+                    Link("Support", destination: EntitlementStore.supportURL)
+                    Link("Privacy Policy", destination: EntitlementStore.privacyPolicyURL)
+                    Link("Terms of Use", destination: EntitlementStore.termsOfUseURL)
+                    LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
+                }
+            }
+            // An open sheet doesn't pick up the new accent from the view under it.
+            .tint(theme.palette(dark: scheme == .dark).brass)
+            .id(theme)  // the menu rows keep their first accent otherwise
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(role: .close) { dismiss() } } }
+            .sheet(isPresented: $showingOnboarding) {
+                OnboardingView(isInitialSetup: false) { showingOnboarding = false }
+            }
+            .confirmationDialog("Sign out of Lumetto on this phone?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) {
+                    dismiss()
+                    Task { await mobile.signOut() }
+                }
+            } message: {
+                if !store.pending.isEmpty { Text("Changes still waiting to send will be lost.") }
+            }
+        }
+    }
+}
+
+private struct SyncChoices: View {
+    @EnvironmentObject var store: Store
+    @ObservedObject private var sync = SettingsSync.shared
+    @ObservedObject private var cloud = CloudKitSyncManager.shared
+
+    var body: some View {
+        Form {
+            if store.isLocalMode {
+                Section("iCloud Private Sync") {
+                    LabeledContent("Container", value: CloudKitSyncManager.containerIdentifier)
+                    LabeledContent("Status", value: cloudStatusText)
+                    Button("Sync now") { Task { await sync.sync() } }
+                }
+            }
+            Section {
+                ForEach(SyncGroup.allCases) { group in
+                    Toggle(group.title, isOn: Binding(get: { group.isOn }, set: { sync.setOn(group, $0) }))
+                }
+            } header: {
+                Text("Keep the same on every device")
+            } footer: {
+                Text(store.isLocalMode
+                     ? "Synced privately through your iCloud account. Switched off, this iPhone keeps its own."
+                     : "Switched off, this iPhone keeps its own. The switches apply to this iPhone only.")
+            }
+        }
+        .navigationTitle("Sync")
+    }
+
+    private var cloudStatusText: String {
+        switch cloud.status {
+        case .idle: "Ready"
+        case .syncing: "Syncing…"
+        case .synced(let date): "Synced \(date.formatted(date: .omitted, time: .shortened))"
+        case .unavailable(let reason): reason
+        case .error(let msg): msg
+        }
+    }
+}
+
+/// A switch for a whole account or service.
+private struct SourceToggle: View {
+    let name: String, source: Source
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var mobile: Mobile
+
+    var body: some View {
+        Toggle(name, isOn: Binding(get: { !store.hidden.contains(source) }, set: { mobile.show(source, $0) }))
+            .fontWeight(.semibold)
+    }
+}
+
+/// A switch for one calendar or list inside it, greyed out while the whole source is off.
+private struct ShownToggle: View {
+    let key: String, name: String
+    var source: Source?
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        Toggle(name, isOn: Binding(get: { store.isShown(key) }, set: { store.setShown(key, $0) }))
+            .padding(.leading)
+            .disabled(source.map(store.hidden.contains) ?? false)
+    }
+}
+
+private struct CalendarChoices: View {
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        Form {
+            if store.isLocalMode {
+                if store.accountGroups.isEmpty {
+                    Section {
+                        Text("No calendars loaded yet.").foregroundStyle(.secondary)
+                        Button("Connect Apple Calendars") {
+                            Task { await store.startLocalCalendars(requestIfUndetermined: true) }
+                        }
+                    }
+                } else {
+                    ForEach(store.accountGroups) { group in
+                        Section(group.title) {
+                            Toggle(group.title, isOn: Binding(
+                                get: { !store.hiddenAccounts.contains(group.slug) },
+                                set: { on in
+                                    if on { store.hiddenAccounts.remove(group.slug) } else { store.hiddenAccounts.insert(group.slug) }
+                                }
+                            ))
+                            .fontWeight(.semibold)
+                            ForEach(group.calendars) { calendar in
+                                HStack {
+                                    ShownToggle(key: Store.calendarKey(calendar.account, calendar.id), name: calendar.name)
+                                        .tint(store.color(account: calendar.account, calendar: calendar.id))
+                                        .disabled(store.hiddenAccounts.contains(group.slug))
+                                    CalendarColorPicker(account: calendar.account, calendar: calendar)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                account("Work", "work", .work)
+                account("Personal", "personal", .personal)
+                iCloud
+            }
+        }
+        .navigationTitle("Calendars")
+        .task { await store.loadCalendars() }
+    }
+
+    private var iCloud: some View {
+        Section {
+            Toggle("iCloud", isOn: Binding(get: { store.useICloud },
+                                           set: { on in Task { await store.setUseICloud(on) } }))
+                .fontWeight(.semibold)
+            ForEach(store.iCloudCalendars) { calendar in
+                HStack {
+                    ShownToggle(key: Store.calendarKey(calendar.account, calendar.id), name: calendar.name)
+                        .tint(store.color(account: calendar.account, calendar: calendar.id))
+                    CalendarColorPicker(account: calendar.account, calendar: calendar)
+                }
+            }
+        } footer: {
+            Text(store.useICloud && store.iCloudCalendars.isEmpty
+                 ? "No iCloud calendars found. Check Calendar access for Lumetto in the Settings app."
+                 : "Read from this iPhone. Each calendar starts off.")
+        }
+    }
+
+    private func account(_ name: String, _ account: String, _ source: Source) -> some View {
+        let mine = store.calendars.filter { $0.account == account }
+        return Section {
+            SourceToggle(name: name, source: source)
+            ForEach(mine) { calendar in
+                HStack {
+                    ShownToggle(key: Store.calendarKey(account, calendar.id), name: calendar.name, source: source)
+                        .tint(store.color(account: account, calendar: calendar.id))
+                    CalendarColorPicker(account: account, calendar: calendar)
+                }
+            }
+        } footer: {
+            if mine.isEmpty { Text("Calendars haven't loaded.") }
+        }
+    }
+}
+
+/// The calendar's color from Google, unless another was picked.
+private struct CalendarColorPicker: View {
+    let account: String, calendar: CalendarInfo
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        let key = "\(account)/\(calendar.id)"
+        ColorPicker("Color of \(calendar.name)", selection: Binding(
+            get: { store.color(account: account, calendar: calendar.id) },
+            set: { color in
+                let rgb = color.resolve(in: EnvironmentValues())
+                let byte = { (part: Float) in Int((min(max(part, 0), 1) * 255).rounded()) }
+                let hex = String(format: "#%02x%02x%02x", byte(rgb.red), byte(rgb.green), byte(rgb.blue))
+                let shown = store.calendarColors[key] ?? calendar.color?.lowercased()
+                if hex != shown { store.calendarColors[key] = hex }
+            }), supportsOpacity: false)
+            .labelsHidden()
+        if store.calendarColors[key] != nil {
+            Button("Use original color", systemImage: "arrow.uturn.backward") { store.calendarColors[key] = nil }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+        }
+    }
+}
+
+private struct ListChoices: View {
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        Form {
+            Section {
+                SourceToggle(name: "Reminders", source: .reminders)
+                ForEach(store.lists) { ShownToggle(key: Store.reminderKey($0.id), name: $0.title, source: .reminders) }
+            }
+            Section { SourceToggle(name: "Trello", source: .trello) }
+            ForEach(store.boards) { board in
+                Section {
+                    ForEach(board.lists ?? []) { ShownToggle(key: Store.trelloKey($0.id), name: $0.name, source: .trello) }
+                } header: {
+                    HStack {
+                        Text(board.name)
+                        Spacer()
+                        Button(store.allShown(board) ? "None" : "All") { store.setShown(board, !store.allShown(board)) }
+                            .font(.subheadline)
+                            .disabled(store.hidden.contains(.trello))
+                    }
+                }
+            }
+        }
+        .navigationTitle("Task lists")
+    }
+}

@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend-and-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: python -m pip install -e ".[dev]"
+
+      - name: Compile Python sources
+        run: python -m py_compile server/*.py server/integrations/*.py tests/*.py
+
+      - name: Run pytest
+        run: python -m pytest -v
+
+      - name: Check Web UI JavaScript syntax
+        run: |
+          for f in web/js/*.js; do
+            node --check "$f"
+          done
+
+      - name: Check shell script syntax
+        run: bash -n macos/build.sh bin/skykeep-docker skykeep-sidecar/entrypoint.sh skykeep-sidecar/skykeep-cli.sh
+
+      - name: Validate Apple Privacy Manifests & StoreKit config
+        run: |
+          python - <<'PY'
+          import json, plistlib
+          from pathlib import Path
+
+          for p in ("ios/Lumetto/PrivacyInfo.xcprivacy", "macos/PrivacyInfo.xcprivacy"):
+              data = plistlib.loads(Path(p).read_bytes())
+              assert data["NSPrivacyTracking"] is False
+              assert isinstance(data["NSPrivacyAccessedAPITypes"], list) and len(data["NSPrivacyAccessedAPITypes"]) >= 1
+
+          sk = json.loads(Path("ios/Lumetto.storekit").read_text(encoding="utf-8"))
+          assert sk["version"]["major"] == 3
+          ids = {p["productID"] for p in sk["products"]}
+          for grp in sk["subscriptionGroups"]:
+              for sub in grp["subscriptions"]:
+                  ids.add(sub["productID"])
+          assert {"app.lumetto.pro.monthly", "app.lumetto.pro.yearly", "app.lumetto.pro.lifetime"} <= ids
+          print("MANIFESTS_OK:", sorted(ids))
+          PY
+
+      - name: Hygiene check (no private keys or hardcoded local paths)
+        run: |
+          ! grep -rn -E 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|/Users/[a-zA-Z0-9._-]+/|/home/[a-zA-Z0-9._-]+/' server/ web/ tests/ --exclude-dir=__pycache__ --exclude='*.pyc' --exclude='*.png' --exclude='*.ico'
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build self-hosted Docker image
+        run: docker build -t lumetto:ci .

@@ -1,0 +1,44 @@
+services:
+  lumetto:
+    build: .
+    container_name: lumetto
+    restart: unless-stopped
+    ports:
+      - "8430:8430"
+    environment:
+      LUMETTO_DATA_DIR: /data
+      LUMETTO_TIMEZONE: ${LUMETTO_TIMEZONE:-UTC}
+      LUMETTO_WORK_LABEL: ${LUMETTO_WORK_LABEL:-Work}
+      LUMETTO_WORK_EMAIL: ${LUMETTO_WORK_EMAIL:-}
+      LUMETTO_PERSONAL_LABEL: ${LUMETTO_PERSONAL_LABEL:-Personal}
+      LUMETTO_PERSONAL_EMAIL: ${LUMETTO_PERSONAL_EMAIL:-}
+      LUMETTO_REQUIRE_TOKEN: ${LUMETTO_REQUIRE_TOKEN:-0}
+      LUMETTO_SERVE_WEB: ${LUMETTO_SERVE_WEB:-1}
+      # Optional self-hosted SkyKeep bridge for Apple Reminders & iCloud Calendar (Web UI only):
+      LUMETTO_SKYKEEP_BIN: ${LUMETTO_SKYKEEP_BIN:-}
+      # Optional vault mount:
+      # LUMETTO_VAULT_PATH: /vault
+    volumes:
+      - lumetto_data:/data
+      # Uncomment to connect an Obsidian / Markdown vault:
+      # - /path/to/your/vault:/vault
+
+  # Optional sidecar for self-hosted Linux Web UI users who want Apple Reminders & iCloud Calendar.
+  # Start with: docker compose --profile skykeep up -d
+  skykeep:
+    profiles: ["skykeep"]
+    build: ./skykeep-sidecar
+    container_name: lumetto-skykeep
+    restart: unless-stopped
+    environment:
+      TZ: ${LUMETTO_TIMEZONE:-UTC}
+      ENABLE_NOVNC: ${ENABLE_NOVNC:-0}
+    volumes:
+      - lumetto_skykeep_data:/home/ubuntu
+    # Uncomment temporarily during initial Apple SRP + 2FA sign-in with ENABLE_NOVNC=1:
+    # ports:
+    #   - "127.0.0.1:6085:6085"
+
+volumes:
+  lumetto_data:
+  lumetto_skykeep_data:

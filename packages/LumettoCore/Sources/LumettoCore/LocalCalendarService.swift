@@ -1,0 +1,309 @@
+// Native EventKit calendar service supporting ALL accounts signed into macOS/iOS
+// (iCloud, Google, Outlook, Exchange, CalDAV, Local) grouped by EKCalendar.source.title.
+import CoreGraphics
+@preconcurrency import EventKit
+import Foundation
+
+public enum CalendarAccountSlug: Sendable {
+    /// Produces a stable, URL-safe account slug from an EKSource title (e.g. "iCloud" -> "icloud",
+    /// "Google" -> "google", "Work Exchange" -> "work-exchange").
+    public static func make(from sourceTitle: String, sourceIdentifier: String) -> String {
+        let trimmed = sourceTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.caseInsensitiveCompare("iCloud") == .orderedSame { return "icloud" }
+        let lower = trimmed.lowercased()
+        let cleaned = lower
+            .replacingOccurrences(of: #"[^a-z0-9]+"#, with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        if !cleaned.isEmpty { return cleaned }
+        let fallback = sourceIdentifier.lowercased()
+            .replacingOccurrences(of: #"[^a-z0-9]+"#, with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return fallback.isEmpty ? "local" : fallback
+    }
+}
+
+public struct CalendarAccountGroup: Identifiable, Hashable, Sendable {
+    public var slug: String
+    public var title: String
+    public var calendars: [CalendarInfo]
+    public var id: String { slug }
+
+    public init(slug: String, title: String, calendars: [CalendarInfo]) {
+        self.slug = slug
+        self.title = title
+        self.calendars = calendars
+    }
+}
+
+public final class LocalCalendarService: @unchecked Sendable {
+    public enum Failure: LocalizedError, Sendable {
+        case noAccess
+        case notFound
+        case noWritableCalendar
+        case readOnly
+
+        public var errorDescription: String? {
+            switch self {
+            case .noAccess: "Allow full Calendar access for Lumetto in System Settings."
+            case .notFound: "That calendar event could not be found on this device."
+            case .noWritableCalendar: "No writable calendar is available on this device."
+            case .readOnly: "This calendar is read-only."
+            }
+        }
+    }
+
+    private let store = EKEventStore()
+    private let queue = DispatchQueue(label: "app.lumetto.local-calendar", qos: .userInitiated)
+
+    public init() {}
+
+    public var isAuthorized: Bool {
+        EKEventStore.authorizationStatus(for: .event) == .fullAccess
+    }
+
+    public func requestAccess() async -> Bool {
+        if isAuthorized { return true }
+        guard EKEventStore.authorizationStatus(for: .event) == .notDetermined else { return false }
+        return (try? await store.requestFullAccessToEvents()) ?? false
+    }
+
+    public func observeChanges(_ handler: @escaping @Sendable () -> Void) -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: store, queue: .main) { _ in
+            handler()
+        }
+    }
+
+    /// Reads all EventKit calendars (across every account on the device) and events in `[start, end)`.
+    public func fetch(from start: Date, to end: Date) async -> (calendars: [CalendarInfo], events: [Event]) {
+        guard isAuthorized else { return ([], []) }
+        let ekStore = store
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                let rawCalendars = ekStore.calendars(for: .event)
+                let calendars = rawCalendars
+                    .map { Self.calendarInfo(from: $0) }
+                    .sorted {
+                        let aTitle = ($0.sourceTitle ?? $0.account).lowercased()
+                        let bTitle = ($1.sourceTitle ?? $1.account).lowercased()
+                        if aTitle != bTitle { return aTitle < bTitle }
+                        return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+                    }
+                guard !rawCalendars.isEmpty else {
+                    continuation.resume(returning: (calendars, []))
+                    return
+                }
+                let pred = ekStore.predicateForEvents(withStart: start, end: end, calendars: rawCalendars)
+                let events = ekStore.events(matching: pred).map { Self.event(from: $0) }
+                continuation.resume(returning: (calendars, events))
+            }
+        }
+    }
+
+    public func calendars() -> [CalendarInfo] {
+        guard isAuthorized else { return [] }
+        return store.calendars(for: .event)
+            .map { Self.calendarInfo(from: $0) }
+            .sorted {
+                let aTitle = ($0.sourceTitle ?? $0.account).lowercased()
+                let bTitle = ($1.sourceTitle ?? $1.account).lowercased()
+                if aTitle != bTitle { return aTitle < bTitle }
+                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+    }
+
+    /// Creates a new event in the chosen calendar (or default calendar for new events) and returns its identifier.
+    @discardableResult
+    public func createEvent(
+        calendarId: String?,
+        account: String?,
+        summary: String,
+        start: Date,
+        end: Date,
+        allDay: Bool,
+        location: String? = nil,
+        notes: String? = nil,
+        isMirror: Bool = false
+    ) throws -> Event {
+        guard isAuthorized else { throw Failure.noAccess }
+        let targetCal = resolveWritableCalendar(calendarId: calendarId, account: account)
+        guard let targetCal else { throw Failure.noWritableCalendar }
+        let ek = EKEvent(eventStore: store)
+        ek.calendar = targetCal
+        ek.title = summary
+        ek.location = location?.isEmpty == true ? nil : location
+        var finalNotes = notes ?? ""
+        if isMirror && !finalNotes.localizedCaseInsensitiveContains(BusyMirrorEngine.noteMarker) {
+            finalNotes = finalNotes.isEmpty ? BusyMirrorEngine.noteMarker : "\(finalNotes)\n\(BusyMirrorEngine.noteMarker)"
+        }
+        ek.notes = finalNotes.isEmpty ? nil : finalNotes
+        ek.isAllDay = allDay
+        ek.startDate = start
+        ek.endDate = allDay ? max(start, Calendar.current.date(byAdding: .day, value: -1, to: end) ?? start) : end
+        if isMirror { ek.availability = .busy }
+        do {
+            try store.save(ek, span: .thisEvent, commit: true)
+            return Self.event(from: ek)
+        } catch {
+            store.reset()
+            throw error
+        }
+    }
+
+    /// Updates an existing EventKit event using the same dictionary keys as the REST API.
+    @discardableResult
+    public func updateEvent(id: String, patch: [String: Any]) throws -> Event {
+        guard isAuthorized else { throw Failure.noAccess }
+        let ek = try findEvent(id: id)
+        guard ek.calendar.allowsContentModifications else { throw Failure.readOnly }
+        if let title = patch["summary"] as? String, title != ek.title { ek.title = title }
+        if let location = patch["location"] as? String, location != (ek.location ?? "") { ek.location = location }
+        if let notes = patch["description"] as? String, notes != (ek.notes ?? "") { ek.notes = notes }
+        if let start = DateParser.parse(patch["start"] as? String),
+           let end = DateParser.parse(patch["end"] as? String) {
+            let allDay = patch["allDay"] as? Bool ?? ek.isAllDay
+            let last = allDay ? max(start, Calendar.current.date(byAdding: .day, value: -1, to: end) ?? start) : end
+            ek.isAllDay = allDay
+            ek.startDate = start
+            ek.endDate = last
+        }
+        do {
+            try store.save(ek, span: .thisEvent, commit: true)
+            return Self.event(from: ek)
+        } catch {
+            store.reset()
+            throw error
+        }
+    }
+
+    public func deleteEvent(id: String) throws {
+        guard isAuthorized else { throw Failure.noAccess }
+        let ek = try findEvent(id: id)
+        guard ek.calendar.allowsContentModifications else { throw Failure.readOnly }
+        try store.remove(ek, span: .thisEvent, commit: true)
+    }
+
+    // MARK: - Helpers
+
+    private func resolveWritableCalendar(calendarId: String?, account: String?) -> EKCalendar? {
+        let all = store.calendars(for: .event).filter(\.allowsContentModifications)
+        if let cid = calendarId, !cid.isEmpty, let match = all.first(where: { $0.calendarIdentifier == cid }) {
+            return match
+        }
+        if let acct = account, !acct.isEmpty,
+           let match = all.first(where: {
+               CalendarAccountSlug.make(from: $0.source.title, sourceIdentifier: $0.source.sourceIdentifier) == acct
+           }) {
+            return match
+        }
+        if let def = store.defaultCalendarForNewEvents, def.allowsContentModifications {
+            return def
+        }
+        return all.first
+    }
+
+    private func findEvent(id: String) throws -> EKEvent {
+        let parts = id.split(separator: "|").map(String.init)
+        if parts.count == 2, let stamp = Double(parts[1]) {
+            let date = Date(timeIntervalSince1970: stamp)
+            let year: TimeInterval = 366 * 24 * 3600
+            let pred = store.predicateForEvents(withStart: date - year, end: date + year, calendars: nil)
+            if let match = store.events(matching: pred).first(where: {
+                $0.eventIdentifier == parts[0] && $0.occurrenceDate.timeIntervalSince1970.rounded(.down) == stamp
+            }) {
+                return match
+            }
+        }
+        if let direct = store.event(withIdentifier: id) {
+            return direct
+        }
+        throw Failure.notFound
+    }
+
+    private static func calendarInfo(from cal: EKCalendar) -> CalendarInfo {
+        let sourceTitle = cal.source.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slug = CalendarAccountSlug.make(from: sourceTitle, sourceIdentifier: cal.source.sourceIdentifier)
+        return CalendarInfo(
+            id: cal.calendarIdentifier,
+            account: slug,
+            name: cal.title,
+            sourceTitle: sourceTitle.isEmpty ? "Local" : sourceTitle,
+            color: cal.cgColor.flatMap(hexColor),
+            writable: cal.allowsContentModifications,
+            readOnly: !cal.allowsContentModifications
+        )
+    }
+
+    private static func event(from e: EKEvent) -> Event {
+        var id = e.eventIdentifier ?? e.calendarItemIdentifier
+        if e.hasRecurrenceRules || e.isDetached, let date = e.occurrenceDate {
+            id += "|\(Int(date.timeIntervalSince1970))"
+        }
+        let cal = Calendar.current
+        let start: String
+        let end: String
+        if e.isAllDay {
+            start = dayString(e.startDate)
+            end = dayString(cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: e.endDate))!)
+        } else {
+            start = e.startDate.ISO8601Format()
+            end = e.endDate.ISO8601Format()
+        }
+        let guests = e.attendees ?? []
+        let me = guests.first(where: \.isCurrentUser)
+        let sourceTitle = e.calendar.source.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slug = CalendarAccountSlug.make(from: sourceTitle, sourceIdentifier: e.calendar.source.sourceIdentifier)
+        let isMirror = (e.notes ?? "").localizedCaseInsensitiveContains(BusyMirrorEngine.noteMarker)
+        let transparency = e.availability == .free ? "transparent" : "opaque"
+        return Event(
+            id: id,
+            account: slug,
+            sourceTitle: sourceTitle.isEmpty ? "Local" : sourceTitle,
+            calendarId: e.calendar.calendarIdentifier,
+            calendarName: e.calendar.title,
+            summary: e.title,
+            location: e.location,
+            description: e.notes,
+            start: start,
+            end: end,
+            allDay: e.isAllDay,
+            transparency: transparency,
+            readOnly: !e.calendar.allowsContentModifications,
+            myResponse: me.map { response($0.participantStatus) },
+            organizer: e.organizer.map { person($0) },
+            attendees: guests.isEmpty ? nil : guests.map { person($0) },
+            isLumettoMirror: isMirror,
+            externalID: e.calendarItemExternalIdentifier
+        )
+    }
+
+    private static func person(_ p: EKParticipant) -> EventPerson {
+        EventPerson(
+            name: p.name,
+            email: p.url.scheme == "mailto" ? String(p.url.absoluteString.dropFirst(7)) : nil,
+            responseStatus: response(p.participantStatus),
+            isSelf: p.isCurrentUser
+        )
+    }
+
+    private static func response(_ status: EKParticipantStatus) -> String {
+        switch status {
+        case .accepted: "accepted"
+        case .declined: "declined"
+        case .tentative: "tentative"
+        default: "needsAction"
+        }
+    }
+
+    private static func dayString(_ date: Date) -> String {
+        let c = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    private static func hexColor(_ cgColor: CGColor) -> String? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let parts = cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components,
+              parts.count >= 3 else { return nil }
+        let byte = { (part: CGFloat) in Int((min(max(part, 0), 1) * 255).rounded()) }
+        return String(format: "#%02x%02x%02x", byte(parts[0]), byte(parts[1]), byte(parts[2]))
+    }
+}

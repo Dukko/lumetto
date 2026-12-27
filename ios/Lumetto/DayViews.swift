@@ -1,0 +1,370 @@
+import SwiftUI
+
+struct Block: Identifiable {
+    enum Item { case event(Event), task(TaskItem) }
+    let item: Item
+    /// Minutes from midnight, clipped to the day.
+    let start: Int, end: Int
+    var column = 0, columns = 1
+    var id: String {
+        switch item {
+        case .event(let e): e.key
+        case .task(let t): t.id
+        }
+    }
+}
+
+/// Puts overlapping events and reminders side by side.
+func layout(_ events: [Event], _ reminders: [TaskItem], on day: Date) -> [Block] {
+    var blocks = events.compactMap { e -> Block? in
+        let cal = Calendar.current
+        let next = cal.date(byAdding: .day, value: 1, to: day)!
+        guard let s = e.startDate, let f = e.endDate, s < next, f > day else { return nil }
+        // Clock time, not minutes elapsed, which are an hour off on daylight saving change days.
+        func clock(_ date: Date) -> Int { cal.component(.hour, from: date) * 60 + cal.component(.minute, from: date) }
+        let from = s < day ? 0 : clock(s), to = f >= next ? 24 * 60 : clock(f)
+        return Block(item: .event(e), start: from, end: max(to, from + 20))
+    }
+    // A reminder has no length, so it gets a half hour.
+    blocks += reminders.compactMap { task -> Block? in
+        guard let due = task.due else { return nil }
+        let at = Calendar.current.component(.hour, from: due) * 60 + Calendar.current.component(.minute, from: due)
+        let from = min(at, 24 * 60 - 30)
+        return Block(item: .task(task), start: from, end: from + 30)
+    }
+    blocks.sort { ($0.start, $0.end) < ($1.start, $1.end) }
+
+    for (i, place) in sideBySide(blocks.map { ($0.start, $0.end) }).enumerated() {
+        blocks[i].column = place.column
+        blocks[i].columns = place.columns
+    }
+    return blocks
+}
+
+/// Reminders and Trello cards due on each day, as the Mac calendar shows them.
+@MainActor func tasksByDay(_ store: Store) -> [Date: [TaskItem]] {
+    var tasks: [TaskItem] = []
+    if !store.hidden.contains(.reminders) { tasks += store.reminders.map(TaskItem.reminder) }
+    if !store.hidden.contains(.trello) { tasks += store.cards.map(TaskItem.card) }
+    var days: [Date: [TaskItem]] = [:]
+    for task in tasks {
+        guard let due = task.due, store.showDone || !task.done else { continue }
+        days[Calendar.current.startOfDay(for: due), default: []].append(task)
+    }
+    return days
+}
+
+struct DayGrid: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var mobile: Mobile
+    @AppStorage("firstHour") private var firstHour = 6
+    @AppStorage("lastHour") private var lastHour = 23
+    @AppStorage("openHour") private var openHour = 7
+    @AppStorage("allDayOpen") private var allDayOpen = false
+    @State private var overdueOpen = false
+    @Environment(\.openURL) private var openURL
+
+    // Both grow with the text size.
+    @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 56
+    @ScaledMetric(relativeTo: .caption2) private var gutter: CGFloat = 52
+
+    var body: some View {
+        let day = mobile.day
+        let next = Calendar.current.date(byAdding: .day, value: 1, to: day)!
+        let events = store.events.filter {
+            guard let s = $0.startDate, let e = $0.endDate else { return false }
+            return s < next && e > day
+        }
+        let allDay = events.filter { $0.allDay == true }
+        let timed = events.filter { $0.allDay != true }
+        // Reminders with a time sit on the grid. All-day ones and Trello cards sit above it.
+        let tasks = tasksByDay(store)[day] ?? []
+        let onGrid = { (task: TaskItem) in if case .reminder = task { return !task.allDay }; return false }
+        let above = tasks.filter { !onGrid($0) }
+        // Widen the chosen hours rather than hide an event.
+        let blocks = layout(timed, tasks.filter(onGrid), on: day)
+        let first = min(firstHour, blocks.map { $0.start / 60 }.min() ?? firstHour)
+        let last = max(lastHour, first + 1, blocks.map { ($0.end + 59) / 60 }.max() ?? lastHour)
+
+        // Newest first: what just slipped matters most.
+        let overdue = Calendar.current.isDateInToday(day)
+            ? mobile.tasks.filter { !$0.done && $0.due.map { $0 < day } == true }.sorted { $0.due! > $1.due! }
+            : []
+
+        VStack(spacing: 0) {
+            notices
+            if !overdue.isEmpty {
+                fold("Overdue", count(overdue.count, "task"), color: .danger, rows: overdue.count + 1, open: $overdueOpen) {
+                    let movable = overdue.filter(store.canReschedule)
+                    if !movable.isEmpty {
+                        Button("Move \(movable.count) to today", systemImage: "sun.max") {
+                            Task { await store.moveToToday(movable) }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .foregroundStyle(Color.brass)
+                    }
+                    ForEach(overdue) { task in row(task, showDate: true) }
+                }
+            }
+            if !allDay.isEmpty || !above.isEmpty { allDayList(allDay, above) }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    ZStack(alignment: .topLeading) {
+                        VStack(spacing: 0) {
+                            ForEach(first..<last, id: \.self) { hour in
+                                HStack(alignment: .top, spacing: 0) {
+                                    Text(Calendar.current.date(bySettingHour: hour % 24, minute: 0, second: 0, of: day)!
+                                        .formatted(.dateTime.hour()))
+                                        .font(.caption2).foregroundStyle(Color.muted)
+                                        .frame(width: gutter)
+                                    VStack(spacing: 0) {
+                                        Divider().overlay(Color.hairline)
+                                        Spacer(minLength: 0)
+                                    }
+                                }
+                                .frame(height: hourHeight)
+                                .contentShape(Rectangle())
+                                // Press and hold an empty slot to add an event there.
+                                .onLongPressGesture {
+                                    mobile.route = .newEvent(Calendar.current.date(bySettingHour: hour % 24, minute: 0, second: 0, of: day)!)
+                                }
+                                .id(hour)
+                            }
+                        }
+                        GeometryReader { geo in
+                            let width = geo.size.width - gutter - 8
+                            ForEach(blocks) { block in
+                                let w = width / CGFloat(block.columns)
+                                let h = CGFloat(block.end - block.start) / 60 * hourHeight - 2
+                                tile(block, height: h)
+                                    .frame(width: w - 3, height: max(18, h), alignment: .topLeading)
+                                    .offset(x: gutter + w * CGFloat(block.column),
+                                            y: CGFloat(block.start - first * 60) / 60 * hourHeight)
+                            }
+                        }
+                        if Calendar.current.isDateInToday(day) { nowLine(first: first, last: last) }
+                    }
+                    .padding(.bottom, 90)
+                }
+                .refreshable { await Task { await mobile.reload(force: true) }.value }
+                .onAppear { proxy.scrollTo(max(first, min(last - 1, openHour)), anchor: .top) }
+            }
+        }
+        .contentShape(Rectangle())
+        .sidewaysSwipe { mobile.step(days: $0) }
+    }
+
+    private func count(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
+
+    /// One line until tapped, then a list.
+    private func fold<Rows: View>(_ title: String, _ summary: String, color: Color, rows: Int, open: Binding<Bool>,
+                                  @ViewBuilder content: () -> Rows) -> some View {
+        VStack(spacing: 0) {
+            Button { withAnimation(.snappy) { open.wrappedValue.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(color)
+                    Text(summary).font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .rotationEffect(.degrees(open.wrappedValue ? 180 : 0))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal)
+                .frame(height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.parchment)
+            .accessibilityValue(open.wrappedValue ? "Expanded" : "Collapsed")
+            if open.wrappedValue {
+                ScrollView {
+                    VStack(spacing: 0) { content() }
+                        .font(.subheadline)
+                        .foregroundStyle(Color.parchment)
+                        .padding(.horizontal)
+                }
+                // A few rows, then it scrolls, so the hours stay on screen.
+                .frame(height: min(CGFloat(rows), 4.5) * 44)
+            }
+            Divider().overlay(Color.hairline)
+        }
+        .background(Color.surface)
+    }
+
+    /// All-day events and tasks without a time.
+    private func allDayList(_ events: [Event], _ tasks: [TaskItem]) -> some View {
+        let summary = [events.isEmpty ? nil : count(events.count, "event"),
+                       tasks.isEmpty ? nil : count(tasks.count, "task")]
+            .compactMap { $0 }.joined(separator: ", ")
+        return fold("All day", summary, color: .parchment, rows: events.count + tasks.count, open: $allDayOpen) {
+            ForEach(events, id: \.key) { event in
+                Button { mobile.route = .event(event) } label: {
+                    HStack(spacing: 8) {
+                        Group {
+                            if event.copies != nil { ColorTabs(event: event) }
+                            else { Capsule().fill(event.tint).frame(width: 4, height: 22) }
+                        }
+                        .frame(width: 32)
+                        if event.isHiddenPreview == true { Image(systemName: "eye.slash") }
+                        GlyphTitle(title: event.summary ?? "Untitled").lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+                    .inviteStyle(event)
+                    .opacity(event.isHiddenPreview == true ? 0.45 : 1)
+                }
+                .buttonStyle(.plain)
+                .contextMenu { CopyButtons(event: event); HideButtons(event: event) }
+            }
+            ForEach(tasks) { task in row(task) }
+        }
+    }
+
+    /// A task in one of the folded lists. Hold a card to move its date.
+    private func row(_ task: TaskItem, showDate: Bool = false) -> some View {
+        HStack {
+            chip(task)
+            if showDate, let due = task.dueLabel {
+                Text(due).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+        .frame(height: 44)
+        .contentShape(Rectangle())
+        .contextMenu {
+            if store.canReschedule(task) {
+                Button("Due today", systemImage: "sun.max") { move(task, 0) }
+                Button("Due tomorrow", systemImage: "sunrise") { move(task, 1) }
+                Button("Due next week", systemImage: "calendar") { move(task, 7) }
+            }
+        }
+    }
+
+    private func move(_ task: TaskItem, _ days: Int) {
+        Task { await store.push(task, daysFromToday: days) }
+    }
+
+    /// Anything wrong with loading, in the words the server used.
+    @ViewBuilder private var notices: some View {
+        let messages = [store.error, store.data.errors?["calendar"].map { "Calendar: \($0)" },
+                        store.data.reminders?.error, store.data.trello?.error,
+                        store.data.calendar?.sources?.values.contains("disconnected") == true
+                            ? "Showing read-only events via disconnected. Sign in with Google to edit them." : nil].compactMap { $0 }
+        if !messages.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(messages, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").lineLimit(2) }
+            }
+            .font(.footnote)
+            .foregroundStyle(Color.brass)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal).padding(.vertical, 6)
+            .background(Color.brass.opacity(0.12))
+        }
+    }
+
+    private func push(_ event: Event, minutes: Int = 0, days: Int = 0) {
+        guard let s = event.startDate, let e = event.endDate else { return }
+        let by = DateComponents(day: days, minute: minutes)
+        let cal = Calendar.current
+        Task { await store.move(event, start: cal.date(byAdding: by, to: s)!, end: cal.date(byAdding: by, to: e)!) }
+    }
+
+    /// A check box and a title, for a reminder or card.
+    private func chip(_ task: TaskItem) -> some View {
+        HStack(spacing: 5) {
+            Button { Task { await mobile.toggle(task) } } label: {
+                Image(systemName: { if case .card = task { return task.checked ? "checkmark.square.fill" : "square" }
+                                     return task.checked ? "checkmark.circle.fill" : "circle" }())
+                    .foregroundStyle(task.tint)
+                    .frame(minWidth: 44, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(task.checked ? "Reopen \(task.title)" : "Complete \(task.title)")
+            Button { mobile.route = Route(task) } label: {
+                GlyphTitle(title: task.title).strikethrough(task.done).lineLimit(1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.parchment)
+    }
+
+    @ViewBuilder private func tile(_ block: Block, height: CGFloat) -> some View {
+        switch block.item {
+        case .event(let event): tile(event, height: height)
+        case .task(let task):
+            chip(task)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .background(task.tint.opacity(0.18), in: .rect(cornerRadius: 7))
+                .clipped()
+        }
+    }
+
+    private func tile(_ event: Event, height: CGFloat) -> some View {
+        Button { mobile.route = .event(event) } label: {
+            HStack(alignment: .top, spacing: 5) {
+                if event.copies == nil { Capsule().fill(event.tint).frame(width: 3) }
+                else if height <= 34 { ColorTabs(event: event) }
+                VStack(alignment: .leading, spacing: 1) {
+                    if event.copies != nil || event.isHiddenPreview == true {
+                        // Beside the title there is no width to spare, so they sit on their own line when tall.
+                        if height > 34 {
+                            HStack(spacing: 3) {
+                                if event.copies != nil { ColorTabs(event: event) }
+                                if event.isHiddenPreview == true { Image(systemName: "eye.slash").font(.caption2) }
+                            }
+                        }
+                    }
+                    GlyphTitle(title: event.summary ?? "Untitled").font(.caption.weight(.semibold)).lineLimit(height > 40 ? 2 : 1)
+                    if height > 34, let s = event.startDate {
+                        Text(s.clock).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(3)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(event.blockTint.opacity(0.22), in: .rect(cornerRadius: 7))
+            .foregroundStyle(Color.parchment)
+            .opacity(event.isHiddenPreview == true ? 0.45 : 1)
+        }
+        .buttonStyle(.plain)
+        .inviteStyle(event)
+        .contextMenu {
+            if !event.isOOO {
+                Button("Prep with Agent", systemImage: "bubble.left.and.text.bubble.right") {
+                    mobile.route = .agent
+                    AgentModel.shared.day = mobile.day
+                    AgentModel.shared.prep(event, store: store)
+                }
+            }
+            InviteMenu(event: event)
+            CopyButtons(event: event)
+            HideButtons(event: event)
+            if let url = event.meetingURL {
+                Button("Join video meeting", systemImage: "video") { openURL(url) }
+            }
+            if !event.isReadOnly {
+                Button("Move 15 minutes later", systemImage: "clock") { push(event, minutes: 15) }
+                Button("Move 1 hour later", systemImage: "clock") { push(event, minutes: 60) }
+                Button("Move to next day", systemImage: "calendar") { push(event, days: 1) }
+            }
+        }
+    }
+
+    private func nowLine(first: Int, last: Int) -> some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let cal = Calendar.current
+            let mins = cal.component(.hour, from: context.date) * 60 + cal.component(.minute, from: context.date)
+            if mins >= first * 60 && mins <= last * 60 {
+                Rectangle().fill(Color.brass).frame(height: 2)
+                    .padding(.leading, gutter)
+                    .offset(y: CGFloat(mins - first * 60) / 60 * hourHeight)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}

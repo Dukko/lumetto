@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="glass-body" x1="256" y1="196" x2="768" y2="812" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F2F0EC" stop-opacity="0.58"/>
+      <stop offset="40%" stop-color="#D8D2C8" stop-opacity="0.38"/>
+      <stop offset="78%" stop-color="#B8B0A4" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#E8E1D6" stop-opacity="0.48"/>
+    </linearGradient>
+    <radialGradient id="glass-warm-refract" cx="468" cy="590" r="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFE9B5" stop-opacity="0.54"/>
+      <stop offset="55%" stop-color="#E5A135" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#E5A135" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass-rim" x1="256" y1="196" x2="768" y2="812" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.86"/>
+      <stop offset="35%" stop-color="#FFF7E8" stop-opacity="0.44"/>
+      <stop offset="72%" stop-color="#E6DED2" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+    </linearGradient>
+    <!-- Continuous thick rounded uppercase L path -->
+    <path id="glass-L-shape" d="M312,196 L380,196 C410,196 434,220 434,250 L434,578 C434,608 458,632 488,632 L714,632 C744,632 768,656 768,686 L768,756 C768,786 744,810 714,810 L312,810 C282,810 258,786 258,756 L258,250 C258,220 282,196 312,196 Z"/>
+  </defs>
+  <use href="#glass-L-shape" fill="url(#glass-body)"/>
+  <use href="#glass-L-shape" fill="url(#glass-warm-refract)"/>
+  <use href="#glass-L-shape" fill="none" stroke="url(#glass-rim)" stroke-width="5"/>
+</svg>

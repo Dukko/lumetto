@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en" data-theme="paper">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Support — Lumetto</title>
+  <meta name="description" content="Get help with Lumetto on iPhone, iPad, Mac, and self-hosted Docker deployments.">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=JetBrains+Mono:wght@400;500&family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>try{var t=localStorage.getItem('lumetto-site-theme');if(t==='paper'||t==='brass'||t==='midnight')document.documentElement.dataset.theme=t;}catch(e){}</script>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/site.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/">
+        <img src="/assets/icon.png" alt="Lumetto icon" width="28" height="28">
+        <span>Lumetto</span>
+      </a>
+      <div class="header-right">
+        <nav class="nav" aria-label="Primary">
+          <a href="/pro/">Pro</a>
+          <a href="/support/" aria-current="page">Support</a>
+          <a href="/privacy/">Privacy</a>
+          <a href="/terms/">Terms</a>
+        </nav>
+        <div class="lamp-switch" role="group" aria-label="Desk lighting theme">
+          <button type="button" class="lamp-btn" data-theme-set="paper" aria-pressed="true">Paper</button>
+          <button type="button" class="lamp-btn" data-theme-set="brass" aria-pressed="false">Brass</button>
+          <button type="button" class="lamp-btn" data-theme-set="midnight" aria-pressed="false">Midnight</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <article class="wrap narrow prose">
+      <h1>Support</h1>
+      <p class="meta">Email: <a href="mailto:support@lumetto.dev">support@lumetto.dev</a></p>
+
+      <div class="callout">
+        <strong>Email support</strong>
+        <p>Write to <a href="mailto:support@lumetto.dev">support@lumetto.dev</a> with your device (iPhone, iPad, Mac, or Docker), OS version, and what happened.</p>
+      </div>
+
+      <h2>Frequently Asked Questions</h2>
+
+      <h3>How do I connect my calendars and reminders?</h3>
+      <p>On iPhone, iPad, and Mac, grant Calendar and Reminders access when prompted. Lumetto reads every account already signed into Apple Settings (iCloud, Google, Outlook, Exchange) through EventKit, with no extra sign-in required.</p>
+
+      <h3>How does sync work between my iPhone and Mac?</h3>
+      <p>Preferences (visible calendars, custom colors, icons, hidden events, theme, and time-block links) sync automatically through your private iCloud (CloudKit) container. Make sure both devices are signed into the same Apple Account with iCloud Drive enabled.</p>
+
+      <h3>How do I restore Lumetto Pro on another device?</h3>
+      <p>Open <strong>Settings &rarr; Lumetto Pro</strong> and tap <strong>Restore Purchases</strong>. One Universal Purchase unlocks iPhone, iPad, and Mac (and supports Family Sharing where enabled).</p>
+
+      <h3>How do I cancel my subscription or request a refund?</h3>
+      <p>Open <em>Settings &rarr; Apple Account &rarr; Subscriptions &rarr; Lumetto</em> to cancel or switch plans. For refunds, visit <a href="https://reportaproblem.apple.com" rel="noreferrer">reportaproblem.apple.com</a>.</p>
+
+      <h2 id="self-hosted">Self-Hosted Docker Mode (Optional &amp; Free)</h2>
+      <p>To run the full web version on your own machine, start the server with <code>docker compose up -d</code>, add optional Google Calendar (calendar and profile scopes only) and Trello keys in <strong>Settings &rarr; Connections</strong>, and point native apps to your server URL if you want them connected. All features &mdash; including Smart Scheduling, Busy Mirroring, Markdown vaults, and BYOK AI &mdash; are included free in the self-hosted Web UI and REST API with no license key required.</p>
+      <p>On Linux, you can enable the optional SkyKeep sidecar with <code>docker compose --profile skykeep up -d</code> and set <code>LUMETTO_SKYKEEP_BIN</code> to access Apple Reminders and iCloud Calendar in the browser. Native Apple apps do not need SkyKeep.</p>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <span class="footer-brand">
+        <img src="/assets/icon.png" alt="Lumetto icon" width="22" height="22">
+        <span>&copy; 2026 Lumetto</span>
+      </span>
+      <div class="footer-links">
+        <a href="/">Home</a>
+        <a href="/pro/">Pro</a>
+        <a href="/privacy/">Privacy Policy</a>
+        <a href="/terms/">Terms of Use</a>
+        <a href="mailto:support@lumetto.dev">support@lumetto.dev</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

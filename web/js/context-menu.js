@@ -1,0 +1,190 @@
+// Reusable, dependency-free right-click context menu with nested submenus.
+
+function escHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+let activeMenuEl = null;
+let cleanupListeners = null;
+
+export function closeContextMenu() {
+  if (cleanupListeners) {
+    cleanupListeners();
+    cleanupListeners = null;
+  }
+  if (activeMenuEl) {
+    activeMenuEl.remove();
+    activeMenuEl = null;
+  }
+}
+
+function buildMenuList(menuEl, items) {
+  for (const item of items || []) {
+    if (!item) continue;
+    if (item.divider) {
+      const sep = document.createElement("div");
+      sep.className = "ctx-divider";
+      sep.setAttribute("role", "separator");
+      menuEl.appendChild(sep);
+      continue;
+    }
+    if (item.header) {
+      const hdr = document.createElement("div");
+      hdr.className = "ctx-header";
+      hdr.textContent = item.header;
+      menuEl.appendChild(hdr);
+      continue;
+    }
+    if (Array.isArray(item.children)) {
+      const wrap = document.createElement("div");
+      wrap.className = "ctx-sub-wrap";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ctx-item ctx-has-sub";
+      btn.setAttribute("role", "menuitem");
+      btn.setAttribute("aria-haspopup", "menu");
+      btn.setAttribute("aria-expanded", "false");
+      if (item.disabled) btn.disabled = true;
+      btn.innerHTML =
+        `${item.icon ? `<span class="ctx-icon" aria-hidden="true">${escHtml(item.icon)}</span>` : ""}` +
+        `<span class="ctx-label">${escHtml(item.label)}</span>` +
+        `<span class="ctx-hint" aria-hidden="true">▸</span>`;
+
+      const sub = document.createElement("div");
+      sub.className = "ctx-submenu";
+      sub.setAttribute("role", "menu");
+      sub.hidden = true;
+      buildMenuList(sub, item.children);
+
+      const openSub = () => {
+        if (btn.disabled) return;
+        menuEl.querySelectorAll(":scope > .ctx-sub-wrap").forEach((other) => {
+          if (other !== wrap) {
+            other.querySelector(":scope > .ctx-submenu")?.setAttribute("hidden", "");
+            other.querySelector(":scope > button")?.setAttribute("aria-expanded", "false");
+          }
+        });
+        sub.hidden = false;
+        btn.setAttribute("aria-expanded", "true");
+        sub.classList.remove("flip-left", "flip-up");
+        const rect = sub.getBoundingClientRect();
+        if (rect.right > window.innerWidth - 8) {
+          sub.classList.add("flip-left");
+        }
+        if (rect.bottom > window.innerHeight - 8) {
+          sub.classList.add("flip-up");
+        }
+      };
+
+      wrap.addEventListener("pointerenter", openSub);
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (sub.hidden) openSub();
+        else {
+          sub.hidden = true;
+          btn.setAttribute("aria-expanded", "false");
+        }
+      });
+
+      wrap.appendChild(btn);
+      wrap.appendChild(sub);
+      menuEl.appendChild(wrap);
+      continue;
+    }
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `ctx-item${item.danger ? " danger" : ""}${item.checked ? " is-checked" : ""}`;
+    btn.setAttribute("role", "menuitem");
+    if (item.disabled) btn.disabled = true;
+    const lead = item.swatch
+      ? `<span class="ctx-swatch" style="background:${escHtml(item.swatch)}" aria-hidden="true"></span>`
+      : item.icon
+        ? `<span class="ctx-icon" aria-hidden="true">${escHtml(item.icon)}</span>`
+        : "";
+    const hint = item.checked
+      ? `<span class="ctx-hint" aria-hidden="true">✓</span>`
+      : item.hint
+        ? `<span class="ctx-hint">${escHtml(item.hint)}</span>`
+        : "";
+    btn.innerHTML = `${lead}<span class="ctx-label">${escHtml(item.label)}</span>${hint}`;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (btn.disabled) return;
+      closeContextMenu();
+      item.onClick?.();
+    });
+    menuEl.appendChild(btn);
+  }
+}
+
+export function showContextMenu(clientX, clientY, items) {
+  closeContextMenu();
+  if (!items || !items.length) return;
+
+  const menu = document.createElement("div");
+  menu.className = "ctx-menu";
+  menu.setAttribute("role", "menu");
+  menu.style.left = `${clientX}px`;
+  menu.style.top = `${clientY}px`;
+  buildMenuList(menu, items);
+  document.body.appendChild(menu);
+  activeMenuEl = menu;
+
+  // Clamp inside viewport with 8px margin
+  const r = menu.getBoundingClientRect();
+  const maxLeft = Math.max(8, window.innerWidth - r.width - 8);
+  const maxTop = Math.max(8, window.innerHeight - r.height - 8);
+  menu.style.left = `${Math.max(8, Math.min(clientX, maxLeft))}px`;
+  menu.style.top = `${Math.max(8, Math.min(clientY, maxTop))}px`;
+
+  const onPointerDown = (e) => {
+    if (!menu.contains(e.target)) closeContextMenu();
+  };
+  const onContextElsewhere = (e) => {
+    if (!menu.contains(e.target)) closeContextMenu();
+  };
+  const onScroll = (e) => {
+    if (menu.contains(e.target)) return;
+    closeContextMenu();
+  };
+  const onResize = () => closeContextMenu();
+  const onKeyDown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeContextMenu();
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const focused = document.activeElement;
+    const scopeMenu = focused?.closest?.(".ctx-submenu, .ctx-menu") || menu;
+    const btns = Array.from(scopeMenu.querySelectorAll(":scope > button.ctx-item:not(:disabled), :scope > .ctx-sub-wrap > button.ctx-item:not(:disabled)"));
+    if (!btns.length) return;
+    const idx = btns.indexOf(focused);
+    const nextIdx = e.key === "ArrowDown"
+      ? (idx < 0 ? 0 : (idx + 1) % btns.length)
+      : (idx <= 0 ? btns.length - 1 : idx - 1);
+    btns[nextIdx].focus();
+  };
+
+  window.addEventListener("pointerdown", onPointerDown, true);
+  window.addEventListener("contextmenu", onContextElsewhere, true);
+  window.addEventListener("scroll", onScroll, true);
+  window.addEventListener("resize", onResize);
+  window.addEventListener("keydown", onKeyDown, true);
+
+  cleanupListeners = () => {
+    window.removeEventListener("pointerdown", onPointerDown, true);
+    window.removeEventListener("contextmenu", onContextElsewhere, true);
+    window.removeEventListener("scroll", onScroll, true);
+    window.removeEventListener("resize", onResize);
+    window.removeEventListener("keydown", onKeyDown, true);
+  };
+}

@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="en" data-theme="paper">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lumetto — Calendar, tasks, and meeting notes in one place</title>
+  <meta name="description" content="Apple Calendar, Reminders, Trello, and Markdown meeting notes in one local-first app for iPhone, iPad, and Mac, plus a free self-hosted Docker edition.">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=JetBrains+Mono:wght@400;500&family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>try{var t=localStorage.getItem('lumetto-site-theme');if(t==='paper'||t==='brass'||t==='midnight')document.documentElement.dataset.theme=t;}catch(e){}</script>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/site.js" defer></script>
+</head>
+<body class="home">
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/">
+        <img src="/assets/icon.png" alt="Lumetto icon" width="28" height="28">
+        <span>Lumetto</span>
+      </a>
+      <div class="header-right">
+        <nav class="nav" aria-label="Primary">
+          <a href="/pro/">Pro</a>
+          <a href="/support/">Support</a>
+          <a href="/privacy/">Privacy</a>
+          <a href="/terms/">Terms</a>
+        </nav>
+        <div class="lamp-switch" role="group" aria-label="Desk lighting theme">
+          <button type="button" class="lamp-btn" data-theme-set="paper" aria-pressed="true">Paper</button>
+          <button type="button" class="lamp-btn" data-theme-set="brass" aria-pressed="false">Brass</button>
+          <button type="button" class="lamp-btn" data-theme-set="midnight" aria-pressed="false">Midnight</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero-band">
+      <div class="wrap">
+        <div class="hero-top">
+          <div>
+            <div class="hero-brand-mark">
+              <img src="/assets/icon.png" alt="Lumetto app icon" width="56" height="56">
+            </div>
+            <h1>Your calendar, tasks, and meeting notes on one desk.</h1>
+          </div>
+          <div class="hero-aside">
+            <p class="hero-lead">Native on iPhone, iPhone Duo, iPad, and Mac, with a free self-hosted Docker option. Lumetto puts your calendars, Apple Reminders, Trello boards, and Markdown notes in a single local-first workspace.</p>
+            <div class="hero-actions">
+              <!-- Launch day: replace href with your live App Store URL and label with "Download on the App Store" -->
+              <a class="btn btn-primary" href="mailto:support@lumetto.dev?subject=Lumetto%20App%20Store%20Launch%20Notification&amp;body=Please%20let%20me%20know%20when%20Lumetto%20launches%20on%20the%20App%20Store.">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+                <span>Notify me on App Store launch</span>
+              </a>
+              <a class="btn btn-secondary" href="#self-hosted">Self-host with Docker</a>
+            </div>
+            <ul class="hero-facts" aria-label="Key product facts">
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="14" height="11" rx="2"/><path d="M6 19h6M18 8h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/></svg>
+                <span>iPhone, iPhone Duo, iPad &amp; Mac</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a5 5 0 0 1-.5-9.98A6 6 0 0 1 20 11a4 4 0 0 1-2.5 8z"/></svg>
+                <span>Apple Calendar, Reminders &amp; iCloud</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                <span>No analytics or tracking</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>
+                <span>Free core, optional Pro</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="showcase-stage" aria-label="Lumetto running on Mac and iPhone">
+          <img class="showcase-mac" src="/assets/showcase-mac.png" alt="Lumetto on macOS in the Brass dark theme showing calendars, quick capture, and the tasks sidebar" width="1920" height="1200">
+          <img class="showcase-ios" src="/assets/showcase-ios.png" alt="Lumetto on iPhone in the Paper light theme showing the 3-day calendar" width="900" height="1840">
+        </div>
+      </div>
+    </section>
+
+    <section class="etymology-band" id="why-lumetto" aria-label="Origin of the name Lumetto">
+      <div class="wrap">
+        <div class="etymology-grid">
+          <div class="etymology-lemma">
+            <span class="lemma-word">lu&middot;m&eacute;t&middot;to</span>
+            <span class="lemma-meta">Italian &middot; noun &middot; &ldquo;little lamp&rdquo;</span>
+          </div>
+          <div class="etymology-copy">
+            <p>In Italian, a <em>lumetto</em> is a small bedside or desk lamp. It lights what is right in front of you: your next meeting, the tasks due today, and the notes for the call you are about to join.</p>
+          </div>
+          <div class="etymology-switch">
+            <span class="etymology-switch-label">Try the themes</span>
+            <div class="lamp-switch lamp-switch-inline" role="group" aria-label="Switch page theme">
+              <button type="button" class="lamp-btn" data-theme-set="paper" aria-pressed="true">Paper</button>
+              <button type="button" class="lamp-btn" data-theme-set="brass" aria-pressed="false">Brass</button>
+              <button type="button" class="lamp-btn" data-theme-set="midnight" aria-pressed="false">Midnight</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="organize">
+      <div class="wrap split-band">
+        <div class="section-copy">
+          <h2>Fit real work into the gaps between meetings.</h2>
+          <p><em>Organize my day</em> in Lumetto Pro splits long tasks into chunks and places queued Trello cards and Reminders into your open hours. You review every block before it goes on the calendar.</p>
+          <div class="control-row">
+            <button type="button" class="btn btn-primary" id="organize-toggle" aria-pressed="false">Organize my day</button>
+          </div>
+          <p class="demo-status" id="organize-status" aria-live="polite">3 tasks queued &middot; 2h 45m fits in today&rsquo;s open slots</p>
+        </div>
+
+        <div class="desk-plate" id="demo-organize" data-state="queue">
+          <div class="plate-head">
+            <span>Tuesday &middot; Schedule Preview</span>
+            <span class="plate-head-meta">9:00 AM &ndash; 4:00 PM</span>
+          </div>
+          <div class="organize-grid">
+            <div class="day-timeline">
+              <div class="slot-row">
+                <span class="slot-time">9:00</span>
+                <div class="ev-chip ev-work">
+                  <span class="ev-label"><span class="ev-dot"></span>Weekly design review</span>
+                  <span class="ev-dur">90m</span>
+                </div>
+              </div>
+              <div class="slot-row">
+                <span class="slot-time">10:30</span>
+                <div class="ev-chip tall ev-chunk">
+                  <div class="ev-chunk-open"><span>Open window</span><span>90m</span></div>
+                  <div class="ev-chunk-filled">
+                    <span class="ev-label"><span class="ev-dot"></span>Write Q2 spec</span>
+                    <span class="ev-dur">90m</span>
+                  </div>
+                </div>
+              </div>
+              <div class="slot-row">
+                <span class="slot-time">12:00</span>
+                <div class="ev-chip ev-personal">
+                  <span class="ev-label"><span class="ev-dot"></span>Lunch with Marco</span>
+                  <span class="ev-dur">60m</span>
+                </div>
+              </div>
+              <div class="slot-row">
+                <span class="slot-time">1:15</span>
+                <div class="ev-chip ev-chunk">
+                  <div class="ev-chunk-open"><span>Open window</span><span>45m</span></div>
+                  <div class="ev-chunk-filled">
+                    <span class="ev-label"><span class="ev-dot"></span>Edit release notes</span>
+                    <span class="ev-dur">45m</span>
+                  </div>
+                </div>
+              </div>
+              <div class="slot-row">
+                <span class="slot-time">2:00</span>
+                <div class="ev-chip ev-work">
+                  <span class="ev-label"><span class="ev-dot"></span>Support triage</span>
+                  <span class="ev-dur">45m</span>
+                </div>
+              </div>
+              <div class="slot-row">
+                <span class="slot-time">3:00</span>
+                <div class="ev-chip ev-chunk">
+                  <div class="ev-chunk-open"><span>Open window</span><span>30m</span></div>
+                  <div class="ev-chunk-filled">
+                    <span class="ev-label"><span class="ev-dot"></span>Book train tickets</span>
+                    <span class="ev-dur">30m</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="task-queue" aria-label="Queued tasks">
+              <div class="queue-head">
+                <span>Queued Tasks</span>
+                <span class="tabular">3</span>
+              </div>
+              <div class="queue-item">
+                <span class="queue-item-title"><span class="queue-check"></span>Write Q2 spec</span>
+                <span class="queue-item-meta">Trello &middot; 90m chunk</span>
+              </div>
+              <div class="queue-item">
+                <span class="queue-item-title"><span class="queue-check"></span>Edit release notes</span>
+                <span class="queue-item-meta">Trello &middot; 45m chunk</span>
+              </div>
+              <div class="queue-item">
+                <span class="queue-item-title"><span class="queue-check"></span>Book train tickets</span>
+                <span class="queue-item-meta">Reminder &middot; 30m</span>
+              </div>
+              <div class="queue-done-note">
+                Every proposed block waits for your approval, and deleting the event returns the task to your queue.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-subtle" id="privacy-shield">
+      <div class="wrap split-band reverse">
+        <div class="desk-plate" id="demo-mirror" data-mirror="on" data-clip="on">
+          <div class="plate-head">
+            <span>Busy Mirroring &middot; Live Preview</span>
+            <span class="plate-head-meta">Personal &rarr; Work</span>
+          </div>
+          <div class="mirror-columns">
+            <div class="mirror-col">
+              <div class="mirror-col-title">
+                <span class="ev-dot" style="background:var(--personal-dot)"></span>
+                <span>Personal Calendar</span>
+              </div>
+              <div class="mirror-event ev-personal">
+                <span class="mirror-event-time">1:30 &ndash; 2:15 PM</span>
+                <span class="mirror-event-title">Dentist appointment</span>
+                <span class="mirror-event-loc">Dr. Alvarez, Suite 300</span>
+              </div>
+              <div class="mirror-event ev-personal" id="mirror-evening-block">
+                <span class="mirror-event-time">5:30 &ndash; 6:15 PM</span>
+                <span class="mirror-event-title">Pick up groceries</span>
+                <span class="mirror-event-loc">Co-op Market</span>
+              </div>
+            </div>
+
+            <div class="mirror-col">
+              <div class="mirror-col-title">
+                <span class="ev-dot" style="background:var(--work-dot)"></span>
+                <span>Work Calendar</span>
+              </div>
+              <div class="mirror-event ev-work">
+                <span class="mirror-event-time">10:00 &ndash; 11:00 AM</span>
+                <span class="mirror-event-title">Team planning</span>
+                <span class="mirror-event-loc">Room 4A</span>
+              </div>
+              <div class="mirror-event ev-mirror" data-mirror-slot="dentist" data-after-hours="false">
+                <span class="mirror-event-time">1:30 &ndash; 2:15 PM</span>
+                <span class="mirror-event-title">Busy</span>
+                <span class="mirror-event-loc">Title and location hidden</span>
+              </div>
+              <div class="mirror-event ev-mirror" data-mirror-slot="grocery" data-after-hours="true" hidden>
+                <span class="mirror-event-time">5:30 &ndash; 6:15 PM</span>
+                <span class="mirror-event-title">Busy</span>
+                <span class="mirror-event-loc">Title and location hidden</span>
+              </div>
+              <div class="mirror-empty-hint">
+                Personal events stay off your Work calendar while mirroring is paused.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-copy">
+          <h2>Hold time on your work calendar without sharing personal details.</h2>
+          <p>Busy Mirroring in Lumetto Pro copies personal appointments to your work calendar as plain &ldquo;Busy&rdquo; blocks. Titles, locations, and notes never cross accounts, and you can limit mirroring to work hours.</p>
+          <div class="toggle-stack">
+            <label class="switch-row" for="mirror-enabled">
+              <span>Mirror Personal &rarr; Work as &ldquo;Busy&rdquo;</span>
+              <input type="checkbox" id="mirror-enabled" checked>
+            </label>
+            <label class="switch-row" for="mirror-clip">
+              <span>Limit to work hours (9 AM &ndash; 4 PM)</span>
+              <input type="checkbox" id="mirror-clip" checked>
+            </label>
+          </div>
+          <p class="demo-status" id="mirror-status" aria-live="polite">1 personal event shown as &ldquo;Busy&rdquo; &middot; titles hidden &middot; 5:30 PM outside work hours</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="vault-ai">
+      <div class="wrap split-band">
+        <div class="section-copy">
+          <h2>Your Markdown vault, with your own AI key.</h2>
+          <p>Point Lumetto Pro at any local Markdown or Obsidian folder. It links matching past notes to upcoming meetings, lets you pin notes to events or Trello cards, and can draft a short prep sheet before a call.</p>
+          <p class="vault-guarantee">New prep notes are only created when no file exists at that path, so existing notes are never overwritten. Private, template, backup, and dot-folders are skipped automatically.</p>
+          <ul class="provider-list" aria-label="Supported BYOK AI providers">
+            <li>Apple Intelligence</li>
+            <li>OpenAI</li>
+            <li>Anthropic</li>
+            <li>Local Ollama</li>
+          </ul>
+        </div>
+
+        <div class="vault-sheet" aria-label="Sample Markdown meeting prep note">
+          <div class="vault-bar">
+            <span class="vault-path">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+              <span>Meeting Notes/Weekly design review.md</span>
+            </span>
+            <span class="vault-flag">Pinned &middot; Read / Create</span>
+          </div>
+          <div class="vault-body">
+            <h3>Weekly design review</h3>
+            <p class="vault-meta-line">Tue, May 12 &middot; With Marco &middot; Room 4A</p>
+            <p class="vault-note-p">Final visual check before Friday&rsquo;s release candidate. Review 3-day grid spacing, contrast across Paper, Brass, and Midnight themes, and Busy block hatching.</p>
+            <ul class="vault-checklist">
+              <li>
+                <span class="vault-check done" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg></span>
+                <span>Check 3-day WeekView spacing on iPhone and Mac</span>
+              </li>
+              <li>
+                <span class="vault-check" aria-hidden="true"></span>
+                <span>Send updated onboarding screens to Marco</span>
+              </li>
+              <li>
+                <span class="vault-check" aria-hidden="true"></span>
+                <span>Verify dark-mode badge contrast on muted chips</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-subtle" id="craft">
+      <div class="wrap">
+        <div class="band-heading">
+          <h2>The everyday details, included free.</h2>
+          <p>Small fixes for daily calendar clutter, built into the Free core on iPhone, iPad, and Mac.</p>
+        </div>
+
+        <div class="ledger">
+          <div class="ledger-row">
+            <h3>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="12" height="12" rx="2"/><path d="M9 20h10a2 2 0 0 0 2-2V8"/></svg>
+              <span>Collapsed duplicate events</span>
+            </h3>
+            <p>When the same meeting appears on both your Work and Personal calendars, Lumetto merges it into one block with color tabs for each calendar.</p>
+          </div>
+          <div class="ledger-row">
+            <h3>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a21.8 21.8 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19"/><path d="m1 1 22 22"/></svg>
+              <span>Hide without deleting</span>
+            </h3>
+            <p>Hide recurring holds and Google working-location entries (&ldquo;Home&rdquo;, &ldquo;Office&rdquo;) from your view without deleting or declining them for anyone else.</p>
+          </div>
+          <div class="ledger-row">
+            <h3>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+              <span>Inline RSVP replies</span>
+            </h3>
+            <p>See unanswered invites at a glance, reply Yes, Maybe, or No for one occurrence or the whole series, and dim declined events out of your schedule.</p>
+          </div>
+          <div class="ledger-row">
+            <h3>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <span>Natural-language Quick Capture</span>
+            </h3>
+            <p>Type &ldquo;Coffee tomorrow 10am @work&rdquo; from anywhere on Mac or iOS to create an event, Reminder, or Trello card.</p>
+          </div>
+          <div class="ledger-row">
+            <h3>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+              <span>Paper, Brass &amp; Midnight themes</span>
+            </h3>
+            <div class="ledger-row-body">
+              <p>Pick daylight Paper, warm dark Brass, or deep slate Midnight. Every theme keeps readable contrast across calendars, badges, and text.</p>
+              <div class="lamp-switch lamp-switch-inline" role="group" aria-label="Preview Lumetto theme">
+                <button type="button" class="lamp-btn" data-theme-set="paper" aria-pressed="true">Paper</button>
+                <button type="button" class="lamp-btn" data-theme-set="brass" aria-pressed="false">Brass</button>
+                <button type="button" class="lamp-btn" data-theme-set="midnight" aria-pressed="false">Midnight</button>
+              </div>
+            </div>
+          </div>
+          <div class="ledger-row">
+            <h3>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+              <span>Widgets &amp; Live Activities</span>
+            </h3>
+            <p>See your next meeting countdown on the Lock Screen, Home Screen, or Mac menu bar, with one-tap video join links.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="self-hosted">
+      <div class="wrap">
+        <div class="band-heading">
+          <h2>Native on Apple devices, or self-hosted in Docker.</h2>
+          <p>Run directly on iPhone, iPad, and Mac with no server at all, or host the web version yourself with Docker Compose.</p>
+        </div>
+
+        <div class="deploy-grid">
+          <div class="deploy-col">
+            <h3>Native Apple Apps</h3>
+            <p>Reads the calendars and reminders already configured in Apple Settings through EventKit. No separate server or account sign-in needed.</p>
+            <ul class="deploy-list">
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>
+                <span>Works with iCloud, Google, Outlook, and Exchange via Apple EventKit</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>
+                <span>Syncs colors, icons, hidden events, and preferences via your private iCloud database</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>
+                <span>Stores Trello and AI API keys in the Apple Keychain</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>
+                <span>Reads only the local or iCloud Drive Markdown folders you explicitly pick</span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="deploy-col">
+            <h3>Self-Hosted Docker (100% Free)</h3>
+            <p>Want a browser workspace on Linux or a home server? Run the full self-hosted container on your own hardware with every feature unlocked and zero telemetry.</p>
+            <div class="cmd-box">
+              <code id="docker-cmd">cp .env.example .env &amp;&amp; docker compose up -d</code>
+              <button type="button" class="copy-btn" id="copy-docker" data-copied="false" aria-label="Copy Docker command">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span>Copy</span>
+              </button>
+            </div>
+            <ul class="deploy-list">
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>
+                <span>Google Calendar OAuth requests only calendar and profile scopes (never Gmail)</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>
+                <span>Includes Smart Scheduling, Busy Mirroring, Markdown vaults, and BYOK AI for free &mdash; no license key required</span>
+              </li>
+            </ul>
+            <p class="deploy-note">On Linux, you can add the optional SkyKeep sidecar with <code>docker compose --profile skykeep up -d</code> to access Apple Reminders and iCloud Calendar in the browser. Native Apple apps do not need SkyKeep.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band band-subtle" id="pricing">
+      <div class="wrap">
+        <div class="band-heading">
+          <h2>Free core forever. Upgrade to Pro for automation.</h2>
+          <p>One Universal Purchase covers iPhone, iPad, and Mac on your Apple Account. Monthly and Yearly plans start with a 14-day free trial.</p>
+        </div>
+
+        <div class="pricing-grid">
+          <div class="tier">
+            <h3>Free Core</h3>
+            <div class="price">$0</div>
+            <p>Calendar, Apple Reminders, Trello two-way sync, Quick Capture, RSVP, event collapsing and hiding, iCloud sync, and Widgets.</p>
+            <div class="tier-foot">Free on Apple &middot; Full suite free on Docker</div>
+          </div>
+
+          <div class="tier featured">
+            <h3>Pro Yearly</h3>
+            <div class="price">$29.99 <span>/ year</span></div>
+            <p>Adds Smart Scheduling, Busy Mirroring, Markdown / Obsidian Vault integration, and the BYOK AI Assistant with overnight Auto-Prep.</p>
+            <div class="tier-foot">14-day free trial &middot; Save 50% vs. $4.99/mo</div>
+          </div>
+
+          <div class="tier">
+            <h3>Pro Lifetime</h3>
+            <div class="price">$44.99 <span>once</span></div>
+            <p>Pay once to unlock all four Pro features across every device on your Apple Account.</p>
+            <div class="tier-foot">One-time purchase &middot; No renewal</div>
+          </div>
+        </div>
+
+        <div class="closing-bar">
+          <p>Want a heads-up on launch day? Leave your email for a single note when Lumetto arrives on the App Store.</p>
+          <div class="closing-actions">
+            <!-- Launch day: swap href to your live App Store URL -->
+            <a class="btn btn-primary" href="mailto:support@lumetto.dev?subject=Lumetto%20App%20Store%20Launch%20Notification&amp;body=Please%20let%20me%20know%20when%20Lumetto%20launches%20on%20the%20App%20Store.">Notify me on launch</a>
+            <a class="btn btn-secondary" href="/pro/">Compare Free vs. Pro</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <span class="footer-brand">
+        <img src="/assets/icon.png" alt="Lumetto icon" width="22" height="22">
+        <span>&copy; 2026 Lumetto</span>
+      </span>
+      <div class="footer-links">
+        <a href="/pro/">Pro</a>
+        <a href="/privacy/">Privacy Policy</a>
+        <a href="/terms/">Terms of Use</a>
+        <a href="/support/">Support</a>
+        <a href="mailto:support@lumetto.dev">support@lumetto.dev</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

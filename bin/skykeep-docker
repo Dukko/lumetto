@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+exec docker exec -i "${LUMETTO_SKYKEEP_CONTAINER:-lumetto-skykeep}" /usr/local/bin/skykeep-cli "$@"

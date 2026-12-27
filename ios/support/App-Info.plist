@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>NSSupportsLiveActivities</key><true/>
+  <key>ITSAppUsesNonExemptEncryption</key><false/>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>NSLocalNetworkUsageDescription</key><string>Lumetto can reach your own server on this network, if you set its address.</string>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>app.lumetto.client</string>
+    <key>CFBundleURLSchemes</key><array><string>lumetto</string></array>
+  </dict></array>
+  <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>app.lumetto.client.refresh</string></array>
+  <key>UIBackgroundModes</key><array><string>fetch</string><string>remote-notification</string></array>
+  <key>UIApplicationSceneManifest</key><dict>
+    <key>UIApplicationSupportsMultipleScenes</key><true/>
+  </dict>
+</dict></plist>

@@ -1,0 +1,158 @@
+import SwiftUI
+
+/// Quick capture: type one line, or fill in an event, Out of Office, reminder or card.
+struct CaptureSheet: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var mobile: Mobile
+    @Environment(\.dismiss) private var dismiss
+    @SwiftUI.FocusState private var focused: Bool
+    @StateObject private var model: CaptureModel
+    @State private var detent = PresentationDetent.medium
+    @State private var asking = false
+
+    /// Something typed or dictated, or items waiting to be confirmed.
+    private var dirty: Bool {
+        !model.review.isEmpty || [model.line, model.draft.title, model.draft.location, model.draft.notes].contains { !$0.isEmpty }
+    }
+
+    init(kind: CaptureKind, day: Date?, at: Date? = nil) {
+        var d = EventDraft()
+        let cal = Calendar.current
+        let hour = cal.component(.hour, from: .now) + 1
+        // The next full hour today, or 9 AM on another day.
+        let base = day ?? .now
+        d.start = at ?? cal.date(bySettingHour: cal.isDateInToday(base) ? min(hour, 23) : 9, minute: 0, second: 0, of: base)!
+        d.end = d.start.addingTimeInterval(Double(NewItemDefaults.minutes) * 60)
+        d.account = NewItemDefaults.account
+        _model = StateObject(wrappedValue: CaptureModel(kind: kind, draft: d))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("Type", selection: $model.kind) {
+                    ForEach(CaptureKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                .listRowBackground(Color.clear)
+                .onChange(of: model.kind) { _, new in model.switched(to: new) }
+                switch model.kind {
+                case .quick:
+                    Section {
+                        TextField("Dentist Tuesday at 3, remind me the day before", text: $model.line, axis: .vertical)
+                            .lineLimit(1...4)
+                            .focused($focused)
+                            .onChange(of: model.line) { model.lineChanged() }
+                            .task(id: model.line) { if !model.smart { await model.readBack() } }
+                    } footer: {
+                        if model.review.isEmpty {
+                            Text(!model.preview.isEmpty ? model.preview
+                                 : model.smart ? "Type or dictate several things at once. You can check them before anything is saved."
+                                 : "Tags: @work, #rem, #trello, #ooo. Dates like tomorrow 9am or Dec 28-30.")
+                        }
+                    }
+                    ForEach($model.review) { $item in
+                        ReviewRow(item: $item) { model.review.removeAll { $0.id == item.id } }
+                    }
+                case .event, .ooo:
+                    EventFields(draft: $model.draft, ooo: model.kind == .ooo, isNew: true)
+                    if model.kind == .event && model.draft.title.isEmpty && !model.draft.allDay && model.draft.end > model.draft.start {
+                        Section {
+                            Button("Fill this time with tasks", systemImage: "wand.and.stars") {
+                                mobile.route = .plan(.day(window: DateInterval(start: model.draft.start, end: model.draft.end)))
+                            }
+                        }
+                    }
+                case .reminder, .card:
+                    Section {
+                        TextField("Title", text: $model.draft.title).focused($focused)
+                        Picker("List", selection: $model.listID) {
+                            Text(model.kind == .reminder ? "Default list" : "Choose a list").tag("")
+                            if model.kind == .reminder {
+                                ForEach(store.lists) { Text($0.title).tag($0.id) }
+                            } else {
+                                ForEach(store.boards) { board in
+                                    ForEach(board.lists ?? []) { Text("\(board.name) — \($0.name)").tag($0.id) }
+                                }
+                            }
+                        }
+                        Toggle("Due date", isOn: $model.hasDue)
+                            .onChange(of: model.hasDue) { _, on in if !on { model.recurrence = nil } }
+                        if model.hasDue {
+                            if model.kind == .reminder && store.usingEventKit {
+                                Toggle("All day", isOn: $model.reminderAllDay)
+                                DatePicker("Due", selection: $model.draft.start,
+                                           displayedComponents: model.reminderAllDay ? .date : [.date, .hourAndMinute])
+                                RecurrenceEditor(recurrence: $model.recurrence)
+                            } else {
+                                DatePicker("Due", selection: $model.draft.start)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("New")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) { if dirty { asking = true } else { dismiss() } }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button(model.saveLabel) {
+                    model.save(store, reviewing: { focused = false; detent = .large }) { dismiss() }
+                }
+                .disabled(!model.ready) }
+            }
+        }
+        .guardsEdits(dirty, asking: $asking) { dismiss() }
+        .presentationDetents([.medium, .large], selection: $detent)
+        .onAppear { focused = true }
+    }
+}
+
+/// One item the model read, open to correction before saving.
+private struct ReviewRow: View {
+    @Binding var item: CaptureItem
+    let remove: () -> Void
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        Section {
+            TextField("Title", text: $item.title, axis: .vertical).bold()
+            Picker("Type", selection: Binding(get: { item.kind }, set: { kind in
+                // List ids don't carry over between reminders and Trello.
+                item.listID = kind == .card ? store.boards.first?.lists?.first?.id : nil
+                item.kind = kind
+            })) {
+                ForEach(CaptureItem.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            if item.kind != .event { Toggle("Has date", isOn: $item.hasDate) }
+            if item.kind == .event || item.hasDate {
+                if item.kind != .card { Toggle("All day", isOn: $item.allDay) }
+                DatePicker("When", selection: $item.start,
+                           displayedComponents: item.allDay && item.kind != .card ? .date : [.date, .hourAndMinute])
+            }
+            switch item.kind {
+            case .event:
+                if !item.allDay { Stepper("\(item.minutes) min", value: $item.minutes, in: 15...720, step: 15) }
+                Picker("Account", selection: $item.account) {
+                    Text("Work").tag("work")
+                    Text("Personal").tag("personal")
+                }
+            case .reminder:
+                Picker("List", selection: $item.listID) {
+                    Text("Default list").tag(String?.none)
+                    ForEach(store.lists) { Text($0.title).tag(String?.some($0.id)) }
+                }
+            case .card:
+                Picker("Board & list", selection: $item.listID) {
+                    Text("Choose a list").tag(String?.none)
+                    ForEach(store.boards) { board in
+                        ForEach(board.lists ?? []) { Text("\(board.name) — \($0.name)").tag(String?.some($0.id)) }
+                    }
+                }
+            }
+            Button("Remove", systemImage: "xmark.circle", role: .destructive, action: remove)
+        }
+    }
+}
