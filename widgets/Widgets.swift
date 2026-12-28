@@ -137,7 +137,7 @@ struct ThreeDaysWidget: Widget {
             Frame(link: .today) { _ in ThreeDaysView(snap: entry.snap, now: entry.date) }
         }
         .configurationDisplayName("Three days")
-        .description("Today and the next two days, hour by hour.")
+        .description("Today and the next two days at a glance.")
         .supportedFamilies([.systemExtraLarge])
     }
 }
