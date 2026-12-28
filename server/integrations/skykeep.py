@@ -250,6 +250,22 @@ class SkyKeepClient:
         _health_cache[binary] = (now, result)
         return result
 
+    def _record_connected(self, list_count: int) -> None:
+        binary = self.resolve_binary()
+        if not binary:
+            return
+        _health_cache[binary] = (
+            time.time(),
+            {
+                "connected": True,
+                "configured": True,
+                "status": "connected",
+                "binary": binary,
+                "listCount": list_count,
+                "detail": f"Connected ({list_count} reminder lists)",
+            },
+        )
+
     def get_reminders(self) -> dict[str, Any]:
         lists_raw = self._parse_json(["--reminder-lists"])
         lists = [
@@ -331,6 +347,7 @@ class SkyKeepClient:
                 r["priority"] if r["priority"] else 99,
             ),
         )
+        self._record_connected(len(lists))
         return {
             "lists": lists,
             "items": reminders,
@@ -338,6 +355,115 @@ class SkyKeepClient:
             "source": "skykeep",
             "configured": True,
         }
+
+    def _matches_expected_fields(
+        self,
+        item: dict[str, Any],
+        expect_fields: dict[str, Any],
+    ) -> bool:
+        for key, val in expect_fields.items():
+            if key == "title":
+                if str(item.get("title") or "") != str(val).strip():
+                    return False
+            elif key == "notes":
+                if str(item.get("notes") or "").strip() != str(val or "").strip():
+                    return False
+            elif key == "flagged":
+                if bool(item.get("flagged", False)) != bool(val):
+                    return False
+            elif key == "priority":
+                if int(item.get("priority") or 0) != int(val):
+                    return False
+            elif key == "listId":
+                if str(item.get("listId") or "") != str(val).strip():
+                    return False
+            elif key == "allDay":
+                if bool(item.get("allDay", False)) != bool(val):
+                    return False
+            elif key == "due":
+                if val is None or str(val).strip() == "":
+                    if item.get("due") is not None:
+                        return False
+                else:
+                    raw_item_due = item.get("due")
+                    if not raw_item_due:
+                        return False
+                    item_all_day = bool(item.get("allDay", False))
+                    exp_all_day = (
+                        bool(expect_fields["allDay"])
+                        if "allDay" in expect_fields and expect_fields["allDay"] is not None
+                        else item_all_day
+                    )
+                    try:
+                        exp_ts = _iso_to_unix(str(val), self.tz_name, all_day=exp_all_day)
+                        got_ts = _iso_to_unix(str(raw_item_due), self.tz_name, all_day=item_all_day)
+                    except SkyKeepError:
+                        return False
+                    if got_ts != exp_ts:
+                        return False
+        return True
+
+    def wait_for_reminder_sync(
+        self,
+        reminder_id: str | None = None,
+        *,
+        expect_deleted: bool = False,
+        expect_completed: bool | None = None,
+        expect_fields: dict[str, Any] | None = None,
+        expect_title: str | None = None,
+        delays: tuple[float, ...] = (0.05, 0.1, 0.2, 0.35),
+    ) -> dict[str, Any] | None:
+        """Poll SkyKeep's read-only library until an async single-instance write lands."""
+        rid = str(reminder_id or "").strip()
+        target_title = (expect_title or "").strip()
+        for delay in delays:
+            if delay > 0:
+                time.sleep(delay)
+            try:
+                data = self.get_reminders()
+            except SkyKeepError as exc:
+                if exc.code == "needs_auth":
+                    raise
+                return None
+            items = data.get("items") if isinstance(data, dict) else None
+            if not isinstance(items, list):
+                continue
+            by_id = {
+                str(it.get("id") or ""): it
+                for it in items
+                if isinstance(it, dict) and it.get("id")
+            }
+            if expect_deleted and rid:
+                if rid not in by_id:
+                    return data
+                continue
+            if expect_completed is True and rid:
+                if rid not in by_id:
+                    return data
+                continue
+            if expect_completed is False and rid:
+                if rid in by_id:
+                    return data
+                continue
+            if expect_fields and rid:
+                item = by_id.get(rid)
+                if item and self._matches_expected_fields(item, expect_fields):
+                    return data
+                continue
+            if rid:
+                if rid in by_id:
+                    return data
+                continue
+            if target_title:
+                if any(
+                    str(it.get("title") or "").strip() == target_title
+                    for it in items
+                    if isinstance(it, dict)
+                ):
+                    return data
+                continue
+            return data
+        return None
 
     def create_reminder(
         self,

@@ -135,7 +135,7 @@ async def _build_status(
     ai_key = str(cfg.get("ai_api_key") or "")
     ai_provider = str(cfg.get("ai_provider") or "openai")
     skykeep_override = eventkit_override if eventkit_override is not None else (
-        _skykeep(cfg).quick_health() if quick_eventkit else _skykeep(cfg).quick_health()
+        _skykeep(cfg).quick_health() if quick_eventkit else await asyncio.to_thread(_skykeep(cfg).health)
     )
     return {
         "edition": entitlements.get_entitlements(cfg),
@@ -199,6 +199,35 @@ def _skykeep(cfg: dict[str, Any]) -> SkyKeepClient:
         if m.get("email")
     }
     return SkyKeepClient(str(cfg.get("skykeep_bin") or ""), cfg["timezone"], google_emails=emails)
+
+
+_SKYKEEP_SETTLE_DELAYS: tuple[float, ...] = (0.05, 0.1, 0.2, 0.35)
+
+
+async def _settle_skykeep_reminders(
+    client: SkyKeepClient,
+    *,
+    action: str,
+    reminder_id: str | None = None,
+    expect_deleted: bool = False,
+    expect_completed: bool | None = None,
+    expect_fields: dict[str, Any] | None = None,
+    expect_title: str | None = None,
+) -> None:
+    settled = await asyncio.to_thread(
+        client.wait_for_reminder_sync,
+        reminder_id,
+        expect_deleted=expect_deleted,
+        expect_completed=expect_completed,
+        expect_fields=expect_fields,
+        expect_title=expect_title,
+        delays=_SKYKEEP_SETTLE_DELAYS,
+    )
+    if settled is not None:
+        etag, _ = sync_hub.cache.set("reminders:all", settled)
+        sync_hub.broadcast("reminders", action=action, etag=etag)
+    else:
+        sync_hub.invalidate("reminders", action=action)
 
 
 def _cached_trello_boards() -> list[dict[str, Any]] | None:
@@ -545,7 +574,8 @@ async def update_pro_license(payload: LicenseUpdatePayload) -> dict[str, Any]:
 
 @app.get("/api/v1/settings/connections", tags=["settings"])
 async def get_connections(request: Request, refresh: bool = Query(default=False)) -> dict[str, Any]:
-    del refresh
+    if refresh:
+        invalidate_skykeep_health()
     return await _build_status(load_config(), request)
 
 
@@ -688,18 +718,24 @@ async def capture_create(payload: CapturePayload) -> dict[str, Any]:
                 target_list_id = _match_reminder_list_id(rem_data.get("lists") or [], parsed["listHint"])
             except SkyKeepError:
                 target_list_id = None
+        client = _skykeep(cfg)
         try:
             created = await asyncio.to_thread(
-                _skykeep(cfg).create_reminder,
+                client.create_reminder,
                 title=parsed["title"],
                 list_id=target_list_id,
                 due_iso=parsed["due"],
                 all_day=bool(parsed["allDay"]),
                 flagged=bool(parsed["flagged"]),
             )
+            await _settle_skykeep_reminders(
+                client,
+                action="created",
+                reminder_id=created.get("id"),
+                expect_title=created.get("title"),
+            )
         except SkyKeepError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-        sync_hub.invalidate("reminders", action="created")
         return {"parsed": parsed, "created": created}
 
     # trello card
@@ -783,7 +819,18 @@ async def get_overview(
             )
         try:
             data = await sync_hub.get_reminders(cfg, force_refresh=refresh)
-            return data, sk.quick_health(), None
+            health = sk.quick_health()
+            if not health.get("connected") and data.get("source") == "skykeep" and not data.get("error"):
+                count = len(data.get("lists") or [])
+                health = {
+                    "connected": True,
+                    "configured": True,
+                    "status": "connected",
+                    "binary": health.get("binary") or sk.binary_path,
+                    "listCount": count,
+                    "detail": f"Connected ({count} reminder lists)",
+                }
+            return data, health, None
         except SkyKeepError as exc:
             return (
                 {
@@ -1388,13 +1435,22 @@ async def complete_timeblock(event_key: str) -> dict[str, Any]:
     if link.get("source") == "reminder" and link.get("reminderId"):
         rem = None
         if str(cfg.get("skykeep_bin") or "").strip():
+            sk = _skykeep(cfg)
             try:
-                rem = await asyncio.to_thread(_skykeep(cfg).set_completed, str(link["reminderId"]), True)
+                rem = await asyncio.to_thread(sk.set_completed, str(link["reminderId"]), True)
+                await _settle_skykeep_reminders(
+                    sk,
+                    action="timeblock_completed",
+                    reminder_id=str(link["reminderId"]),
+                    expect_completed=True,
+                )
             except SkyKeepError as exc:
                 raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+            updated = timeblocks.save_link(event_key, {**link, "completed": True})
+            return {"ok": True, "link": updated, **({"reminder": rem} if rem is not None else {})}
         updated = timeblocks.save_link(event_key, {**link, "completed": True})
         sync_hub.invalidate("reminders", action="timeblock_completed")
-        return {"ok": True, "link": updated, **({"reminder": rem} if rem is not None else {})}
+        return {"ok": True, "link": updated}
     raise HTTPException(status_code=400, detail="Only Trello- or reminder-linked time-blocks can be completed here.")
 
 
@@ -1702,18 +1758,24 @@ async def create_reminder(payload: ReminderCreate) -> dict[str, Any]:
             status_code=501,
             detail="Reminders are managed natively via EventKit on Apple devices. Configure optional SkyKeep for self-hosted Web UI support.",
         )
+    client = _skykeep(cfg)
     try:
         res = await asyncio.to_thread(
-            _skykeep(cfg).create_reminder,
+            client.create_reminder,
             title=payload.title,
             list_id=payload.listId,
             due_iso=payload.due,
             all_day=payload.allDay,
             flagged=payload.flagged,
         )
+        await _settle_skykeep_reminders(
+            client,
+            action="created",
+            reminder_id=res.get("id"),
+            expect_title=res.get("title"),
+        )
     except SkyKeepError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    sync_hub.invalidate("reminders", action="created")
     return res
 
 
@@ -1730,20 +1792,28 @@ async def patch_reminder(
         )
     updates = payload.model_dump(exclude_unset=True)
     edit_kwargs: dict[str, Any] = {}
+    edit_fields: dict[str, Any] = {}
     if "title" in updates and updates["title"] is not None:
         edit_kwargs["title"] = updates["title"]
+        edit_fields["title"] = updates["title"]
     if "notes" in updates:
         edit_kwargs["notes"] = updates["notes"]
+        edit_fields["notes"] = updates["notes"]
     if "due" in updates:
         edit_kwargs["due_iso"] = updates["due"]
+        edit_fields["due"] = updates["due"]
     if "allDay" in updates and updates["allDay"] is not None:
         edit_kwargs["all_day"] = updates["allDay"]
+        edit_fields["allDay"] = updates["allDay"]
     if "flagged" in updates and updates["flagged"] is not None:
         edit_kwargs["flagged"] = updates["flagged"]
+        edit_fields["flagged"] = updates["flagged"]
     if "priority" in updates and updates["priority"] is not None:
         edit_kwargs["priority"] = updates["priority"]
+        edit_fields["priority"] = updates["priority"]
     if "listId" in updates and updates["listId"] is not None:
         edit_kwargs["list_id"] = updates["listId"]
+        edit_fields["listId"] = updates["listId"]
 
     has_completed = "completed" in updates and updates["completed"] is not None
     if not edit_kwargs and not has_completed:
@@ -1758,12 +1828,25 @@ async def patch_reminder(
         if edit_kwargs:
             edit_res = await asyncio.to_thread(client.edit_reminder, reminder_id, **edit_kwargs)
             result.update(edit_res)
+            if has_completed:
+                await asyncio.to_thread(
+                    client.wait_for_reminder_sync,
+                    reminder_id,
+                    expect_fields=edit_fields,
+                    delays=_SKYKEEP_SETTLE_DELAYS,
+                )
         if has_completed:
             comp_res = await asyncio.to_thread(client.set_completed, reminder_id, bool(updates["completed"]))
             result.update(comp_res)
+        await _settle_skykeep_reminders(
+            client,
+            action="updated",
+            reminder_id=reminder_id,
+            expect_completed=bool(updates["completed"]) if has_completed else None,
+            expect_fields=None if has_completed else edit_fields,
+        )
     except SkyKeepError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    sync_hub.invalidate("reminders", action="updated")
     return result
 
 
@@ -1775,14 +1858,20 @@ async def delete_reminder(reminder_id: str) -> dict[str, Any]:
             status_code=501,
             detail="Reminders are managed natively via EventKit on Apple devices. Configure optional SkyKeep for self-hosted Web UI support.",
         )
+    client = _skykeep(cfg)
     try:
-        res = await asyncio.to_thread(_skykeep(cfg).delete_reminder, reminder_id)
+        res = await asyncio.to_thread(client.delete_reminder, reminder_id)
+        await _settle_skykeep_reminders(
+            client,
+            action="deleted",
+            reminder_id=reminder_id,
+            expect_deleted=True,
+        )
     except SkyKeepError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     for link in timeblocks.list_links(reminder_id=reminder_id):
         if link.get("eventKey"):
             timeblocks.delete_link(str(link["eventKey"]))
-    sync_hub.invalidate("reminders", action="deleted")
     return {"ok": True, **res}
 
 

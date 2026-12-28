@@ -607,3 +607,241 @@ def test_skykeep_edit_and_delete_cli_args(tmp_path: Path, monkeypatch: pytest.Mo
         sk.edit_reminder("R4", title="New")
     assert exc_cli.value.status_code == 502
     assert exc_cli.value.code == "cli_error"
+
+
+def test_skykeep_wait_for_reminder_sync_and_live_cache_priming(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from server.integrations import skykeep
+
+    client = _setup_temp_env(tmp_path, monkeypatch)
+    fake_bin = tmp_path / "skykeep"
+    fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
+    monkeypatch.setenv("LUMETTO_SKYKEEP_BIN", str(fake_bin))
+    monkeypatch.setattr(main_mod, "_SKYKEEP_SETTLE_DELAYS", (0.0, 0.0, 0.0))
+    skykeep.invalidate_health_cache()
+    main_mod.sync_hub.cache.delete_prefix("reminders:")
+
+    state: dict[str, Any] = {
+        "items": [
+            {
+                "id": "r1",
+                "listId": "l1",
+                "listTitle": "Personal",
+                "title": "Old title",
+                "notes": "",
+                "due": None,
+                "allDay": False,
+                "flagged": False,
+                "priority": 0,
+                "completed": False,
+                "bucket": "anytime",
+                "source": "skykeep",
+                "readOnly": False,
+            }
+        ],
+        "pending_edit": None,
+        "pending_edit_delay": 0,
+        "pending_complete": None,
+        "pending_complete_delay": 0,
+        "pending_delete": None,
+        "pending_delete_delay": 0,
+        "reads": 0,
+    }
+
+    def _fake_get_reminders(self) -> dict[str, Any]:
+        state["reads"] += 1
+        if state["pending_edit"] is not None:
+            if state["pending_edit_delay"] > 0:
+                state["pending_edit_delay"] -= 1
+            else:
+                patch = state["pending_edit"]
+                state["pending_edit"] = None
+                for it in state["items"]:
+                    if it["id"] == "r1":
+                        it.update(patch)
+        if state["pending_complete"] is not None:
+            if state["pending_complete_delay"] > 0:
+                state["pending_complete_delay"] -= 1
+            else:
+                rid = state["pending_complete"]
+                state["pending_complete"] = None
+                state["items"] = [it for it in state["items"] if it["id"] != rid]
+        if state["pending_delete"] is not None:
+            if state["pending_delete_delay"] > 0:
+                state["pending_delete_delay"] -= 1
+            else:
+                rid = state["pending_delete"]
+                state["pending_delete"] = None
+                state["items"] = [it for it in state["items"] if it["id"] != rid]
+        return {
+            "lists": [{"id": "l1", "title": "Personal"}, {"id": "l2", "title": "Work"}],
+            "items": [dict(it) for it in state["items"]],
+            "source": "skykeep",
+            "configured": True,
+        }
+
+    def _fake_edit(self, rid: str, **kw: Any) -> dict[str, Any]:
+        patch: dict[str, Any] = {}
+        if "title" in kw:
+            patch["title"] = kw["title"]
+        if "notes" in kw:
+            patch["notes"] = kw["notes"]
+        if "due_iso" in kw:
+            patch["due"] = kw["due_iso"]
+        if "all_day" in kw:
+            patch["allDay"] = kw["all_day"]
+        if "flagged" in kw:
+            patch["flagged"] = kw["flagged"]
+        if "priority" in kw:
+            patch["priority"] = kw["priority"]
+        if "list_id" in kw:
+            patch["listId"] = kw["list_id"]
+        state["pending_edit"] = patch
+        state["pending_edit_delay"] = 1
+        return {"id": rid, **patch, "source": "skykeep"}
+
+    def _fake_complete(self, rid: str, completed: bool) -> dict[str, Any]:
+        if completed:
+            state["pending_complete"] = rid
+            state["pending_complete_delay"] = 1
+        return {"id": rid, "completed": completed, "source": "skykeep"}
+
+    def _fake_delete(self, rid: str) -> dict[str, Any]:
+        state["pending_delete"] = rid
+        state["pending_delete_delay"] = 1
+        return {"id": rid, "deleted": True, "source": "skykeep"}
+
+    monkeypatch.setattr(skykeep.SkyKeepClient, "get_reminders", _fake_get_reminders)
+    monkeypatch.setattr(skykeep.SkyKeepClient, "edit_reminder", _fake_edit)
+    monkeypatch.setattr(skykeep.SkyKeepClient, "set_completed", _fake_complete)
+    monkeypatch.setattr(skykeep.SkyKeepClient, "delete_reminder", _fake_delete)
+
+    # 1. Edit retries until reflected and primes reminders:all cache
+    r_edit = client.patch(
+        "/api/v1/reminders/r1",
+        json={
+            "title": "New title",
+            "notes": "Bring laptop",
+            "due": "2026-12-28",
+            "allDay": True,
+            "flagged": True,
+            "priority": 1,
+            "listId": "l2",
+        },
+    )
+    assert r_edit.status_code == 200
+    assert state["reads"] == 2
+    reads_after_edit = state["reads"]
+    r_cached = client.get("/api/v1/reminders")
+    assert r_cached.status_code == 200
+    assert state["reads"] == reads_after_edit
+    item = r_cached.json()["items"][0]
+    assert item["title"] == "New title"
+    assert item["notes"] == "Bring laptop"
+    assert item["due"] == "2026-12-28"
+    assert item["allDay"] is True
+    assert item["flagged"] is True
+    assert item["priority"] == 1
+    assert item["listId"] == "l2"
+
+    # 2. Completion settles and primes cache
+    r_comp = client.patch("/api/v1/reminders/r1", json={"completed": True})
+    assert r_comp.status_code == 200
+    reads_after_comp = state["reads"]
+    assert reads_after_comp == reads_after_edit + 2
+    assert client.get("/api/v1/reminders").json()["items"] == []
+    assert state["reads"] == reads_after_comp
+
+    # 3. Re-seed item, verify delete settles and primes cache
+    state["items"] = [{"id": "r2", "listId": "l1", "title": "To delete", "source": "skykeep"}]
+    r_del = client.delete("/api/v1/reminders/r2")
+    assert r_del.status_code == 200
+    reads_after_del = state["reads"]
+    assert reads_after_del == reads_after_comp + 2
+    assert client.get("/api/v1/reminders").json()["items"] == []
+    assert state["reads"] == reads_after_del
+
+    # 4. needs_auth during settle propagates as HTTP 409
+    def _auth_fail(self) -> dict[str, Any]:
+        raise skykeep.SkyKeepError("No SkyKeep library signed in yet.", status_code=409, code="needs_auth")
+
+    monkeypatch.setattr(skykeep.SkyKeepClient, "get_reminders", _auth_fail)
+    r_patch_409 = client.patch("/api/v1/reminders/r1", json={"title": "Blocked"})
+    assert r_patch_409.status_code == 409
+    r_del_409 = client.delete("/api/v1/reminders/r1")
+    assert r_del_409.status_code == 409
+
+
+def test_skykeep_connections_and_overview_report_live_health(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import subprocess
+    from server.integrations import skykeep
+
+    client = _setup_temp_env(tmp_path, monkeypatch)
+    fake_bin = tmp_path / "skykeep"
+    fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
+    monkeypatch.setenv("LUMETTO_SKYKEEP_BIN", str(fake_bin))
+    skykeep.invalidate_health_cache()
+    main_mod.sync_hub.cache.delete_prefix("reminders:")
+
+    calls: list[list[str]] = []
+
+    def _fake_run(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        calls.append(list(args))
+        if args == ["--reminder-lists"]:
+            return subprocess.CompletedProcess(
+                args=args,
+                returncode=0,
+                stdout=json.dumps([{"id": "l1", "title": "Personal"}]),
+                stderr="",
+            )
+        if args == ["--reminders", "l1"]:
+            return subprocess.CompletedProcess(
+                args=args,
+                returncode=0,
+                stdout=json.dumps([]),
+                stderr="",
+            )
+        return subprocess.CompletedProcess(args=args, returncode=0, stdout="[]", stderr="")
+
+    monkeypatch.setattr(skykeep.SkyKeepClient, "_run", _fake_run)
+
+    r_conn = client.get("/api/v1/settings/connections")
+    assert r_conn.status_code == 200
+    sk_status = r_conn.json()["skykeep"]
+    assert sk_status["connected"] is True
+    assert sk_status["status"] == "connected"
+    assert sk_status["listCount"] == 1
+    assert calls == [["--reminder-lists"]]
+
+    # refresh=1 invalidates cache and re-runs health probe
+    r_conn_refresh = client.get("/api/v1/settings/connections?refresh=1")
+    assert r_conn_refresh.status_code == 200
+    assert r_conn_refresh.json()["skykeep"]["connected"] is True
+    assert len(calls) == 2
+
+    # Even with an empty health cache, overview derives connected status from cached reminders payload
+    skykeep.invalidate_health_cache()
+    main_mod.sync_hub.cache.set(
+        "reminders:all",
+        {
+            "lists": [{"id": "l1", "title": "Personal"}],
+            "items": [],
+            "source": "skykeep",
+            "configured": True,
+        },
+    )
+    r_overview = client.get("/api/v1/overview?days=3")
+    assert r_overview.status_code == 200
+    ov_sk = r_overview.json()["status"]["skykeep"]
+    assert ov_sk["connected"] is True
+    assert ov_sk["status"] == "connected"
+
+
+def test_skykeep_sidecar_dockerfile_pins_v0_4_1_checksums():
+    dockerfile = (Path(__file__).resolve().parent.parent / "skykeep-sidecar" / "Dockerfile").read_text(encoding="utf-8")
+    assert "SKYKEEP_VERSION=0.4.1" in dockerfile
+    assert "5568f40093d753bdd3ed7ec2b52d00e0039c682e76d4f0a546e46eaf46780d9c" in dockerfile
+    assert "acdc80aeb975c2a34710d078576c8cd7df030b788ea1a2d7d8b0915c973820d5" in dockerfile
+    assert "sha256sum -c -" in dockerfile
+    assert "v0.2.1" not in dockerfile

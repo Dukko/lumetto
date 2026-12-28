@@ -200,7 +200,7 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
     if (remindersData?.error) {
       notices.push(`
         <div class="notice-banner ${remindersData.code === "needs_auth" ? "" : "error"}">
-          <strong>${remindersData.code === "needs_auth" ? "EventKit needs sign-in" : "Reminders offline"}</strong>
+          <strong>${remindersData.code === "needs_auth" ? (remindersData.source === "skykeep" ? "SkyKeep needs sign-in" : "EventKit needs sign-in") : "Reminders offline"}</strong>
           <span>${esc(remindersData.error)}</span>
           <div class="notice-actions">
             <button type="button" class="pane-action" data-action="open-conn">Setup</button>
