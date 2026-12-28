@@ -387,10 +387,18 @@ final class CarPlayCoreTests: XCTestCase {
         XCTAssertEqual(Event(id: "1", location: "120 Market St, San Francisco, CA").physicalLocation, "120 Market St, San Francisco, CA")
         XCTAssertEqual(Event(id: "1", location: "120 Market St, San Francisco, CA").shortLocation, "120 Market St")
         XCTAssertEqual(Event(id: "2", location: "Studio B (https://zoom.us/j/12345)").physicalLocation, "Studio B")
+        XCTAssertEqual(Event(id: "8", location: "120 Market St (Suite 400)").physicalLocation, "120 Market St (Suite 400)")
+        XCTAssertEqual(Event(id: "9", location: "Building A [Floor 2]").physicalLocation, "Building A [Floor 2]")
+        XCTAssertEqual(Event(id: "10", location: "Room 4B (https://acme.webex.com/meet/jdoe)").physicalLocation, "Room 4B")
+        XCTAssertEqual(Event(id: "11", location: "https://zoom.us/j/12345, 120 Market St").physicalLocation, "120 Market St")
         XCTAssertNil(Event(id: "3", location: "https://meet.google.com/abc-defg-hij").physicalLocation)
         XCTAssertNil(Event(id: "4", location: "Zoom").physicalLocation)
         XCTAssertNil(Event(id: "5", location: "Google Meet").physicalLocation)
         XCTAssertNil(Event(id: "6", location: "Microsoft Teams").physicalLocation)
+        XCTAssertNil(Event(id: "12", location: "Microsoft Teams Meeting").physicalLocation)
+        XCTAssertNil(Event(id: "13", location: "Webex").physicalLocation)
+        XCTAssertNil(Event(id: "14", location: "FaceTime").physicalLocation)
+        XCTAssertNil(Event(id: "15", location: "meet.google.com/abc-defg-hij").physicalLocation)
         XCTAssertNil(Event(id: "7", location: "   ").physicalLocation)
     }
 

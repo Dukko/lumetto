@@ -54,20 +54,22 @@ extension Event {
     /// A cleaned street address or room name, or nil for online-only links and generic virtual labels.
     public var physicalLocation: String? {
         guard var raw = location?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
-        let lower = raw.lowercased()
-        if lower.hasPrefix("http://") || lower.hasPrefix("https://") { return nil }
-        while let link = Event.meetingLink(in: raw) {
-            let updated = raw.replacingOccurrences(of: link.absoluteString, with: "")
-            if updated == raw { break }
-            raw = updated
-        }
-        raw = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "()[]|,;-:")))
+        // Strip full URLs (Zoom, Meet, Teams, Webex, etc.) and bare schemeless meeting links.
+        let urlPattern = #"(?i)https?://[^\s<>"')\]]+"#
+        let bareLinkPattern = #"(?i)\b(?:meet\.google\.com|(?:[\w-]+\.)*zoom\.us|teams\.microsoft\.com)/[^\s<>"')\]]+"#
+        raw = raw.replacingOccurrences(of: urlPattern, with: " ", options: .regularExpression)
+        raw = raw.replacingOccurrences(of: bareLinkPattern, with: " ", options: .regularExpression)
+        // Drop only empty wrapper brackets left behind after removing a link; preserve real parentheticals like "(Suite 400)".
+        raw = raw.replacingOccurrences(of: #"\(\s*\)|\[\s*\]"#, with: " ", options: .regularExpression)
+        raw = raw.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        raw = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "|,;-:")))
         guard !raw.isEmpty else { return nil }
         let cleanedLower = raw.lowercased()
-        if cleanedLower.hasPrefix("http://") || cleanedLower.hasPrefix("https://") { return nil }
         let virtualLabels: Set<String> = [
-            "zoom", "zoom meeting", "google meet", "meet", "microsoft teams", "teams",
-            "teams meeting", "online", "virtual", "remote", "video call", "phone", "call"
+            "zoom", "zoom meeting", "zoom link", "google meet", "google meet link", "meet",
+            "microsoft teams", "microsoft teams meeting", "teams", "teams meeting",
+            "webex", "webex meeting", "cisco webex", "facetime", "slack huddle",
+            "online", "virtual", "remote", "video call", "phone", "phone call", "call"
         ]
         if virtualLabels.contains(cleanedLower) { return nil }
         return raw

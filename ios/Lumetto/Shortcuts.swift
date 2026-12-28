@@ -5,6 +5,11 @@ import Foundation
 import MapKit
 import UIKit
 
+private func spokenTitle(_ summary: String?, fallback: String = "Untitled meeting") -> String {
+    let trimmed = (summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? fallback : trimmed
+}
+
 struct QuickCaptureIntent: AppIntent {
     static let title: LocalizedStringResource = "Capture"
     static let description = IntentDescription("Add an event, reminder or card from one sentence.")
@@ -75,7 +80,7 @@ struct UpNextIntent: AppIntent {
         guard let event = events.nextMeeting(after: .now), let start = event.startDate, let end = event.endDate else {
             return .result(dialog: "No more meetings today.")
         }
-        let name = event.summary ?? "Untitled event"
+        let name = spokenTitle(event.summary, fallback: "Untitled event")
         let place = event.shortLocation.map { ", at \($0)" } ?? ""
         if start <= .now { return .result(dialog: "\(name) is on until \(end.clock)\(place). \(event.accountWord) calendar.") }
         let minutes = max(1, Int(start.timeIntervalSinceNow / 60))
@@ -136,7 +141,7 @@ struct NavigateToNextMeetingIntent: AppIntent {
     static let title: LocalizedStringResource = "Navigate to next meeting"
     static let description = IntentDescription("Start driving directions in Apple Maps to your next meeting's location.")
     static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
-    static let openAppWhenRun = false
+    static let supportedModes: IntentModes = .background
 
     @Dependency private var store: Store
 
@@ -150,22 +155,28 @@ struct NavigateToNextMeetingIntent: AppIntent {
         guard let target, let address = target.physicalLocation else {
             if let next, let host = next.meetingURL?.host(), let start = next.startDate {
                 let service = host.contains("zoom") ? "Zoom" : host.contains("meet") ? "Google Meet" : "Teams"
-                return .result(dialog: "\(next.summary ?? "Your next meeting") at \(start.clock) is online on \(service) with no street address.")
+                let nextName = spokenTitle(next.summary, fallback: "Your next meeting")
+                return .result(dialog: "\(nextName) at \(start.clock) is online on \(service) with no street address.")
             }
             return .result(dialog: "No upcoming meetings today have a street address.")
         }
         let label = target.shortLocation ?? address
-        let meetingName = target.summary ?? "your meeting"
+        let meetingName = spokenTitle(target.summary, fallback: "your meeting")
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = address
         if let item = (try? await MKLocalSearch(request: request).start())?.mapItems.first {
             item.name = item.name ?? label
-            _ = item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDriving])
-            return .result(dialog: "Starting directions to \(label) for \(meetingName).")
+            if item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDriving]) {
+                return .result(dialog: "Starting directions to \(label) for \(meetingName).")
+            }
         }
-        if let encoded = address.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-           let mapsURL = URL(string: "maps://?daddr=\(encoded)&dirflg=d"),
-           await UIApplication.shared.open(mapsURL) {
+        var components = URLComponents()
+        components.scheme = "maps"
+        components.queryItems = [
+            URLQueryItem(name: "daddr", value: address),
+            URLQueryItem(name: "dirflg", value: "d"),
+        ]
+        if let mapsURL = components.url, await UIApplication.shared.open(mapsURL) {
             return .result(dialog: "Starting directions to \(label) for \(meetingName).")
         }
         return .result(dialog: "I couldn’t open Apple Maps for \(label).")
@@ -183,12 +194,24 @@ struct StartDriveActivityIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let events = await store.glance()?.events ?? store.events
-        guard let event = await LiveMeeting.startForDrive(store, events: events),
-              let start = event.startDate else {
+        switch await LiveMeeting.startForDrive(store, events: events) {
+        case .started(let event):
+            let name = spokenTitle(event.summary, fallback: "your meeting")
+            if let start = event.startDate, start <= .now, let end = event.endDate {
+                return .result(dialog: "Started Live Activity for \(name), on until \(end.clock).")
+            }
+            if let start = event.startDate {
+                return .result(dialog: "Started Live Activity for \(name) at \(start.clock).")
+            }
+            return .result(dialog: "Started Live Activity for \(name).")
+        case .noUpcomingMeeting:
             return .result(dialog: "No meetings coming up in the next 90 minutes.")
+        case .activitiesDisabled:
+            return .result(dialog: "Live Activities are turned off for Lumetto in Settings.")
+        case .failed(let event):
+            let name = spokenTitle(event.summary, fallback: "your meeting")
+            return .result(dialog: "Couldn’t start a Live Activity for \(name). Open Lumetto and try again.")
         }
-        let name = event.summary ?? "your meeting"
-        return .result(dialog: "Started Live Activity for \(name) at \(start.clock).")
     }
 }
 

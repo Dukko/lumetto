@@ -124,13 +124,18 @@ struct AccountDot: View {
     let event: WidgetEvent
     var place = true
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.showsWidgetContainerBackground) private var showsBackground
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
         let look = Look(scheme)
+        let adaptive = !showsBackground || renderingMode != .fullColor
         HStack(spacing: 5) {
             Circle().fill(look.color(event)).frame(width: 7, height: 7).widgetAccentable()
             Text([event.account, place ? event.where_ : ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.wMeta).foregroundStyle(look.ink(event)).lineLimit(1)
+                .font(.wMeta)
+                .foregroundStyle(adaptive ? AnyShapeStyle(.secondary) : AnyShapeStyle(look.ink(event)))
+                .lineLimit(1)
         }
     }
 }
@@ -189,13 +194,17 @@ struct StaleLine: View {
     let snap: Snapshot
     let now: Date
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.showsWidgetContainerBackground) private var showsBackground
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
+        let adaptive = !showsBackground || renderingMode != .fullColor
+        let ink = adaptive ? AnyShapeStyle(.secondary) : AnyShapeStyle(Look(scheme).secondary)
         if snap.unreachable {
-            Text("Server unreachable").font(.wTiny).foregroundStyle(Look(scheme).secondary)
+            Text("Server unreachable").font(.wTiny).foregroundStyle(ink)
         } else if let saved = snap.staleSince(now) {
             Text("As of \(Calendar.current.isDate(saved, inSameDayAs: now) ? saved.short : saved.formatted(.dateTime.weekday(.abbreviated).hour().minute()))")
-                .font(.wTiny).foregroundStyle(Look(scheme).secondary)
+                .font(.wTiny).foregroundStyle(ink)
         }
     }
 }

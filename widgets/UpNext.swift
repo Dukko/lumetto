@@ -79,7 +79,7 @@ struct UpNextView: View {
                     AccountDot(event: event)
                     Spacer(minLength: 2)
                     if let later = up.later {
-                        Divider().overlay(look.p.hairline)
+                        Divider().overlay(adaptiveForeground ? AnyShapeStyle(.tertiary) : AnyShapeStyle(look.p.hairline))
                         Text("\(later.start.clockOnly) \(later.title)").font(.wMeta).foregroundStyle(secondaryInk(look))
                             .lineLimit(1).privacySensitive(redactTitles)
                     }

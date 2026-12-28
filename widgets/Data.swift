@@ -93,16 +93,20 @@ struct WidgetEvent: Identifiable, Equatable {
     var join: URL?
     var physicalPlace: String? = nil
 
+    var shortPhysicalPlace: String? {
+        guard let physicalPlace else { return nil }
+        let head = physicalPlace.split(separator: ",", maxSplits: 1).first
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let value = head.isEmpty ? physicalPlace : head
+        return value.isEmpty ? nil : value
+    }
+
     /// "Room 214", or the video service.
     var where_: String {
         if let host = join?.host() {
             return host.contains("zoom") ? "Zoom" : host.contains("meet") ? "Meet" : "Teams"
         }
-        if let physicalPlace {
-            let head = physicalPlace.split(separator: ",", maxSplits: 1).first
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
-            return head.isEmpty ? physicalPlace : head
-        }
+        if let shortPhysicalPlace { return shortPhysicalPlace }
         return place.hasPrefix("http") ? "" : String(place.prefix { $0 != "," })
     }
 }

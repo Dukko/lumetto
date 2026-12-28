@@ -55,6 +55,14 @@ struct DriveNextView: View {
                 Text("Open Lumetto on iPhone.")
                     .font(.footnote)
                     .foregroundStyle(secondaryInk(look))
+            } else if snap.unreachable {
+                Text("Offline")
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(primaryInk(look))
+                Text("Server unreachable")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(secondaryInk(look))
+                Spacer(minLength: 0)
             } else if let event = up.current ?? up.next {
                 let status = up.current != nil
                     ? "Now · \(span(event.end.timeIntervalSince(now))) left"
@@ -104,14 +112,13 @@ struct DriveNextView: View {
 
     @ViewBuilder
     private func footer(for event: WidgetEvent, look: Look) -> some View {
-        if let place = event.physicalPlace, !place.isEmpty {
-            let short = place.split(separator: ",", maxSplits: 1).first
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? place
-            Label(short.isEmpty ? place : short, systemImage: "mappin.and.ellipse")
+        if let short = event.shortPhysicalPlace {
+            Label(short, systemImage: "mappin.and.ellipse")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(secondaryInk(look))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
+                .privacySensitive(redactTitles)
         } else {
             Text("\(event.start.clockOnly) – \(event.end.clockOnly)")
                 .font(.footnote.weight(.medium))

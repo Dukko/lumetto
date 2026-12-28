@@ -84,8 +84,8 @@ struct SettingsSheet: View {
                 }
                 Section {
                     Toggle("Show meeting titles when locked", isOn: $store.showTitlesWhenLocked)
-                        .onChange(of: store.showTitlesWhenLocked) { _, _ in
-                            Task { await LiveMeeting.sync(store, canStart: false) }
+                        .onChange(of: store.showTitlesWhenLocked) { _, enabled in
+                            Task { await LiveMeeting.updatePrivacy(showTitles: enabled) }
                         }
                 } header: {
                     Text("CarPlay & Lock Screen")

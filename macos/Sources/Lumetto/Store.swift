@@ -373,7 +373,7 @@ final class Store: ObservableObject {
         let url = Self.savedCopy
         disk.async {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? raw.write(to: url, options: [.atomic, .completeFileProtection])
+            try? raw.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }
 

@@ -20,18 +20,21 @@ struct MeetingLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     let redact = !(meeting.showTitleWhenLocked == true)
+                    let place = meeting.location?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let hasPlace = !(place ?? "").isEmpty
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(meeting.title).font(.headline).lineLimit(2).privacySensitive(redact)
-                            if let place = meeting.location, !place.isEmpty {
+                            if let place, hasPlace {
                                 Label(place, systemImage: "mappin.and.ellipse")
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(brass)
                                     .lineLimit(1)
+                                    .privacySensitive(redact)
                             }
                         }
                         Spacer(minLength: 8)
-                        if let join = meeting.join, meeting.location == nil { JoinLink(url: join, tint: brass, ink: .black) }
+                        if let join = meeting.join, !hasPlace { JoinLink(url: join, tint: brass, ink: .black) }
                     }
                 }
             } compactLeading: {
@@ -55,6 +58,8 @@ private struct MeetingLockScreen: View {
         let look = Look(scheme)
         let meeting = context.state
         let redact = !(meeting.showTitleWhenLocked == true)
+        let place = meeting.location?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasPlace = !(place ?? "").isEmpty
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(context.attributes.account).font(.caption.weight(.semibold)).foregroundStyle(look.p.brass)
@@ -64,17 +69,18 @@ private struct MeetingLockScreen: View {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(meeting.title).font(.headline).lineLimit(2).privacySensitive(redact)
-                    if let place = meeting.location, !place.isEmpty {
+                    if let place, hasPlace {
                         Label(place, systemImage: "mappin.and.ellipse")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(look.p.brass)
                             .lineLimit(1)
+                            .privacySensitive(redact)
                     }
                     Text("\(meeting.start.short) – \(meeting.end.short)").font(.caption).foregroundStyle(look.secondary)
                         .monospacedDigit()
                 }
                 Spacer(minLength: 0)
-                if let join = meeting.join, meeting.location == nil { JoinLink(url: join, tint: look.p.brass, ink: look.onBrass) }
+                if let join = meeting.join, !hasPlace { JoinLink(url: join, tint: look.p.brass, ink: look.onBrass) }
             }
         }
         .padding(14)

@@ -39,7 +39,7 @@ struct NextDaysView: View {
                                         Circle().fill(look.color(e)).frame(width: 7, height: 7).widgetAccentable()
                                         // The account in words for tinted looks, where the dot can't say it.
                                         TimeLabel(event: e)
-                                        Text(e.title).font(.wRow).foregroundStyle(look.p.parchment).privacySensitive()
+                                        Text(e.title).font(.wRow).foregroundStyle(look.p.parchment).privacySensitive(!snap.showTitlesWhenLocked)
                                     }
                                     .lineLimit(1)
                                 }
@@ -157,7 +157,7 @@ struct ThreeDaysView: View {
     private func block(_ e: WidgetEvent, height: CGFloat, look: Look) -> some View {
         Link(destination: DeepLink.event(e.id).url) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(e.title).font(.wTiny.weight(.semibold)).foregroundStyle(look.p.parchment).privacySensitive()
+                Text(e.title).font(.wTiny.weight(.semibold)).foregroundStyle(look.p.parchment).privacySensitive(!snap.showTitlesWhenLocked)
                 if height >= 40 {
                     Text([e.account, e.where_].filter { !$0.isEmpty }.joined(separator: " · ")).font(.wTiny).foregroundStyle(look.ink(e))
                 }
