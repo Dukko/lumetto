@@ -242,7 +242,7 @@ struct WeekView: View {
                 .padding(.top, 10)
                 .padding(.bottom, 96)
             }
-            .refreshable { await Task { await mobile.reload(force: true) }.value }
+            .refreshable { await Task { await mobile.forceRefresh(showFeedback: true) }.value }
             .onAppear {
                 let target = initialScrollHour(first: first, last: last, showsToday: showsToday)
                 proxy.scrollTo(target, anchor: .top)
@@ -940,7 +940,7 @@ struct WeekView: View {
                 }
                 .padding(.bottom, 96)
             }
-            .refreshable { await Task { await mobile.reload(force: true) }.value }
+            .refreshable { await Task { await mobile.forceRefresh(showFeedback: true) }.value }
             .onAppear { proxy.scrollTo(mobile.day, anchor: .top) }
             .onChange(of: mobile.day) { _, day in proxy.scrollTo(day, anchor: .top) }
         }

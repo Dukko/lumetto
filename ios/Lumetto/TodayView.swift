@@ -10,7 +10,7 @@ struct TodayView: View {
         NavigationStack {
             Group {
                 if horizontalSizeClass == .regular {
-                    DuoSplitContainer(primaryRatio: 0.62, fallbackSecondaryWidth: 320) {
+                    DuoSplitContainer(storageKey: "splitRatio.today", primaryRatio: 0.60, minPaneWidth: 250) {
                         dayColumn
                     } secondary: {
                         TodayTasksPane()
@@ -157,6 +157,9 @@ private struct TodayTasksPane: View {
             }
             .canvasBackground()
             .contentMargins(.bottom, 90, for: .scrollContent)
+            .refreshable {
+                await Task { await mobile.forceRefresh(showFeedback: true) }.value
+            }
             .overlay {
                 if overdue.isEmpty && dueOnDay.isEmpty && upNext.isEmpty {
                     ContentUnavailableView("All clear", systemImage: "checkmark.circle")
@@ -239,7 +242,7 @@ struct DayStrip: View {
         .padding(.horizontal, 8)
         .contentShape(Rectangle())
         .highPriorityGesture(swipe)
-        .task(id: month.start) { await load(from: start, days: rows * 7, month: month.start) }
+        .task(id: "\(month.start.timeIntervalSince1970)-\(store.refreshCount)") { await load(from: start, days: rows * 7, month: month.start) }
     }
 
     private func cell(_ date: Date, events mine: [Event], tasks: [TaskItem]) -> some View {

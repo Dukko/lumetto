@@ -449,7 +449,12 @@ struct VaultTab: View {
             }
         }
         .task(id: vaultTick) { await loadRoot() }
-        .refreshable { await loadRoot() }
+        .refreshable {
+            await Task {
+                await loadRoot()
+                await store.forceRefresh(showFeedback: false)
+            }.value
+        }
         .task(id: query + "\u{0}" + scope) { await search() }
         .task(id: "\(pins.notes.map(\.relPath))\(store.events.count) \(store.reminders.count) \(store.cards.count)") {
             guard !store.isLocalMode else { return }

@@ -274,4 +274,55 @@ final class ICalSubscriptionTests: XCTestCase {
         let afterDelete = await service.fetchEvents(from: date(2026, 4, 30), to: date(2026, 5, 5), force: false)
         XCTAssertTrue(afterDelete.events.isEmpty)
     }
+
+    func testFetchEventsForceRefreshBypassesRefreshInterval() async throws {
+        let suiteName = "lumetto-ical-force-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(suiteName, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        final class CounterBox: @unchecked Sendable {
+            var count = 0
+            var summary = "Initial Event"
+        }
+        let box = CounterBox()
+
+        let service = ICalSubscriptionService(
+            defaults: defaults,
+            cacheDirectory: tempDir,
+            refreshInterval: 60 * 60,
+            fetcher: { _ in
+                box.count += 1
+                let ics = """
+                BEGIN:VCALENDAR
+                VERSION:2.0
+                X-WR-CALNAME:Force Feed
+                BEGIN:VEVENT
+                UID:force-1
+                SUMMARY:\(box.summary)
+                DTSTART:20260501T100000Z
+                DTEND:20260501T110000Z
+                END:VEVENT
+                END:VCALENDAR
+                """
+                return (Data(ics.utf8), 200)
+            }
+        )
+
+        _ = try await service.subscribe(urlString: "https://example.com/force.ics", name: "Force Feed", colorHex: "#6ba07d")
+        XCTAssertEqual(box.count, 1)
+
+        // Cached fetch within refreshInterval should NOT re-fetch
+        box.summary = "Updated Event"
+        let cached = await service.fetchEvents(from: date(2026, 4, 30), to: date(2026, 5, 5), force: false)
+        XCTAssertEqual(box.count, 1)
+        XCTAssertTrue(cached.events.contains(where: { $0.summary == "Initial Event" }))
+
+        // Force fetch MUST bypass refreshInterval and return updated event
+        let forced = await service.fetchEvents(from: date(2026, 4, 30), to: date(2026, 5, 5), force: true)
+        XCTAssertEqual(box.count, 2)
+        XCTAssertTrue(forced.events.contains(where: { $0.summary == "Updated Event" }))
+    }
 }

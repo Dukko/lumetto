@@ -36,6 +36,10 @@ final class Mobile: ObservableObject {
         if store.usingEventKit { await store.reloadEventKit() }
     }
 
+    func forceRefresh(showFeedback: Bool = true) async {
+        await store.forceRefresh(showFeedback: showFeedback)
+    }
+
     /// Shows a day, loading its events if they are outside what was fetched.
     func select(_ date: Date) {
         let cal = Calendar.current

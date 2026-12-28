@@ -308,7 +308,7 @@ public final class LocalDataSource: LumettoDataSource, @unchecked Sendable {
     }
 
     public func fetchOverview(start: Date, end: Date, days: Int, force: Bool) async throws -> Overview {
-        async let calTask = calendars.fetch(from: start, to: end)
+        async let calTask = calendars.fetch(from: start, to: end, refreshSources: force)
         async let subTask = subscriptions.fetchEvents(from: start, to: end, force: force)
         async let gcalTask = google.fetchEvents(from: start, to: end)
         let calResult = await calTask

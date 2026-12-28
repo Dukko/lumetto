@@ -25,6 +25,21 @@ struct LumettoApp: App {
         WindowGroup {
             SceneRoot(store: store)
         }
+        .commands {
+            CommandMenu("Calendar") {
+                Button("Refresh") {
+                    Task { await store.forceRefresh(showFeedback: true) }
+                }
+                .keyboardShortcut("r", modifiers: [.command])
+                .disabled(store.isRefreshing)
+
+                Button("Force Refresh") {
+                    Task { await store.forceRefresh(showFeedback: true) }
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(store.isRefreshing)
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { Self.askForRefresh() }
         }
@@ -216,6 +231,7 @@ struct RootView: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active { checkNext(); Task { await mobile.becameActive() } }
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: store.refreshCount)
     }
 
     private func takeInbox() {

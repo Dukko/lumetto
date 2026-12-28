@@ -91,11 +91,19 @@ public final class LocalCalendarService: @unchecked Sendable {
         }
     }
 
+    public func refreshSources() {
+        guard isAuthorized else { return }
+        queue.sync { store.refreshSourcesIfNecessary() }
+    }
+
     /// Reads all EventKit calendars (across every account on the device) and events in `[start, end)`.
-    public func fetch(from start: Date, to end: Date) async -> (calendars: [CalendarInfo], events: [Event]) {
+    public func fetch(from start: Date, to end: Date, refreshSources: Bool = false) async -> (calendars: [CalendarInfo], events: [Event]) {
         guard isAuthorized else { return ([], []) }
         return await withCheckedContinuation { continuation in
             queue.async {
+                if refreshSources {
+                    self.store.refreshSourcesIfNecessary()
+                }
                 let rawCalendars = self.store.calendars(for: .event)
                 let calendars = rawCalendars
                     .map { Self.calendarInfo(from: $0) }

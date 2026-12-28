@@ -132,6 +132,9 @@ final class Store: ObservableObject {
 
     @Published var data = Overview() { didSet { visibleEvents = nil } }
     @Published var error: String?
+    @Published var isRefreshing = false
+    /// Incremented after every completed force refresh so pull-to-refresh views and haptics can react.
+    @Published var refreshCount = 0
     @Published var needsSignIn = false {
         didSet {
             guard needsSignIn else { return }
@@ -620,7 +623,7 @@ final class Store: ObservableObject {
     }
 
     /// Offline, or on a server without this, the list stays as it was.
-    func loadCalendars() async {
+    func loadCalendars(force: Bool = false) async {
         if isDemoMode {
             let demo = demoDataSource.calendars()
             if demo != calendars { calendars = demo }
@@ -636,7 +639,8 @@ final class Store: ObservableObject {
         let subs = localDataSource.subscriptions.calendars()
         if subs != subscribedCalendars { subscribedCalendars = subs }
         struct Reply: Decodable { var calendars: [CalendarInfo] }
-        guard let raw = try? await API.send("GET", "/calendar/calendars", query: ["includeMeta": "1"]),
+        let query = force ? ["includeMeta": "1", "refresh": "1"] : ["includeMeta": "1"]
+        guard let raw = try? await API.send("GET", "/calendar/calendars", query: query),
               let reply = try? JSONDecoder().decode(Reply.self, from: raw) else { return }
         // The main calendar first, then by name.
         let stamped = reply.calendars.map { cal -> CalendarInfo in
@@ -653,18 +657,22 @@ final class Store: ObservableObject {
     }
 
     func reloadSubscribed(force: Bool = false) {
+        Task { [weak self] in
+            await self?.reloadSubscribedAndWait(force: force)
+        }
+    }
+
+    func reloadSubscribedAndWait(force: Bool = false) async {
         guard !isDemoMode else { return }
         subscribedGeneration += 1
         let mine = subscribedGeneration
         let cal = Calendar.current
         let start = cal.date(byAdding: .day, value: -Store.loadedMargin, to: anchor)!
         let end = cal.date(byAdding: .day, value: dayCount + Store.loadedMargin, to: anchor)!
-        Task {
-            let result = await localDataSource.subscriptions.fetchEvents(from: start, to: end, force: force)
-            guard mine == subscribedGeneration else { return }
-            if result.calendars != subscribedCalendars { subscribedCalendars = result.calendars }
-            if result.events != subscribedEvents { subscribedEvents = result.events }
-        }
+        let result = await localDataSource.subscriptions.fetchEvents(from: start, to: end, force: force)
+        guard mine == subscribedGeneration else { return }
+        if result.calendars != subscribedCalendars { subscribedCalendars = result.calendars }
+        if result.events != subscribedEvents { subscribedEvents = result.events }
     }
 
     // MARK: Calendar Management
@@ -982,7 +990,7 @@ final class Store: ObservableObject {
         }
     }
 
-    func refresh(force: Bool = false) async {
+    func refresh(force: Bool = false, skipSideLoads: Bool = false) async {
         if isLocalMode {
             generation += 1
             let mine = generation
@@ -1026,8 +1034,10 @@ final class Store: ObservableObject {
             return
         }
         keepSending()
-        reloadICloud()
-        reloadSubscribed(force: force)
+        if !skipSideLoads {
+            reloadICloud()
+            reloadSubscribed(force: force)
+        }
         generation += 1
         let mine = generation
         let seenCalendar = calendarGeneration
@@ -1067,6 +1077,56 @@ final class Store: ObservableObject {
         } catch {
             guard mine == generation else { return }
             self.error = error.localizedDescription
+        }
+    }
+
+    /// Forces a full reload across every active data source (EventKit, iCloud, Direct Google,
+    /// iCal subscriptions, Trello, Reminders, Self-Hosted server, widgets, and alerts).
+    func forceRefresh(showFeedback: Bool = true) async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+
+        overviewETag = nil
+        if !isLocalMode && !isDemoMode && !pending.isEmpty {
+            await sendPending()
+        }
+
+        await refresh(force: true, skipSideLoads: true)
+
+        if isLocalMode {
+            await loadCalendars(force: false)
+        } else {
+            await loadCalendars(force: true)
+            if !isDemoMode {
+                await reloadSubscribedAndWait(force: true)
+                if useICloud {
+                    await reloadICloudAndWait(force: true)
+                }
+            }
+        }
+
+        if usingEventKit {
+            await reloadEventKit(force: true)
+        }
+
+        if !isDemoMode {
+            await SettingsSync.shared.sync()
+            await Alerts.shared.sync()
+            WidgetBridge.reload()
+            #if os(iOS)
+            await LiveMeeting.sync(self, canStart: true)
+            #endif
+        }
+
+        refreshCount += 1
+
+        if showFeedback {
+            if let error, !error.isEmpty {
+                show("Refresh failed: \(error)", isError: true)
+            } else {
+                show("Refreshed")
+            }
         }
     }
 
@@ -1333,7 +1393,7 @@ final class Store: ObservableObject {
         return true
     }
 
-    func reloadEventKit() async {
+    func reloadEventKit(force: Bool = false) async {
         if isDemoMode {
             let found = demoDataSource.fetchReminders()
             SourceColors.lists = Dictionary((found.lists ?? []).compactMap { l in l.color.map { (l.id, $0) } },
@@ -1346,7 +1406,7 @@ final class Store: ObservableObject {
             usingEventKit = false
             return
         }
-        let found = await eventKit.fetch()
+        let found = await eventKit.fetch(refreshSources: force)
         SourceColors.lists = Dictionary((found?.lists ?? []).compactMap { l in l.color.map { (l.id, $0) } },
                                         uniquingKeysWith: { first, _ in first })
         // Publishing redraws the window, so skip it when nothing changed.

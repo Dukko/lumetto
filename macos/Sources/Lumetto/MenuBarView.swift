@@ -27,6 +27,19 @@ struct MenuBarView: View {
             HStack {
                 Button("Open Lumetto", action: openApp)
                 Spacer()
+                Button {
+                    Task {
+                        await store.forceRefresh(showFeedback: false)
+                        today.value = await store.glance()?.events ?? today.value
+                    }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .symbolEffect(.rotate, isActive: store.isRefreshing)
+                }
+                .disabled(store.isRefreshing)
+                .keyboardShortcut("r", modifiers: [.command])
+                .help("Force refresh (⌘R)")
+                .accessibilityLabel("Force refresh")
                 Button("Quit") { NSApp.terminate(nil) }
             }
             .buttonStyle(.link).font(.caption)

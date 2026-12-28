@@ -53,8 +53,11 @@ final class EventKitReminders {
         }
     }
 
-    func fetch() async -> RemindersData? {
+    func fetch(refreshSources: Bool = false) async -> RemindersData? {
         guard isAuthorized else { return nil }
+        if refreshSources {
+            store.refreshSourcesIfNecessary()
+        }
         let calendars = store.calendars(for: .reminder)
         let lists = calendars
             .map { ReminderList(id: $0.calendarIdentifier, title: $0.title, color: $0.cgColor?.hex) }

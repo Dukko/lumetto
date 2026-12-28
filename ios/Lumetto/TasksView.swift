@@ -14,7 +14,7 @@ struct TasksView: View {
         NavigationStack {
             Group {
                 if horizontalSizeClass == .regular {
-                    DuoSplitContainer(primaryRatio: 0.60, fallbackSecondaryWidth: 310) {
+                    DuoSplitContainer(storageKey: "splitRatio.tasks", primaryRatio: 0.58, minPaneWidth: 250) {
                         taskListPane
                     } secondary: {
                         TasksSchedulePane()
@@ -111,7 +111,7 @@ struct TasksView: View {
         }
         .searchable(text: $search, prompt: "Filter tasks or cards")
         .refreshable {
-            await Task { await mobile.reload(force: true) }.value
+            await Task { await mobile.forceRefresh(showFeedback: true) }.value
         }
     }
 }
@@ -213,6 +213,9 @@ private struct TasksSchedulePane: View {
             }
             .canvasBackground()
             .contentMargins(.bottom, 90, for: .scrollContent)
+            .refreshable {
+                await Task { await mobile.forceRefresh(showFeedback: true) }.value
+            }
         }
         .background(Color.canvas)
     }

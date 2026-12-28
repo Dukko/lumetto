@@ -37,7 +37,12 @@ struct LumettoApp: App {
                     Button("\(n) Day\(n == 1 ? "" : "s")") { store.setDayCount(n) }.keyboardShortcut(KeyEquivalent(Character("\(n)")))
                 }
                 Divider()
-                Button("Refresh") { Task { await store.refresh(force: true) } }.keyboardShortcut("r")
+                Button("Refresh") { Task { await store.forceRefresh(showFeedback: true) } }
+                    .keyboardShortcut("r", modifiers: [.command])
+                    .disabled(store.isRefreshing)
+                Button("Force Refresh") { Task { await store.forceRefresh(showFeedback: true) } }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .disabled(store.isRefreshing)
                 Button("Assistant") { store.togglePanel(agent: true) }.keyboardShortcut("j")
                 Button("Organize My Day…") { store.editor = .plan(.day(window: nil)) }.keyboardShortcut("d", modifiers: [.command, .shift])
                 Button("Search Markdown Vault…") { store.editor = .vault }.keyboardShortcut("f", modifiers: [.command, .shift])
@@ -231,12 +236,17 @@ struct ContentView: View {
         ToolbarSpacer(.fixed)
         ToolbarItemGroup {
             Button {
-                Task {
-                    await store.refresh(force: true)
-                    if store.usingEventKit { await store.reloadEventKit() }
+                Task { await store.forceRefresh(showFeedback: true) }
+            } label: {
+                Label {
+                    Text("Refresh")
+                } icon: {
+                    Image(systemName: "arrow.clockwise")
+                        .symbolEffect(.rotate, isActive: store.isRefreshing)
                 }
-            } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                .help("Refresh (R)")
+            }
+            .disabled(store.isRefreshing)
+            .help("Force refresh (R, ⌘R, or ⇧⌘R)")
             Menu {
                 Button("Out of Office…", systemImage: "airplane") { store.editor = .capture(.ooo, title: "", start: nil) }
                 Button(entitlements.has(.vaultIntegration) ? "Search Markdown Vault…" : "Search Markdown Vault… (Pro)", systemImage: "book.closed") {
@@ -323,7 +333,7 @@ struct ContentView: View {
             case "s", "/": store.editor = .vault
             case "g": store.editor = .gotTime
             case "?": store.editor = .shortcuts
-            case "r": Task { await store.refresh(force: true) }
+            case "r": Task { await store.forceRefresh(showFeedback: true) }
             case "t": store.jump(to: .now)
             case "1", "d": store.setDayCount(1)
             case "3": store.setDayCount(3)

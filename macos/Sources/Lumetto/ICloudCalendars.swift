@@ -61,11 +61,14 @@ final class ICloudCalendars {
     }
 
     /// Reads iCloud calendars and events off the main thread so scrolling stays responsive.
-    func fetch(from start: Date, to end: Date) async -> (calendars: [CalendarInfo], events: [Event]) {
+    func fetch(from start: Date, to end: Date, refreshSources: Bool = false) async -> (calendars: [CalendarInfo], events: [Event]) {
         guard isAuthorized else { return ([], []) }
         nonisolated(unsafe) let ekStore = store
         return await withCheckedContinuation { continuation in
             queue.async {
+                if refreshSources {
+                    ekStore.refreshSourcesIfNecessary()
+                }
                 let mine = ekStore.calendars(for: .event).filter {
                     $0.source.sourceType == .calDAV && $0.source.title.caseInsensitiveCompare("iCloud") == .orderedSame
                 }
@@ -214,7 +217,13 @@ extension Store {
         iCloudObserver = iCloud.observeChanges { [weak self] in self?.reloadICloud() }
     }
 
-    func reloadICloud() {
+    func reloadICloud(force: Bool = false) {
+        Task { [weak self] in
+            await self?.reloadICloudAndWait(force: force)
+        }
+    }
+
+    func reloadICloudAndWait(force: Bool = false) async {
         iCloudGeneration += 1
         let mine = iCloudGeneration
         guard useICloud else {
@@ -229,19 +238,16 @@ extension Store {
         let cal = Calendar.current
         let start = cal.date(byAdding: .day, value: -Store.loadedMargin, to: anchor)!
         let end = cal.date(byAdding: .day, value: dayCount + Store.loadedMargin, to: anchor)!
-        Task { [weak self] in
-            guard let self else { return }
-            let result = await self.iCloud.fetch(from: start, to: end)
-            guard mine == self.iCloudGeneration, self.useICloud else { return }
-            if result.events != self.iCloudEvents {
-                self.iCloudEvents = result.events
-                WidgetBridge.reload()
-            }
-            guard result.calendars != self.iCloudCalendars else { return }
-            self.iCloudCalendars = result.calendars
-            self.applyColors()
-            SettingsSync.shared.dataLoaded()
+        let result = await self.iCloud.fetch(from: start, to: end, refreshSources: force)
+        guard mine == self.iCloudGeneration, self.useICloud else { return }
+        if result.events != self.iCloudEvents {
+            self.iCloudEvents = result.events
+            WidgetBridge.reload()
         }
+        guard result.calendars != self.iCloudCalendars else { return }
+        self.iCloudCalendars = result.calendars
+        self.applyColors()
+        SettingsSync.shared.dataLoaded()
     }
 
     /// The iCloud calendars a new event can go in: ones that are showing, so it doesn't vanish.

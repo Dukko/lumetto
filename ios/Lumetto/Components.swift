@@ -190,6 +190,11 @@ struct MoreMenu: View {
 
     var body: some View {
         Menu("More", systemImage: "ellipsis") {
+            Button("Refresh now", systemImage: "arrow.clockwise") {
+                Task { await mobile.forceRefresh(showFeedback: true) }
+            }
+            .disabled(store.isRefreshing)
+            Divider()
             Button(entitlements.has(.smartScheduling) ? "Organize my day" : "Organize my day (Pro)", systemImage: "wand.and.stars") {
                 mobile.route = .plan(.day(window: nil))
             }
@@ -233,16 +238,39 @@ extension View {
     }
 }
 
-/// Adaptive two-pane layout backed by SwiftUI ArrangementView on iOS 27.1+ (fold-aware on iPhone Duo)
-/// and a clean horizontal split on iOS 26.
+/// Adaptive two-pane layout backed by SwiftUI ArrangementView on foldable iPhones (iOS 27.1+)
+/// and a persistent, draggable split column on iPad (and iOS 26 regular-width layouts).
 struct DuoSplitContainer<Primary: View, Secondary: View>: View {
-    var primaryRatio: CGFloat = 0.60
-    var fallbackSecondaryWidth: CGFloat = 310
+    let storageKey: String
+    let primaryRatio: CGFloat
+    let minPaneWidth: CGFloat
     @ViewBuilder let primary: () -> Primary
     @ViewBuilder let secondary: () -> Secondary
 
+    @AppStorage private var storedRatio: Double
+    @State private var isDragging = false
+    @State private var dragStartRatio: CGFloat?
+    @State private var hitBound = false
+    @State private var snapTick = 0
+
+    init(
+        storageKey: String,
+        primaryRatio: CGFloat = 0.60,
+        minPaneWidth: CGFloat = 240,
+        @ViewBuilder primary: @escaping () -> Primary,
+        @ViewBuilder secondary: @escaping () -> Secondary
+    ) {
+        self.storageKey = storageKey
+        self.primaryRatio = primaryRatio
+        self.minPaneWidth = minPaneWidth
+        self.primary = primary
+        self.secondary = secondary
+        _storedRatio = AppStorage(wrappedValue: Double(primaryRatio), storageKey)
+    }
+
     var body: some View {
-        if #available(iOS 27.1, *) {
+        #if os(iOS)
+        if #available(iOS 27.1, *), UIDevice.current.userInterfaceIdiom == .phone {
             ArrangementView {
                 primary()
             } secondary: {
@@ -258,11 +286,121 @@ struct DuoSplitContainer<Primary: View, Secondary: View>: View {
                 maxVertical: 0.68
             )
         } else {
-            HStack(spacing: 0) {
-                primary().frame(maxWidth: .infinity)
-                Divider().overlay(Color.hairline)
-                secondary().frame(width: fallbackSecondaryWidth)
+            draggableSplit
+        }
+        #else
+        draggableSplit
+        #endif
+    }
+
+    private var draggableSplit: some View {
+        GeometryReader { geo in
+            let totalWidth = max(1, geo.size.width)
+            let minRatio = min(0.48, max(0.25, minPaneWidth / totalWidth))
+            let maxRatio = max(0.52, min(0.78, 1 - minPaneWidth / totalWidth))
+            let ratio = min(maxRatio, max(minRatio, CGFloat(storedRatio)))
+            let leftWidth = (totalWidth * ratio).rounded()
+            let rightWidth = max(0, totalWidth - leftWidth)
+
+            ZStack(alignment: .leading) {
+                HStack(spacing: 0) {
+                    primary()
+                        .frame(width: leftWidth)
+                        .clipped()
+                    secondary()
+                        .frame(width: rightWidth)
+                        .clipped()
+                }
+
+                splitHandle(
+                    ratio: ratio,
+                    totalWidth: totalWidth,
+                    minRatio: minRatio,
+                    maxRatio: maxRatio
+                )
+                .offset(x: leftWidth - 11)
             }
+            .coordinateSpace(name: "duoSplit")
+        }
+        .sensoryFeedback(.selection, trigger: snapTick)
+    }
+
+    private func splitHandle(
+        ratio: CGFloat,
+        totalWidth: CGFloat,
+        minRatio: CGFloat,
+        maxRatio: CGFloat
+    ) -> some View {
+        ZStack {
+            Rectangle()
+                .fill(isDragging ? Color.brass.opacity(0.75) : Color.hairline)
+                .frame(width: isDragging ? 2 : 1)
+                .frame(maxHeight: .infinity)
+
+            Capsule()
+                .fill(Color.surface.opacity(0.92))
+                .frame(width: 10, height: isDragging ? 54 : 46)
+                .overlay {
+                    Capsule()
+                        .strokeBorder(isDragging ? Color.brass.opacity(0.45) : Color.hairline, lineWidth: 0.75)
+                }
+
+            Capsule()
+                .fill(isDragging ? Color.brass : Color.muted.opacity(0.65))
+                .frame(width: isDragging ? 5 : 4, height: isDragging ? 44 : 36)
+        }
+        .frame(width: 22)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .hoverEffect(.highlight)
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 2, coordinateSpace: .named("duoSplit"))
+                .onChanged { value in
+                    if dragStartRatio == nil {
+                        dragStartRatio = ratio
+                        isDragging = true
+                        hitBound = false
+                    }
+                    guard let start = dragStartRatio else { return }
+                    let proposed = start + value.translation.width / totalWidth
+                    let clamped = min(maxRatio, max(minRatio, proposed))
+                    let atBound = proposed <= minRatio || proposed >= maxRatio
+                    if atBound && !hitBound {
+                        hitBound = true
+                        snapTick += 1
+                    } else if !atBound {
+                        hitBound = false
+                    }
+                    storedRatio = Double(clamped)
+                }
+                .onEnded { _ in
+                    dragStartRatio = nil
+                    isDragging = false
+                    hitBound = false
+                    snapTick += 1
+                }
+        )
+        .onTapGesture(count: 2) {
+            withAnimation(.snappy) {
+                storedRatio = Double(primaryRatio)
+            }
+            snapTick += 1
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Resize columns")
+        .accessibilityValue("\(Int((ratio * 100).rounded())) percent")
+        .accessibilityHint("Drag left or right to resize, or double tap to reset.")
+        .accessibilityAdjustableAction { direction in
+            let step: CGFloat = 0.05
+            switch direction {
+            case .increment:
+                storedRatio = Double(min(maxRatio, ratio + step))
+            case .decrement:
+                storedRatio = Double(max(minRatio, ratio - step))
+            @unknown default:
+                break
+            }
+            snapTick += 1
         }
     }
 }
