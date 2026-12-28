@@ -36,7 +36,7 @@ Open `http://localhost:8430`.
 
 ### Optional: Self-Hosted Apple Reminders & iCloud Calendar (SkyKeep)
 
-Native macOS and iOS apps read iCloud Calendar and Reminders directly via **EventKit** and never need SkyKeep. For self-hosted Linux Web UI users who want Apple Reminders and iCloud Calendar in the browser, Lumetto ships an opt-in sidecar behind a Docker Compose profile (disabled by default):
+Native macOS and iOS apps read iCloud Calendar and Reminders directly via **EventKit** and never need SkyKeep. For self-hosted Linux Web UI users who want Apple Reminders and iCloud Calendar in the browser, Lumetto ships an opt-in sidecar behind a Docker Compose profile (disabled by default) pinned to **Skykeep `v0.4.1`** (`linux/amd64` and `linux/arm64`, with full create, edit, complete, and delete for Apple Reminders plus read-only iCloud Calendar):
 
 ```bash
 # 1. Start the optional SkyKeep sidecar (add ENABLE_NOVNC=1 and port 127.0.0.1:6085:6085 once for Apple 2FA login)

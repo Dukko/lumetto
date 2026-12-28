@@ -306,9 +306,11 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
       ${initialNote ? `<div class="notice-banner"><span>${esc(initialNote)}</span></div>` : ""}
       ${readOnly ? (curEvent?.source === "disconnected"
         ? `<div class="notice-banner"><strong>Read-only via disconnected</strong><span>Connect Google OAuth for ${esc(baseAccount === "work" ? "Work" : "Personal")} in Connections to edit or delete this event.</span></div>`
-        : curEvent?.source === "eventkit"
-          ? `<div class="notice-banner"><strong>Read-only via EventKit</strong><span>${esc(curEvent?.calendarName || "iCloud")} events are read-only in the web UI (Apple Reminders (EventKit) does not support editing or deleting events).</span></div>`
-          : `<div class="notice-banner"><strong>Read-only calendar</strong><span>${esc(curEvent?.calendarName || "This calendar")} does not grant edit access, so this event cannot be edited, dragged, or deleted.</span></div>`) : ""}
+        : curEvent?.source === "skykeep"
+          ? `<div class="notice-banner"><strong>Read-only via SkyKeep</strong><span>${esc(curEvent?.calendarName || "iCloud")} events are read-only in the web UI (SkyKeep CLI does not support editing or deleting calendar events).</span></div>`
+          : curEvent?.source === "eventkit"
+            ? `<div class="notice-banner"><strong>Read-only via EventKit</strong><span>${esc(curEvent?.calendarName || "iCloud")} events are read-only in the web UI (Apple Reminders (EventKit) does not support editing or deleting events).</span></div>`
+            : `<div class="notice-banner"><strong>Read-only calendar</strong><span>${esc(curEvent?.calendarName || "This calendar")} does not grant edit access, so this event cannot be edited, dragged, or deleted.</span></div>`) : ""}
       ${isNew && !readOnly ? `
       <div class="seg" role="group" aria-label="Event type" style="align-self:flex-start">
         <button type="button" class="seg-btn ${!isOoo ? "active" : ""}" data-ev-type="default">Standard Event</button>
@@ -1345,7 +1347,6 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
   titleEl.textContent = "Settings & Connections";
   const g = status.google || {};
   const t = status.trello || {};
-  const s = status.eventkit || {};
   const work = g.accounts?.work || {};
   const personal = g.accounts?.personal || {};
   const redirectUri = g.redirectUri || "";
@@ -1439,6 +1440,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
         <span class="status-tag ${status.skykeep?.connected ? "live" : status.skykeep?.configured ? "warn" : "live"}">${status.skykeep?.connected ? "SkyKeep live" : status.skykeep?.configured ? esc(status.skykeep?.status || "Offline") : "Native on Apple"}</span>
       </div>
       <p class="conn-help">Native macOS and iOS apps sync Apple Calendar &amp; Reminders directly via EventKit. For self-hosted Linux Web UI use, you can optionally point to a SkyKeep CLI binary or <code>bin/skykeep-docker</code> wrapper.</p>
+      ${status.skykeep?.configured && status.skykeep?.detail ? `<p class="conn-help">${esc(status.skykeep.detail)}</p>` : ""}
       <form id="skykeepCredsForm" class="field" style="gap:9px">
         <div class="field">
           <label for="skBin">Optional SkyKeep binary path (self-hosted only)</label>
