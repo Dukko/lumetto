@@ -51,8 +51,8 @@ struct CaptureSheet: View {
                                  : "Tags: @work, #rem, #trello, #ooo. Dates like tomorrow 9am or Dec 28-30.")
                         }
                     }
-                    ForEach($model.review) { $item in
-                        ReviewRow(item: $item) { model.review.removeAll { $0.id == item.id } }
+                    ForEach(model.review) { item in
+                        ReviewRow(item: model.binding(for: item)) { model.review.removeAll { $0.id == item.id } }
                     }
                 case .event, .ooo:
                     EventFields(draft: $model.draft, ooo: model.kind == .ooo, isNew: true)

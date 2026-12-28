@@ -502,7 +502,7 @@ private struct CaptureView: View {
                     .onChange(of: model.line) { model.lineChanged() }
                     .task(id: model.line) { if !model.smart { await model.readBack() } }
                 if !model.review.isEmpty {
-                    ForEach($model.review) { $item in ReviewRow(item: $item) { model.review.removeAll { $0.id == item.id } } }
+                    ForEach(model.review) { item in ReviewRow(item: model.binding(for: item)) { model.review.removeAll { $0.id == item.id } } }
                 } else {
                     Text(!model.preview.isEmpty ? model.preview
                          : model.smart ? "Say several things at once. You can check them before anything is saved."

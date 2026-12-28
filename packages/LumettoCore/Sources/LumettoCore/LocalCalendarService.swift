@@ -76,10 +76,9 @@ public final class LocalCalendarService: @unchecked Sendable {
     /// Reads all EventKit calendars (across every account on the device) and events in `[start, end)`.
     public func fetch(from start: Date, to end: Date) async -> (calendars: [CalendarInfo], events: [Event]) {
         guard isAuthorized else { return ([], []) }
-        let ekStore = store
         return await withCheckedContinuation { continuation in
             queue.async {
-                let rawCalendars = ekStore.calendars(for: .event)
+                let rawCalendars = self.store.calendars(for: .event)
                 let calendars = rawCalendars
                     .map { Self.calendarInfo(from: $0) }
                     .sorted {
@@ -92,8 +91,8 @@ public final class LocalCalendarService: @unchecked Sendable {
                     continuation.resume(returning: (calendars, []))
                     return
                 }
-                let pred = ekStore.predicateForEvents(withStart: start, end: end, calendars: rawCalendars)
-                let events = ekStore.events(matching: pred).map { Self.event(from: $0) }
+                let pred = self.store.predicateForEvents(withStart: start, end: end, calendars: rawCalendars)
+                let events = self.store.events(matching: pred).map { Self.event(from: $0) }
                 continuation.resume(returning: (calendars, events))
             }
         }
@@ -101,14 +100,16 @@ public final class LocalCalendarService: @unchecked Sendable {
 
     public func calendars() -> [CalendarInfo] {
         guard isAuthorized else { return [] }
-        return store.calendars(for: .event)
-            .map { Self.calendarInfo(from: $0) }
-            .sorted {
-                let aTitle = ($0.sourceTitle ?? $0.account).lowercased()
-                let bTitle = ($1.sourceTitle ?? $1.account).lowercased()
-                if aTitle != bTitle { return aTitle < bTitle }
-                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-            }
+        return queue.sync {
+            store.calendars(for: .event)
+                .map { Self.calendarInfo(from: $0) }
+                .sorted {
+                    let aTitle = ($0.sourceTitle ?? $0.account).lowercased()
+                    let bTitle = ($1.sourceTitle ?? $1.account).lowercased()
+                    if aTitle != bTitle { return aTitle < bTitle }
+                    return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+                }
+        }
     }
 
     /// Creates a new event in the chosen calendar (or default calendar for new events) and returns its identifier.
@@ -125,27 +126,29 @@ public final class LocalCalendarService: @unchecked Sendable {
         isMirror: Bool = false
     ) throws -> Event {
         guard isAuthorized else { throw Failure.noAccess }
-        let targetCal = resolveWritableCalendar(calendarId: calendarId, account: account)
-        guard let targetCal else { throw Failure.noWritableCalendar }
-        let ek = EKEvent(eventStore: store)
-        ek.calendar = targetCal
-        ek.title = summary
-        ek.location = location?.isEmpty == true ? nil : location
-        var finalNotes = notes ?? ""
-        if isMirror && !finalNotes.localizedCaseInsensitiveContains(BusyMirrorEngine.noteMarker) {
-            finalNotes = finalNotes.isEmpty ? BusyMirrorEngine.noteMarker : "\(finalNotes)\n\(BusyMirrorEngine.noteMarker)"
-        }
-        ek.notes = finalNotes.isEmpty ? nil : finalNotes
-        ek.isAllDay = allDay
-        ek.startDate = start
-        ek.endDate = allDay ? max(start, Calendar.current.date(byAdding: .day, value: -1, to: end) ?? start) : end
-        if isMirror { ek.availability = .busy }
-        do {
-            try store.save(ek, span: .thisEvent, commit: true)
-            return Self.event(from: ek)
-        } catch {
-            store.reset()
-            throw error
+        return try queue.sync {
+            let targetCal = resolveWritableCalendar(calendarId: calendarId, account: account)
+            guard let targetCal else { throw Failure.noWritableCalendar }
+            let ek = EKEvent(eventStore: store)
+            ek.calendar = targetCal
+            ek.title = summary
+            ek.location = location?.isEmpty == true ? nil : location
+            var finalNotes = notes ?? ""
+            if isMirror && !finalNotes.localizedCaseInsensitiveContains(BusyMirrorEngine.noteMarker) {
+                finalNotes = finalNotes.isEmpty ? BusyMirrorEngine.noteMarker : "\(finalNotes)\n\(BusyMirrorEngine.noteMarker)"
+            }
+            ek.notes = finalNotes.isEmpty ? nil : finalNotes
+            ek.isAllDay = allDay
+            ek.startDate = start
+            ek.endDate = allDay ? max(start, Calendar.current.date(byAdding: .day, value: -1, to: end) ?? start) : end
+            if isMirror { ek.availability = .busy }
+            do {
+                try store.save(ek, span: .thisEvent, commit: true)
+                return Self.event(from: ek)
+            } catch {
+                store.reset()
+                throw error
+            }
         }
     }
 
@@ -153,33 +156,37 @@ public final class LocalCalendarService: @unchecked Sendable {
     @discardableResult
     public func updateEvent(id: String, patch: [String: Any]) throws -> Event {
         guard isAuthorized else { throw Failure.noAccess }
-        let ek = try findEvent(id: id)
-        guard ek.calendar.allowsContentModifications else { throw Failure.readOnly }
-        if let title = patch["summary"] as? String, title != ek.title { ek.title = title }
-        if let location = patch["location"] as? String, location != (ek.location ?? "") { ek.location = location }
-        if let notes = patch["description"] as? String, notes != (ek.notes ?? "") { ek.notes = notes }
-        if let start = DateParser.parse(patch["start"] as? String),
-           let end = DateParser.parse(patch["end"] as? String) {
-            let allDay = patch["allDay"] as? Bool ?? ek.isAllDay
-            let last = allDay ? max(start, Calendar.current.date(byAdding: .day, value: -1, to: end) ?? start) : end
-            ek.isAllDay = allDay
-            ek.startDate = start
-            ek.endDate = last
-        }
-        do {
-            try store.save(ek, span: .thisEvent, commit: true)
-            return Self.event(from: ek)
-        } catch {
-            store.reset()
-            throw error
+        return try queue.sync {
+            let ek = try findEvent(id: id)
+            guard ek.calendar.allowsContentModifications else { throw Failure.readOnly }
+            if let title = patch["summary"] as? String, title != ek.title { ek.title = title }
+            if let location = patch["location"] as? String, location != (ek.location ?? "") { ek.location = location }
+            if let notes = patch["description"] as? String, notes != (ek.notes ?? "") { ek.notes = notes }
+            if let start = DateParser.parse(patch["start"] as? String),
+               let end = DateParser.parse(patch["end"] as? String) {
+                let allDay = patch["allDay"] as? Bool ?? ek.isAllDay
+                let last = allDay ? max(start, Calendar.current.date(byAdding: .day, value: -1, to: end) ?? start) : end
+                ek.isAllDay = allDay
+                ek.startDate = start
+                ek.endDate = last
+            }
+            do {
+                try store.save(ek, span: .thisEvent, commit: true)
+                return Self.event(from: ek)
+            } catch {
+                store.reset()
+                throw error
+            }
         }
     }
 
     public func deleteEvent(id: String) throws {
         guard isAuthorized else { throw Failure.noAccess }
-        let ek = try findEvent(id: id)
-        guard ek.calendar.allowsContentModifications else { throw Failure.readOnly }
-        try store.remove(ek, span: .thisEvent, commit: true)
+        try queue.sync {
+            let ek = try findEvent(id: id)
+            guard ek.calendar.allowsContentModifications else { throw Failure.readOnly }
+            try store.remove(ek, span: .thisEvent, commit: true)
+        }
     }
 
     // MARK: - Helpers
