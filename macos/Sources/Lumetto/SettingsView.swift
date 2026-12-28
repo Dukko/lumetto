@@ -137,12 +137,21 @@ private struct CalendarSettings: View {
 
 private struct ListSettings: View {
     @EnvironmentObject var store: Store
+    @StateObject private var sheet = Box<CalendarManagerView.ActiveSheet?>(nil)
+    @StateObject private var pendingDelete = Box<CalendarInfo?>(nil)
 
     var body: some View {
-        Form {
+        let subs = store.allSubscribedCalendars
+        return Form {
             if store.isLocalMode {
-                ForEach(store.accountGroups) { group in
-                    Section(group.title) { CalendarChoices(account: group.slug) }
+                ForEach(store.accountGroups.filter { $0.slug != SubscribedCalendar.accountSlug }) { group in
+                    Section(group.title) {
+                        CalendarChoices(
+                            account: group.slug,
+                            pendingDelete: $pendingDelete.value,
+                            onEdit: { sheet.value = .edit($0) }
+                        )
+                    }
                 }
             } else {
                 Section("Work calendars") { CalendarChoices(account: "work") }
@@ -152,11 +161,65 @@ private struct ListSettings: View {
                     if store.useICloud { CalendarChoices(account: ICloudCalendars.account) }
                 }
             }
+            Section("Subscribed calendars (iCal)") {
+                if !subs.isEmpty {
+                    CalendarChoices(
+                        account: SubscribedCalendar.accountSlug,
+                        pendingDelete: $pendingDelete.value,
+                        onEdit: { sheet.value = .edit($0) }
+                    )
+                }
+                HStack {
+                    Button("Subscribe to iCal…", systemImage: "link.badge.plus") {
+                        sheet.value = .subscribe
+                    }
+                    if store.isLocalMode && !store.writableCalendarSources().isEmpty {
+                        Button("New Calendar…", systemImage: "calendar.badge.plus") {
+                            sheet.value = .newCalendar
+                        }
+                    }
+                    if !subs.isEmpty {
+                        Button("Refresh", systemImage: "arrow.triangle.2.circlepath") {
+                            Task { await store.refreshSubscribedCalendars() }
+                        }
+                    }
+                }
+            }
             Section("Apple Reminders") { ReminderChoices() }
             Section("Trello") { TrelloChoices() }
         }
         .formStyle(.grouped)
-        .frame(height: 480)
+        .frame(height: 500)
+        .sheet(item: $sheet.value) { item in
+            switch item {
+            case .subscribe: SubscribeCalendarView().environmentObject(store)
+            case .newCalendar: NewCalendarView().environmentObject(store)
+            case .edit(let cal): EditCalendarView(calendar: cal).environmentObject(store)
+            }
+        }
+        .confirmationDialog(
+            pendingDelete.value.map { $0.isLumettoSubscription ? "Remove “\($0.name)”?" : "Delete “\($0.name)”?" } ?? "",
+            isPresented: Binding(get: { pendingDelete.value != nil }, set: { if !$0 { pendingDelete.value = nil } }),
+            presenting: pendingDelete.value
+        ) { cal in
+            Button(cal.isLumettoSubscription ? "Delete Subscription" : "Delete Calendar", role: .destructive) {
+                Task {
+                    do {
+                        if cal.isLumettoSubscription {
+                            await store.deleteSubscribedCalendar(id: cal.id)
+                        } else {
+                            try await store.deleteLocalCalendar(id: cal.id)
+                        }
+                    } catch {
+                        store.show(error.localizedDescription, isError: true)
+                    }
+                }
+            }
+        } message: { cal in
+            Text(cal.isLumettoSubscription
+                 ? "Lumetto will stop syncing this feed and remove its cached events from this Mac."
+                 : "All events in this calendar will be permanently deleted from its account.")
+        }
     }
 }
 
@@ -243,8 +306,8 @@ private struct NewItemSettings: View {
     var body: some View {
         Form {
             Picker("Calendar for new events", selection: $account) {
-                if store.isLocalMode && !store.accountGroups.isEmpty {
-                    ForEach(store.accountGroups) { group in
+                if store.isLocalMode && !store.writableAccountGroups.isEmpty {
+                    ForEach(store.writableAccountGroups) { group in
                         Text(group.title).tag(group.slug)
                     }
                 } else {

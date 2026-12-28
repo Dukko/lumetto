@@ -20,6 +20,10 @@ enum Editor: Identifiable {
     case findTime(TaskItem)
     case shortcuts
     case paywall(ProFeature?)
+    case manageCalendars
+    case subscribeCalendar
+    case newCalendar
+    case editCalendar(CalendarInfo)
 
     var id: String {
         switch self {
@@ -35,6 +39,10 @@ enum Editor: Identifiable {
         case .findTime(let task): "time" + task.id
         case .shortcuts: "shortcuts"
         case .paywall(let feature): "paywall:" + (feature?.rawValue ?? "all")
+        case .manageCalendars: "manageCalendars"
+        case .subscribeCalendar: "subscribeCalendar"
+        case .newCalendar: "newCalendar"
+        case .editCalendar(let cal): "editCal:" + cal.account + ":" + cal.id
         }
     }
 }
@@ -94,7 +102,11 @@ final class Store: ObservableObject {
 
     func fetchLocalEvents(from start: Date, to end: Date) async -> (calendars: [CalendarInfo], events: [Event]) {
         if isDemoMode { return demoDataSource.fetchCalendarSnapshot(from: start, to: end) }
-        return await localDataSource.calendars.fetch(from: start, to: end)
+        async let calTask = localDataSource.calendars.fetch(from: start, to: end)
+        async let subTask = localDataSource.subscriptions.fetchEvents(from: start, to: end, force: false)
+        let calRes = await calTask
+        let subRes = await subTask
+        return (calRes.calendars + subRes.calendars, calRes.events + subRes.events)
     }
 
     func loadLocalMirrorConfig() -> LocalMirrorConfig {
@@ -219,6 +231,9 @@ final class Store: ObservableObject {
     }
     @Published var iCloudEvents: [Event] = [] { didSet { visibleEvents = nil } }
     @Published var iCloudCalendars: [CalendarInfo] = []
+    @Published var subscribedEvents: [Event] = [] { didSet { visibleEvents = nil } }
+    @Published var subscribedCalendars: [CalendarInfo] = [] { didSet { applyColors() } }
+    private var subscribedGeneration = 0
     @Published var showSidebar = true
     @Published var showRail = true
     /// The Mac's side panel holds the agent in place of the tasks.
@@ -420,7 +435,7 @@ final class Store: ObservableObject {
     /// In Local-First mode, `LocalCalendarService` already reads iCloud + all other EventKit sources,
     /// so `iCloudEvents` is only appended in Self-Hosted mode.
     private var allEvents: [Event] {
-        (data.calendar?.events ?? []) + (isLocalMode ? [] : iCloudEvents)
+        (data.calendar?.events ?? []) + (isLocalMode ? [] : (iCloudEvents + subscribedEvents))
     }
     /// What a calendar draws from these: visible ones, a meeting on several calendars once.
     func shown(_ events: [Event]) -> [Event] {
@@ -474,6 +489,10 @@ final class Store: ObservableObject {
             guard !hiddenAccounts.contains(acct) else { return false }
             return isShown(Store.calendarKey(acct, event.calendarId))
         }
+        if event.account == SubscribedCalendar.accountSlug {
+            return !hiddenAccounts.contains(SubscribedCalendar.accountSlug)
+                && isShown(Store.calendarKey(SubscribedCalendar.accountSlug, event.calendarId))
+        }
         let source = event.account == ICloudCalendars.account
             ? useICloud : !hidden.contains(event.account == "work" ? .work : .personal)
         return source && isShown(Store.calendarKey(event.account, event.calendarId))
@@ -494,6 +513,16 @@ final class Store: ObservableObject {
             groups.append(CalendarAccountGroup(slug: slug, title: label, calendars: calendars.filter { $0.account == slug }))
         }
         return groups
+    }
+
+    /// All writable account groups (excludes read-only groups such as Subscribed).
+    var writableAccountGroups: [CalendarAccountGroup] {
+        accountGroups.filter { $0.calendars.contains { $0.writable != false && $0.readOnly != true } }
+    }
+
+    var allSubscribedCalendars: [CalendarInfo] {
+        if isDemoMode { return [] }
+        return isLocalMode ? calendars.filter(\.isLumettoSubscription) : subscribedCalendars
     }
 
     /// All writable calendars across every connected account (Local-First or Self-Hosted).
@@ -539,6 +568,7 @@ final class Store: ObservableObject {
     /// Lists and each account's main calendar start on. In Local-First mode, all EventKit calendars
     /// start on so a fresh install immediately displays the user's schedule.
     nonisolated static func startsHidden(_ key: String) -> Bool {
+        if key.hasPrefix("cal:\(SubscribedCalendar.accountSlug):") { return false }
         if LumettoMode.current == .local { return false }
         return key.hasPrefix("cal:") && !key.hasSuffix(":primary")
     }
@@ -560,7 +590,7 @@ final class Store: ObservableObject {
 
     func applyColors() {
         SourceColors.chosen = calendarColors
-        SourceColors.original = Dictionary((calendars + iCloudCalendars).compactMap { c in c.color.map { ("\(c.account)/\(c.id)", $0) } },
+        SourceColors.original = Dictionary((calendars + iCloudCalendars + subscribedCalendars).compactMap { c in c.color.map { ("\(c.account)/\(c.id)", $0) } },
                                            uniquingKeysWith: { first, _ in first })
         publishWidgetPrefs()
     }
@@ -595,10 +625,12 @@ final class Store: ObservableObject {
             return
         }
         if isLocalMode {
-            let local = localDataSource.calendars.calendars()
+            let local = localDataSource.calendars.calendars() + localDataSource.subscriptions.calendars()
             if local != calendars { calendars = local }
             return
         }
+        let subs = localDataSource.subscriptions.calendars()
+        if subs != subscribedCalendars { subscribedCalendars = subs }
         struct Reply: Decodable { var calendars: [CalendarInfo] }
         guard let raw = try? await API.send("GET", "/calendar/calendars"),
               let reply = try? JSONDecoder().decode(Reply.self, from: raw) else { return }
@@ -607,6 +639,123 @@ final class Store: ObservableObject {
             ($0.id != "primary" ? 1 : 0, $0.name.lowercased()) < ($1.id != "primary" ? 1 : 0, $1.name.lowercased())
         }
         if sorted != calendars { calendars = sorted }
+    }
+
+    func reloadSubscribed(force: Bool = false) {
+        guard !isDemoMode else { return }
+        subscribedGeneration += 1
+        let mine = subscribedGeneration
+        let cal = Calendar.current
+        let start = cal.date(byAdding: .day, value: -Store.loadedMargin, to: anchor)!
+        let end = cal.date(byAdding: .day, value: dayCount + Store.loadedMargin, to: anchor)!
+        Task {
+            let result = await localDataSource.subscriptions.fetchEvents(from: start, to: end, force: force)
+            guard mine == subscribedGeneration else { return }
+            if result.calendars != subscribedCalendars { subscribedCalendars = result.calendars }
+            if result.events != subscribedEvents { subscribedEvents = result.events }
+        }
+    }
+
+    // MARK: Calendar Management
+
+    func writableCalendarSources() -> [CalendarSourceInfo] {
+        guard isLocalMode, !isDemoMode else { return [] }
+        return localDataSource.calendars.writableSources()
+    }
+
+    @discardableResult
+    func subscribeToCalendar(url: String, name: String?, colorHex: String?) async throws -> (SubscribedCalendar, Int) {
+        let result = try await localDataSource.subscriptions.subscribe(urlString: url, name: name, colorHex: colorHex)
+        await loadCalendars()
+        if isLocalMode {
+            await refresh(force: false)
+        } else {
+            reloadSubscribed(force: false)
+        }
+        show("Subscribed to “\(result.subscription.name)” (\(result.eventCount) event\(result.eventCount == 1 ? "" : "s"))")
+        return result
+    }
+
+    func updateSubscribedCalendar(id: String, name: String, url: String, colorHex: String) async throws {
+        let updated = try await localDataSource.subscriptions.update(id: id, name: name, urlString: url, colorHex: colorHex)
+        // Clear any old override color so the edited subscription color displays cleanly.
+        calendarColors["\(SubscribedCalendar.accountSlug)/\(id)"] = nil
+        await loadCalendars()
+        if isLocalMode {
+            await refresh(force: false)
+        } else {
+            reloadSubscribed(force: false)
+        }
+        show("Updated “\(updated.name)”")
+    }
+
+    func deleteSubscribedCalendar(id: String) async {
+        let name = allSubscribedCalendars.first(where: { $0.id == id })?.name ?? "subscription"
+        localDataSource.subscriptions.delete(id: id)
+        calendarColors["\(SubscribedCalendar.accountSlug)/\(id)"] = nil
+        hiddenLists.remove(Store.calendarKey(SubscribedCalendar.accountSlug, id))
+        await loadCalendars()
+        if isLocalMode {
+            await refresh(force: false)
+        } else {
+            reloadSubscribed(force: false)
+        }
+        show("Removed “\(name)”")
+    }
+
+    func refreshSubscribedCalendars() async {
+        guard !isDemoMode else { return }
+        if isLocalMode {
+            let cal = Calendar.current
+            let start = cal.date(byAdding: .day, value: -Store.loadedMargin, to: anchor)!
+            let end = cal.date(byAdding: .day, value: dayCount + Store.loadedMargin, to: anchor)!
+            let res = await localDataSource.subscriptions.fetchEvents(from: start, to: end, force: true)
+            await loadCalendars()
+            await refresh(force: false)
+            let failed = res.calendars.filter { $0.lastError != nil }.count
+            show(failed == 0 ? "Refreshed subscriptions" : "Refreshed (\(failed) failed)", isError: failed > 0)
+        } else {
+            let cal = Calendar.current
+            let start = cal.date(byAdding: .day, value: -Store.loadedMargin, to: anchor)!
+            let end = cal.date(byAdding: .day, value: dayCount + Store.loadedMargin, to: anchor)!
+            let res = await localDataSource.subscriptions.fetchEvents(from: start, to: end, force: true)
+            subscribedCalendars = res.calendars
+            subscribedEvents = res.events
+            let failed = res.calendars.filter { $0.lastError != nil }.count
+            show(failed == 0 ? "Refreshed subscriptions" : "Refreshed (\(failed) failed)", isError: failed > 0)
+        }
+    }
+
+    @discardableResult
+    func createLocalCalendar(title: String, sourceId: String?, colorHex: String?) async throws -> CalendarInfo {
+        let created = try localDataSource.calendars.createCalendar(title: title, sourceId: sourceId, colorHex: colorHex)
+        await loadCalendars()
+        await refresh(force: false)
+        show("Created calendar “\(created.name)”")
+        return created
+    }
+
+    func updateLocalCalendar(id: String, title: String, colorHex: String?) async throws {
+        let updated = try localDataSource.calendars.updateCalendar(id: id, title: title, colorHex: colorHex)
+        if colorHex != nil {
+            calendarColors["\(updated.account)/\(id)"] = nil
+        }
+        await loadCalendars()
+        await refresh(force: false)
+        show("Updated “\(updated.name)”")
+    }
+
+    func deleteLocalCalendar(id: String) async throws {
+        let match = calendars.first(where: { $0.id == id })
+        let name = match?.name ?? "calendar"
+        try localDataSource.calendars.deleteCalendar(id: id)
+        if let match {
+            calendarColors["\(match.account)/\(id)"] = nil
+            hiddenLists.remove(Store.calendarKey(match.account, id))
+        }
+        await loadCalendars()
+        await refresh(force: false)
+        show("Deleted “\(name)”")
     }
 
     func startLocalCalendars(requestIfUndetermined: Bool = true) async {
@@ -695,6 +844,7 @@ final class Store: ObservableObject {
             return
         }
         reloadICloud()
+        reloadSubscribed()
         // Before the first full load there are no tasks yet, so get everything.
         guard data.reminders != nil else { return await refresh() }
         calendarGeneration += 1
@@ -734,7 +884,7 @@ final class Store: ObservableObject {
             }
             do {
                 let overview = try await dataSource.fetchOverview(start: start, end: end, days: dayCount, force: force)
-                let localCals = isDemoMode ? demoDataSource.calendars() : localDataSource.calendars.calendars()
+                let localCals = isDemoMode ? demoDataSource.calendars() : (localDataSource.calendars.calendars() + localDataSource.subscriptions.calendars())
                 guard mine == generation else { return }
                 if localCals != calendars { calendars = localCals }
                 if overview != data { data = overview }
@@ -763,6 +913,7 @@ final class Store: ObservableObject {
         }
         keepSending()
         reloadICloud()
+        reloadSubscribed(force: force)
         generation += 1
         let mine = generation
         let seenCalendar = calendarGeneration

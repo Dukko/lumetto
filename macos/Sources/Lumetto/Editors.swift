@@ -17,6 +17,10 @@ struct EditorSheet: View {
         case .mirror: MirrorView()
         case .icon(let title): IconPicker(title: title, inSheet: true)
         case .paywall(let feature): PaywallSheet(highlightedFeature: feature)
+        case .manageCalendars: CalendarManagerView()
+        case .subscribeCalendar: SubscribeCalendarView()
+        case .newCalendar: NewCalendarView()
+        case .editCalendar(let cal): EditCalendarView(calendar: cal)
         }
     }
 }

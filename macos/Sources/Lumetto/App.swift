@@ -42,6 +42,9 @@ struct LumettoApp: App {
                 Button("Organize My Day…") { store.editor = .plan(.day(window: nil)) }.keyboardShortcut("d", modifiers: [.command, .shift])
                 Button("Search Markdown Vault…") { store.editor = .vault }.keyboardShortcut("f", modifiers: [.command, .shift])
                 Button("Got Time?…") { store.editor = .gotTime }.keyboardShortcut("g", modifiers: [.command, .shift])
+                Divider()
+                Button("Subscribe to iCal Calendar…") { store.editor = .subscribeCalendar }
+                Button("Manage Calendars…") { store.editor = .manageCalendars }
             }
             CommandGroup(replacing: .help) {
                 Button("Keyboard Shortcuts") { store.editor = .shortcuts }

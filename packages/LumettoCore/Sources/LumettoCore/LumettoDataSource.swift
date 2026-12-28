@@ -285,24 +285,30 @@ public final class LocalMirrorStore: @unchecked Sendable {
 public final class LocalDataSource: LumettoDataSource, @unchecked Sendable {
     public let mode: LumettoMode = .local
     public let calendars: LocalCalendarService
+    public let subscriptions: ICalSubscriptionService
     public let trello: DirectTrelloClient
     public let timeblocks: LocalTimeblockStore
     public let mirrorStore: LocalMirrorStore
 
     public init(
         calendars: LocalCalendarService = LocalCalendarService(),
+        subscriptions: ICalSubscriptionService = .shared,
         trello: DirectTrelloClient = DirectTrelloClient(),
         timeblocks: LocalTimeblockStore = .shared,
         mirrorStore: LocalMirrorStore = .shared
     ) {
         self.calendars = calendars
+        self.subscriptions = subscriptions
         self.trello = trello
         self.timeblocks = timeblocks
         self.mirrorStore = mirrorStore
     }
 
     public func fetchOverview(start: Date, end: Date, days: Int, force: Bool) async throws -> Overview {
-        let calResult = await calendars.fetch(from: start, to: end)
+        async let calTask = calendars.fetch(from: start, to: end)
+        async let subTask = subscriptions.fetchEvents(from: start, to: end, force: force)
+        let calResult = await calTask
+        let subResult = await subTask
         var trelloData = TrelloData(boards: [], cards: [], error: nil, code: nil)
         if trello.isConfigured {
             do {
@@ -311,7 +317,10 @@ public final class LocalDataSource: LumettoDataSource, @unchecked Sendable {
                 trelloData = TrelloData(boards: [], cards: [], error: error.localizedDescription, code: "trello_error")
             }
         }
-        let sources = Dictionary(uniqueKeysWithValues: Set(calResult.calendars.map(\.account)).map { ($0, "eventkit") })
+        var sources = Dictionary(uniqueKeysWithValues: Set(calResult.calendars.map(\.account)).map { ($0, "eventkit") })
+        if !subResult.calendars.isEmpty {
+            sources[SubscribedCalendar.accountSlug] = "ical"
+        }
         let status = Status(
             obsidian: Status.Obsidian(connected: KeychainSecrets.readData(.vaultBookmark) != nil, noteCount: nil),
             google: nil,
@@ -321,7 +330,7 @@ public final class LocalDataSource: LumettoDataSource, @unchecked Sendable {
         return Overview(
             timeblocks: timeblocks.all(),
             status: status,
-            calendar: CalendarData(events: calResult.events, sources: sources),
+            calendar: CalendarData(events: calResult.events + subResult.events, sources: sources),
             reminders: nil, // Populated directly by EventKitReminders on Store
             trello: trelloData,
             errors: nil
@@ -329,13 +338,19 @@ public final class LocalDataSource: LumettoDataSource, @unchecked Sendable {
     }
 
     public func fetchEvents(start: Date, end: Date) async throws -> CalendarData {
-        let calResult = await calendars.fetch(from: start, to: end)
-        let sources = Dictionary(uniqueKeysWithValues: Set(calResult.calendars.map(\.account)).map { ($0, "eventkit") })
-        return CalendarData(events: calResult.events, sources: sources)
+        async let calTask = calendars.fetch(from: start, to: end)
+        async let subTask = subscriptions.fetchEvents(from: start, to: end, force: false)
+        let calResult = await calTask
+        let subResult = await subTask
+        var sources = Dictionary(uniqueKeysWithValues: Set(calResult.calendars.map(\.account)).map { ($0, "eventkit") })
+        if !subResult.calendars.isEmpty {
+            sources[SubscribedCalendar.accountSlug] = "ical"
+        }
+        return CalendarData(events: calResult.events + subResult.events, sources: sources)
     }
 
     public func fetchCalendars() async throws -> [CalendarInfo] {
-        calendars.calendars()
+        calendars.calendars() + subscriptions.calendars()
     }
 
     @discardableResult
