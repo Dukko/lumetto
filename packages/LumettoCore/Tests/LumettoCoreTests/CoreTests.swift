@@ -338,3 +338,77 @@ final class MeetingTests: XCTestCase {
         XCTAssertEqual(tasks.dueByToday(now, calendar: calendar).map(\.title), ["old", "today"])
     }
 }
+
+final class CarPlayCoreTests: XCTestCase {
+    private var calendar: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        return c
+    }()
+    private let now = ISO8601DateFormatter().date(from: "2026-03-10T12:00:00Z")!
+
+    func testPrefsShowTitlesWhenLockedDefaultsFalseAndRoundTrips() throws {
+        let legacy = Data(#"{"hidden":[],"hiddenLists":[],"calendarColors":{},"originalColors":{},"useICloud":false}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(Shared.Prefs.self, from: legacy)
+        XCTAssertNil(decodedLegacy.showTitlesWhenLocked)
+        XCTAssertFalse(decodedLegacy.showsTitlesWhenLocked)
+
+        let enabled = Shared.Prefs(showTitlesWhenLocked: true)
+        let roundTripped = try JSONDecoder().decode(Shared.Prefs.self, from: JSONEncoder().encode(enabled))
+        XCTAssertTrue(roundTripped.showsTitlesWhenLocked)
+    }
+
+    #if os(iOS)
+    func testMeetingActivityContentStateBackwardCompatibleDecoding() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let legacy = Data(#"{"title":"Sync","start":"2026-03-10T12:00:00Z","end":"2026-03-10T12:30:00Z"}"#.utf8)
+        let decodedLegacy = try decoder.decode(MeetingActivityAttributes.ContentState.self, from: legacy)
+        XCTAssertNil(decodedLegacy.location)
+        XCTAssertNil(decodedLegacy.showTitleWhenLocked)
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let state = MeetingActivityAttributes.ContentState(
+            title: "Client Review",
+            start: now,
+            end: now.addingTimeInterval(1800),
+            join: nil,
+            location: "120 Market St",
+            showTitleWhenLocked: true
+        )
+        let roundTripped = try decoder.decode(MeetingActivityAttributes.ContentState.self, from: encoder.encode(state))
+        XCTAssertEqual(roundTripped.location, "120 Market St")
+        XCTAssertEqual(roundTripped.showTitleWhenLocked, true)
+    }
+    #endif
+
+    func testPhysicalAndShortLocationStripURLsAndVirtualLabels() {
+        XCTAssertEqual(Event(id: "1", location: "120 Market St, San Francisco, CA").physicalLocation, "120 Market St, San Francisco, CA")
+        XCTAssertEqual(Event(id: "1", location: "120 Market St, San Francisco, CA").shortLocation, "120 Market St")
+        XCTAssertEqual(Event(id: "2", location: "Studio B (https://zoom.us/j/12345)").physicalLocation, "Studio B")
+        XCTAssertNil(Event(id: "3", location: "https://meet.google.com/abc-defg-hij").physicalLocation)
+        XCTAssertNil(Event(id: "4", location: "Zoom").physicalLocation)
+        XCTAssertNil(Event(id: "5", location: "Google Meet").physicalLocation)
+        XCTAssertNil(Event(id: "6", location: "Microsoft Teams").physicalLocation)
+        XCTAssertNil(Event(id: "7", location: "   ").physicalLocation)
+    }
+
+    func testUpcomingMeetingsNextNavigableAndCommuteBrief() {
+        let events = [
+            Event(id: "online", account: "work", summary: "Standup", location: "https://meet.google.com/aaa-bbbb-ccc", start: "2026-03-10T11:45:00Z", end: "2026-03-10T12:15:00Z"),
+            Event(id: "office", account: "work", summary: "Design Review", location: "120 Market St, Suite 400", start: "2026-03-10T13:00:00Z", end: "2026-03-10T14:00:00Z"),
+            Event(id: "coffee", account: "personal", summary: "Coffee", start: "2026-03-10T15:00:00Z", end: "2026-03-10T15:30:00Z"),
+            Event(id: "fourth", account: "work", summary: "Retro", start: "2026-03-10T16:00:00Z", end: "2026-03-10T17:00:00Z"),
+        ]
+        XCTAssertEqual(events.upcomingMeetings(after: now, limit: 3, calendar: calendar).map(\.id), ["online", "office", "coffee"])
+        XCTAssertEqual(events.nextNavigableMeeting(after: now, calendar: calendar)?.id, "office")
+
+        XCTAssertEqual(CommuteBrief.deterministic(events: [], now: now, calendar: calendar), "Your calendar is clear for the rest of today.")
+        let brief = CommuteBrief.deterministic(events: events, now: now, calendar: calendar)
+        XCTAssertTrue(brief.contains("Now: Standup"))
+        XCTAssertTrue(brief.contains("online"))
+        XCTAssertTrue(brief.contains("Design Review at 120 Market St"))
+        XCTAssertFalse(brief.contains("Retro"))
+    }
+}

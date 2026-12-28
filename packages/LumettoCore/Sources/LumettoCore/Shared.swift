@@ -58,18 +58,22 @@ public enum Shared: Sendable {
         public var useICloud = false
         /// Keys of hidden events. Optional so choices saved before this still read.
         public var hiddenEvents: [String]?
+        /// Allows meeting titles on CarPlay and Lock Screen widgets and Live Activities. Optional so older files decode.
+        public var showTitlesWhenLocked: Bool?
+        public var showsTitlesWhenLocked: Bool { showTitlesWhenLocked == true }
 
         /// The same rule as the apps: lists and main calendars start on, other calendars start off.
         public func isShown(_ key: String) -> Bool { hiddenLists.contains(key) == Prefs.startsHidden(key) }
         public static func startsHidden(_ key: String) -> Bool { key.hasPrefix("cal:") && !key.hasSuffix(":primary") }
         public static func calendarKey(_ account: String?, _ id: String?) -> String { "cal:\(account ?? "personal"):\(id ?? "primary")" }
-        public init(hidden: [String] = [], hiddenLists: [String] = [], calendarColors: [String: String] = [:], originalColors: [String: String] = [:], useICloud: Bool = false, hiddenEvents: [String]? = nil) {
+        public init(hidden: [String] = [], hiddenLists: [String] = [], calendarColors: [String: String] = [:], originalColors: [String: String] = [:], useICloud: Bool = false, hiddenEvents: [String]? = nil, showTitlesWhenLocked: Bool? = nil) {
             self.hidden = hidden
             self.hiddenLists = hiddenLists
             self.calendarColors = calendarColors
             self.originalColors = originalColors
             self.useICloud = useICloud
             self.hiddenEvents = hiddenEvents
+            self.showTitlesWhenLocked = showTitlesWhenLocked
         }
     }
 }

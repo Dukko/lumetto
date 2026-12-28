@@ -2,11 +2,13 @@
 // app's own Store does the work. The two questions only read: they never send what is waiting.
 import AppIntents
 import Foundation
+import MapKit
+import UIKit
 
 struct QuickCaptureIntent: AppIntent {
     static let title: LocalizedStringResource = "Capture"
     static let description = IntentDescription("Add an event, reminder or card from one sentence.")
-    static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
+    static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
 
     @Parameter(title: "Text", requestValueDialog: "What should I capture?") var text: String
     @Dependency private var store: Store
@@ -61,7 +63,7 @@ struct QuickCaptureIntent: AppIntent {
 struct UpNextIntent: AppIntent {
     static let title: LocalizedStringResource = "What’s next"
     static let description = IntentDescription("Your current or next meeting today.")
-    static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
+    static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
 
     @Dependency private var store: Store
 
@@ -74,17 +76,18 @@ struct UpNextIntent: AppIntent {
             return .result(dialog: "No more meetings today.")
         }
         let name = event.summary ?? "Untitled event"
-        if start <= .now { return .result(dialog: "\(name) is on until \(end.clock). \(event.accountWord) calendar.") }
+        let place = event.shortLocation.map { ", at \($0)" } ?? ""
+        if start <= .now { return .result(dialog: "\(name) is on until \(end.clock)\(place). \(event.accountWord) calendar.") }
         let minutes = max(1, Int(start.timeIntervalSinceNow / 60))
         let wait = minutes < 60 ? "in \(minutes) minutes" : "in \(minutes / 60) hours \(minutes % 60) minutes"
-        return .result(dialog: "\(name) at \(start.clock), \(wait). \(event.accountWord) calendar.")
+        return .result(dialog: "\(name) at \(start.clock), \(wait)\(place). \(event.accountWord) calendar.")
     }
 }
 
 struct GotTimeIntent: AppIntent {
     static let title: LocalizedStringResource = "Got time"
     static let description = IntentDescription("Tasks that fit the time you have.")
-    static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
+    static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
 
     @Parameter(title: "Minutes", default: 15, inclusiveRange: (5, 240), requestValueDialog: "How many minutes do you have?")
     var minutes: Int
@@ -112,6 +115,83 @@ struct GotTimeIntent: AppIntent {
     }
 }
 
+struct CommuteBriefIntent: AppIntent {
+    static let title: LocalizedStringResource = "Commute brief"
+    static let description = IntentDescription("A short spoken summary of your upcoming meetings today.")
+    static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
+
+    @Dependency private var store: Store
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let events = await store.glance()?.events else {
+            return .result(dialog: "I couldn’t load your calendar.")
+        }
+        let brief = await SmartCapture.commuteBrief(from: events)
+        return .result(dialog: "\(brief)")
+    }
+}
+
+struct NavigateToNextMeetingIntent: AppIntent {
+    static let title: LocalizedStringResource = "Navigate to next meeting"
+    static let description = IntentDescription("Start driving directions in Apple Maps to your next meeting's location.")
+    static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
+    static let openAppWhenRun = false
+
+    @Dependency private var store: Store
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let events = await store.glance()?.events else {
+            return .result(dialog: "I couldn’t load your calendar.")
+        }
+        let next = events.nextMeeting(after: .now)
+        let target = (next?.physicalLocation != nil ? next : nil) ?? events.nextNavigableMeeting(after: .now)
+        guard let target, let address = target.physicalLocation else {
+            if let next, let host = next.meetingURL?.host(), let start = next.startDate {
+                let service = host.contains("zoom") ? "Zoom" : host.contains("meet") ? "Google Meet" : "Teams"
+                return .result(dialog: "\(next.summary ?? "Your next meeting") at \(start.clock) is online on \(service) with no street address.")
+            }
+            return .result(dialog: "No upcoming meetings today have a street address.")
+        }
+        let label = target.shortLocation ?? address
+        let meetingName = target.summary ?? "your meeting"
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = address
+        if let item = (try? await MKLocalSearch(request: request).start())?.mapItems.first {
+            item.name = item.name ?? label
+            _ = item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDriving])
+            return .result(dialog: "Starting directions to \(label) for \(meetingName).")
+        }
+        if let encoded = address.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let mapsURL = URL(string: "maps://?daddr=\(encoded)&dirflg=d"),
+           await UIApplication.shared.open(mapsURL) {
+            return .result(dialog: "Starting directions to \(label) for \(meetingName).")
+        }
+        return .result(dialog: "I couldn’t open Apple Maps for \(label).")
+    }
+}
+
+struct StartDriveActivityIntent: AppIntent {
+    static let title: LocalizedStringResource = "Start drive Live Activity"
+    static let description = IntentDescription("Start your next meeting Live Activity for CarPlay. Useful in a CarPlay connection automation.")
+    static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
+    static let isDiscoverable = true
+
+    @Dependency private var store: Store
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let events = await store.glance()?.events ?? store.events
+        guard let event = await LiveMeeting.startForDrive(store, events: events),
+              let start = event.startDate else {
+            return .result(dialog: "No meetings coming up in the next 90 minutes.")
+        }
+        let name = event.summary ?? "your meeting"
+        return .result(dialog: "Started Live Activity for \(name) at \(start.clock).")
+    }
+}
+
 struct LumettoShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: QuickCaptureIntent(),
@@ -120,6 +200,12 @@ struct LumettoShortcuts: AppShortcutsProvider {
         AppShortcut(intent: UpNextIntent(),
                     phrases: ["What's next in \(.applicationName)", "Up next in \(.applicationName)"],
                     shortTitle: "What’s next", systemImageName: "calendar.badge.clock")
+        AppShortcut(intent: CommuteBriefIntent(),
+                    phrases: ["Brief my day in \(.applicationName)", "Commute brief in \(.applicationName)"],
+                    shortTitle: "Commute brief", systemImageName: "car")
+        AppShortcut(intent: NavigateToNextMeetingIntent(),
+                    phrases: ["Navigate to my next meeting in \(.applicationName)", "Drive to my next meeting in \(.applicationName)"],
+                    shortTitle: "Navigate next", systemImageName: "map")
         AppShortcut(intent: GotTimeIntent(),
                     phrases: ["Got time in \(.applicationName)", "What fits in \(.applicationName)"],
                     shortTitle: "Got time", systemImageName: "hourglass")

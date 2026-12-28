@@ -83,6 +83,16 @@ struct SettingsSheet: View {
                     Toggle("Completed tasks", isOn: $store.showDone)
                 }
                 Section {
+                    Toggle("Show meeting titles when locked", isOn: $store.showTitlesWhenLocked)
+                        .onChange(of: store.showTitlesWhenLocked) { _, _ in
+                            Task { await LiveMeeting.sync(store, canStart: false) }
+                        }
+                } header: {
+                    Text("CarPlay & Lock Screen")
+                } footer: {
+                    Text("Displays meeting titles on CarPlay and Lock Screen widgets and Live Activities without unlocking your iPhone.")
+                }
+                Section {
                     NavigationLink("Sync") { SyncChoices() }
                     NavigationLink("Connections & Pro") { ConnectionsForm().navigationTitle("Connections") }
                 }

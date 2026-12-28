@@ -199,6 +199,13 @@ final class Store: ObservableObject {
             publishWidgetPrefs()
         }
     }
+    /// Shows meeting titles on CarPlay and Lock Screen widgets and Live Activities while locked.
+    @Published var showTitlesWhenLocked = UserDefaults.standard.bool(forKey: "showTitlesWhenLocked") {
+        didSet {
+            if !isDemoMode { UserDefaults.standard.set(showTitlesWhenLocked, forKey: "showTitlesWhenLocked") }
+            publishWidgetPrefs()
+        }
+    }
     // iCloud calendars, on this device only. See ICloudCalendars.swift.
     let iCloud = ICloudCalendars()
     var iCloudObserver: NSObjectProtocol?
@@ -562,7 +569,8 @@ final class Store: ObservableObject {
         guard !isDemoMode else { return }
         WidgetBridge.publish(Shared.Prefs(hidden: hidden.map(\.rawValue).sorted(), hiddenLists: hiddenLists.sorted(),
                                           calendarColors: calendarColors, originalColors: SourceColors.original,
-                                          useICloud: useICloud, hiddenEvents: hiddenEvents.keys.sorted()))
+                                          useICloud: useICloud, hiddenEvents: hiddenEvents.keys.sorted(),
+                                          showTitlesWhenLocked: showTitlesWhenLocked))
     }
 
     func color(account: String, calendar: String) -> Color {
