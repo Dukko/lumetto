@@ -8,6 +8,7 @@ import UserNotifications
 /// The switches, kept on this device.
 enum AlertSetting {
     static let events = "alerts.events", lead = "alerts.lead", cards = "alerts.cards", reminders = "alerts.reminders"
+    static let mutedCalendars = "alerts.mutedCalendars"
     /// Apple's Reminders app already alerts for reminders with a time, so ours start off.
     static let defaults: [String: Any] = [events: true, lead: 10, cards: true, reminders: false]
     static let leads = [0, 5, 10, 15, 30, 60]
@@ -202,7 +203,7 @@ final class Alerts: NSObject, ObservableObject {
             known.insert(.event)
             let lead = defaults.integer(forKey: AlertSetting.lead)
             for event in store.events where event.isHiddenPreview != true && event.allDay != true && !event.isOOO && !event.isWorkLocation
-                && event.myResponse != "declined" {
+                && event.myResponse != "declined" && store.shouldAlert(for: event) {
                 guard let start = event.startDate else { continue }
                 // iCloud ids differ between devices, so those are told apart by title.
                 let name = event.account == ICloudCalendars.account ? event.summary ?? "" : event.id
@@ -458,30 +459,190 @@ extension Alerts: UNUserNotificationCenterDelegate {
 
 /// The settings rows, the same in both apps.
 struct AlertChoices: View {
+    @EnvironmentObject var store: Store
     @ObservedObject private var alerts = Alerts.shared
     @AppStorage(AlertSetting.events) private var events = true
     @AppStorage(AlertSetting.lead) private var lead = 10
     @AppStorage(AlertSetting.cards) private var cards = true
     @AppStorage(AlertSetting.reminders) private var reminders = false
 
+    private var groups: [CalendarAccountGroup] { store.alertCalendarGroups }
+    private var allAlertCalendars: [CalendarInfo] { groups.flatMap(\.calendars) }
+    private var mutedCount: Int { allAlertCalendars.filter { !store.isNotificationsEnabled(for: $0) }.count }
+    private var calendarSummary: String {
+        if allAlertCalendars.isEmpty { return "None loaded" }
+        if mutedCount == 0 { return "All on" }
+        if mutedCount == allAlertCalendars.count { return "All off" }
+        return "\(mutedCount) muted"
+    }
+
     var body: some View {
-        Section {
-            Toggle("Events", isOn: $events)
-            Picker("Alert me", selection: $lead) {
-                ForEach(AlertSetting.leads, id: \.self) { Text($0 == 0 ? "When it starts" : "\($0) minutes before").tag($0) }
+        Group {
+            Section {
+                Toggle("Events", isOn: $events)
+                Picker("Alert me", selection: $lead) {
+                    ForEach(AlertSetting.leads, id: \.self) { Text($0 == 0 ? "When it starts" : "\($0) minutes before").tag($0) }
+                }
+                .disabled(!events)
+                #if os(iOS)
+                NavigationLink {
+                    CalendarAlertChoices()
+                } label: {
+                    LabeledContent("Calendars", value: calendarSummary)
+                }
+                .disabled(!events)
+                #endif
+                Toggle("Trello cards when due", isOn: $cards)
+                Toggle("Reminders when due", isOn: $reminders)
+            } header: {
+                Text("Alerts")
+            } footer: {
+                Text(alerts.blocked
+                     ? "Notifications are off for Lumetto. Turn them on in the system settings."
+                     : "Apple's Reminders already alerts for reminders, so turning those on can show each one twice. An alert you clear is cleared on your other devices when Lumetto next runs there.")
+                    .foregroundStyle(.secondary)
+            }
+            .onChange(of: [events, cards, reminders]) { Task { await alerts.plan() } }
+            .onChange(of: lead) { Task { await alerts.plan() } }
+
+            #if os(macOS)
+            macOSCalendarAlertSections
+            #endif
+        }
+        .task { await store.loadCalendars() }
+    }
+
+    #if os(macOS)
+    @ViewBuilder private var macOSCalendarAlertSections: some View {
+        let allCals = allAlertCalendars
+        let anyMuted = mutedCount > 0
+        if groups.isEmpty {
+            Section("Calendar notifications") {
+                Text("Calendars haven't loaded.")
+                    .foregroundStyle(.secondary)
             }
             .disabled(!events)
-            Toggle("Trello cards when due", isOn: $cards)
-            Toggle("Reminders when due", isOn: $reminders)
-        } header: {
-            Text("Alerts")
-        } footer: {
-            Text(alerts.blocked
-                 ? "Notifications are off for Lumetto. Turn them on in the system settings."
-                 : "Apple's Reminders already alerts for reminders, so turning those on can show each one twice. An alert you clear is cleared on your other devices when Lumetto next runs there.")
-                .foregroundStyle(.secondary)
+        } else {
+            ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                Section {
+                    ForEach(group.calendars) { cal in
+                        Toggle(isOn: Binding(
+                            get: { store.isNotificationsEnabled(for: cal) },
+                            set: { enabled in
+                                store.setNotificationsEnabled(enabled, for: cal)
+                                Task { await alerts.plan() }
+                            }
+                        )) {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(store.color(account: cal.account, calendar: cal.id))
+                                    .frame(width: 8, height: 8)
+                                Text(cal.name)
+                                if !store.isShown(Store.calendarKey(cal.account, cal.id)) {
+                                    Text("Hidden")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    HStack {
+                        Text(group.title)
+                        Spacer()
+                        if index == 0 && !allCals.isEmpty {
+                            Button(anyMuted ? "Enable All" : "Mute All") {
+                                let target = anyMuted
+                                for cal in allCals {
+                                    store.setNotificationsEnabled(target, for: cal)
+                                }
+                                Task { await alerts.plan() }
+                            }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                        }
+                    }
+                } footer: {
+                    if index == groups.count - 1 {
+                        Text("Notifications are disabled per calendar on this Mac. Muted calendars still appear on your schedule.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!events)
+            }
         }
-        .onChange(of: [events, cards, reminders]) { Task { await alerts.plan() } }
-        .onChange(of: lead) { Task { await alerts.plan() } }
+    }
+    #endif
+}
+
+#if os(iOS)
+struct CalendarAlertChoices: View {
+    @EnvironmentObject var store: Store
+    @ObservedObject private var alerts = Alerts.shared
+
+    private var groups: [CalendarAccountGroup] { store.alertCalendarGroups }
+    private var allCals: [CalendarInfo] { groups.flatMap(\.calendars) }
+    private var anyMuted: Bool { allCals.contains { !store.isNotificationsEnabled(for: $0) } }
+
+    var body: some View {
+        Form {
+            if groups.isEmpty {
+                Section {
+                    Text("No calendars loaded yet.")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                    Section {
+                        ForEach(group.calendars) { cal in
+                            Toggle(isOn: Binding(
+                                get: { store.isNotificationsEnabled(for: cal) },
+                                set: { enabled in
+                                    store.setNotificationsEnabled(enabled, for: cal)
+                                    Task { await alerts.plan() }
+                                }
+                            )) {
+                                HStack(spacing: 10) {
+                                    Circle()
+                                        .fill(store.color(account: cal.account, calendar: cal.id))
+                                        .frame(width: 10, height: 10)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(cal.name)
+                                        if !store.isShown(Store.calendarKey(cal.account, cal.id)) {
+                                            Text("Hidden from calendar")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } header: {
+                        Text(group.title)
+                    } footer: {
+                        if index == groups.count - 1 {
+                            Text("Muted calendars won't send event notifications on this device. They still appear on your schedule.")
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Calendar Alerts")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !allCals.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(anyMuted ? "Enable All" : "Mute All") {
+                        let target = anyMuted
+                        for cal in allCals {
+                            store.setNotificationsEnabled(target, for: cal)
+                        }
+                        Task { await alerts.plan() }
+                    }
+                }
+            }
+        }
+        .task { await store.loadCalendars() }
     }
 }
+#endif

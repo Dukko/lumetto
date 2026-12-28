@@ -230,14 +230,30 @@ struct CalendarChoices: View {
                     .fixedSize(horizontal: false, vertical: true).lineLimit(4)
             }
             ForEach(mine) { calendar in
+                let muted = !store.isNotificationsEnabled(for: calendar)
                 let row = HStack(spacing: 4) {
                     ShownToggle(key: Store.calendarKey(account, calendar.id), name: calendar.name)
                         .tint(store.color(account: account, calendar: calendar.id))
                     Spacer(minLength: 4)
+                    if muted {
+                        Image(systemName: "bell.slash")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .help("Notifications muted")
+                            .accessibilityLabel("Notifications muted")
+                    }
                     CalendarColorPicker(account: account, calendar: calendar)
                 }
-                if calendar.canManageInLumetto {
-                    row.contextMenu {
+                row.contextMenu {
+                    Button(
+                        muted ? "Enable Notifications" : "Mute Notifications",
+                        systemImage: muted ? "bell" : "bell.slash"
+                    ) {
+                        store.setNotificationsEnabled(muted, for: calendar)
+                        Task { await Alerts.shared.plan() }
+                    }
+                    if calendar.canManageInLumetto {
+                        Divider()
                         if calendar.isLumettoSubscription {
                             Button("Edit Subscription…", systemImage: "pencil") {
                                 if let onEdit { onEdit(calendar) } else { store.editor = .editCalendar(calendar) }
@@ -273,8 +289,6 @@ struct CalendarChoices: View {
                             }
                         }
                     }
-                } else {
-                    row
                 }
             }
         }

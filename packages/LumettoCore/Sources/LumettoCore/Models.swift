@@ -382,6 +382,21 @@ extension Event {
     public func isHidden(in keys: Set<String>) -> Bool {
         !keys.isEmpty && (hiddenKeys.contains(where: keys.contains) || seriesKey.map(keys.contains) == true)
     }
+
+    /// Stable calendar identifier key matching `Store.calendarKey`.
+    public static func calendarKey(_ account: String?, _ calendarId: String?) -> String {
+        "cal:\(account ?? "personal"):\(calendarId ?? "primary")"
+    }
+
+    /// True if this event (or at least one collapsed copy of it) belongs to a calendar
+    /// whose notifications are enabled (not in `mutedCalendarKeys`).
+    public func isAlertAllowed(mutedCalendarKeys: Set<String>) -> Bool {
+        guard !mutedCalendarKeys.isEmpty else { return true }
+        if let copies, !copies.isEmpty {
+            return copies.contains { !mutedCalendarKeys.contains(Self.calendarKey($0.account, $0.calendarId)) }
+        }
+        return !mutedCalendarKeys.contains(Self.calendarKey(account, calendarId))
+    }
     /// What the list of hidden events calls it.
     public func hiddenLabel(series: Bool) -> String {
         let name = (summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

@@ -181,6 +181,14 @@ final class Store: ObservableObject {
             publishWidgetPrefs()
         }
     }
+    /// Calendars whose event notifications are disabled on this device, stored as `Store.calendarKey` values.
+    @Published var mutedCalendars = Set(UserDefaults.standard.stringArray(forKey: AlertSetting.mutedCalendars) ?? []) {
+        didSet {
+            if !isDemoMode {
+                UserDefaults.standard.set(mutedCalendars.sorted(), forKey: AlertSetting.mutedCalendars)
+            }
+        }
+    }
     /// Every calendar in both accounts. Kept, so colors are right from the start.
     @Published var calendars: [CalendarInfo] = UserDefaults.standard.data(forKey: "calendars")
         .flatMap { try? JSONDecoder().decode([CalendarInfo].self, from: $0) } ?? [] {
@@ -330,6 +338,7 @@ final class Store: ObservableObject {
         hidden = []
         hiddenAccounts = []
         hiddenLists = []
+        mutedCalendars = []
         hiddenEvents = [:]
         showHidden = false
         hideWorkLocations = false
@@ -367,6 +376,7 @@ final class Store: ObservableObject {
         hidden = Set((UserDefaults.standard.stringArray(forKey: "hiddenSources") ?? []).compactMap(Source.init(rawValue:)))
         hiddenAccounts = Set(UserDefaults.standard.stringArray(forKey: "hiddenAccounts") ?? [])
         hiddenLists = Set(UserDefaults.standard.stringArray(forKey: "hiddenLists") ?? [])
+        mutedCalendars = Set(UserDefaults.standard.stringArray(forKey: AlertSetting.mutedCalendars) ?? [])
         calendars = UserDefaults.standard.data(forKey: "calendars").flatMap { try? JSONDecoder().decode([CalendarInfo].self, from: $0) } ?? []
         calendarColors = UserDefaults.standard.dictionary(forKey: "calendarColors") as? [String: String] ?? [:]
         hiddenEvents = UserDefaults.standard.dictionary(forKey: "hiddenEvents") as? [String: String] ?? [:]
@@ -622,6 +632,52 @@ final class Store: ObservableObject {
         if shown == Store.startsHidden(key) { hiddenLists.insert(key) } else { hiddenLists.remove(key) }
     }
 
+    func isNotificationsEnabled(for account: String?, calendarId: String?) -> Bool {
+        !mutedCalendars.contains(Store.calendarKey(account, calendarId))
+    }
+
+    func isNotificationsEnabled(for calendar: CalendarInfo) -> Bool {
+        isNotificationsEnabled(for: calendar.account, calendarId: calendar.id)
+    }
+
+    func setNotificationsEnabled(_ enabled: Bool, for account: String?, calendarId: String?) {
+        let key = Store.calendarKey(account, calendarId)
+        if enabled {
+            mutedCalendars.remove(key)
+        } else {
+            mutedCalendars.insert(key)
+        }
+    }
+
+    func setNotificationsEnabled(_ enabled: Bool, for calendar: CalendarInfo) {
+        setNotificationsEnabled(enabled, for: calendar.account, calendarId: calendar.id)
+    }
+
+    func shouldAlert(for event: Event) -> Bool {
+        event.isAlertAllowed(mutedCalendarKeys: mutedCalendars)
+    }
+
+    /// All known calendars grouped by account for per-calendar notification settings.
+    var alertCalendarGroups: [CalendarAccountGroup] {
+        if isLocalMode {
+            let regular = accountGroups.filter { $0.slug != SubscribedCalendar.accountSlug && !$0.calendars.isEmpty }
+            let subs = accountGroups.filter { $0.slug == SubscribedCalendar.accountSlug && !$0.calendars.isEmpty }
+            return regular + subs
+        }
+        var groups: [CalendarAccountGroup] = []
+        let work = calendars.filter { $0.account == "work" }
+        if !work.isEmpty { groups.append(CalendarAccountGroup(slug: "work", title: "Work", calendars: work)) }
+        let personal = calendars.filter { $0.account == "personal" }
+        if !personal.isEmpty { groups.append(CalendarAccountGroup(slug: "personal", title: "Personal", calendars: personal)) }
+        if useICloud && !iCloudCalendars.isEmpty {
+            groups.append(CalendarAccountGroup(slug: ICloudCalendars.account, title: "iCloud", calendars: iCloudCalendars))
+        }
+        if !subscribedCalendars.isEmpty {
+            groups.append(CalendarAccountGroup(slug: SubscribedCalendar.accountSlug, title: "Subscribed", calendars: subscribedCalendars))
+        }
+        return groups
+    }
+
     /// Offline, or on a server without this, the list stays as it was.
     func loadCalendars(force: Bool = false) async {
         if isDemoMode {
@@ -713,6 +769,7 @@ final class Store: ObservableObject {
         localDataSource.subscriptions.delete(id: id)
         calendarColors["\(SubscribedCalendar.accountSlug)/\(id)"] = nil
         hiddenLists.remove(Store.calendarKey(SubscribedCalendar.accountSlug, id))
+        mutedCalendars.remove(Store.calendarKey(SubscribedCalendar.accountSlug, id))
         await loadCalendars()
         if isLocalMode {
             await refresh(force: false)
@@ -771,6 +828,7 @@ final class Store: ObservableObject {
         if let match {
             calendarColors["\(match.account)/\(id)"] = nil
             hiddenLists.remove(Store.calendarKey(match.account, id))
+            mutedCalendars.remove(Store.calendarKey(match.account, id))
         }
         await loadCalendars()
         await refresh(force: false)
@@ -871,6 +929,7 @@ final class Store: ObservableObject {
         }
         calendarColors["\(calendar.account)/\(calendar.id)"] = nil
         hiddenLists.remove(Store.calendarKey(calendar.account, calendar.id))
+        mutedCalendars.remove(Store.calendarKey(calendar.account, calendar.id))
         await loadCalendars()
         await refresh(force: true)
         show(permanent ? "Deleted “\(calendar.name)”" : "Unsubscribed from “\(calendar.name)”")

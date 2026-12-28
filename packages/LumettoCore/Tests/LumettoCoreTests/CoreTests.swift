@@ -435,4 +435,27 @@ final class CarPlayCoreTests: XCTestCase {
         XCTAssertEqual(OpenHour.scrollHour(OpenHour.currentTime, first: 6, last: 23, now: earlyMorning, calendar: calendar), 6)
         XCTAssertEqual(OpenHour.scrollHour(OpenHour.currentTime, first: 6, last: 23, now: lateNight, calendar: calendar), 22)
     }
+
+    func testEventAlertAllowedRespectsMutedCalendarsAndCollapsedCopies() {
+        let primary = Event(id: "1", account: "work", calendarId: "primary", summary: "1:1")
+        let team = Event(id: "2", account: "work", calendarId: "team", summary: "All Hands")
+        let fallback = Event(id: "3", summary: "Default Calendar Event")
+        var collapsed = primary
+        collapsed.copies = [primary, team]
+
+        XCTAssertTrue(primary.isAlertAllowed(mutedCalendarKeys: []))
+        XCTAssertTrue(team.isAlertAllowed(mutedCalendarKeys: []))
+        XCTAssertTrue(fallback.isAlertAllowed(mutedCalendarKeys: []))
+
+        let mutedTeam: Set<String> = [Event.calendarKey("work", "team")]
+        XCTAssertFalse(team.isAlertAllowed(mutedCalendarKeys: mutedTeam))
+        XCTAssertTrue(primary.isAlertAllowed(mutedCalendarKeys: mutedTeam))
+        XCTAssertTrue(collapsed.isAlertAllowed(mutedCalendarKeys: mutedTeam))
+
+        let mutedBoth: Set<String> = [Event.calendarKey("work", "team"), Event.calendarKey("work", "primary")]
+        XCTAssertFalse(collapsed.isAlertAllowed(mutedCalendarKeys: mutedBoth))
+
+        let mutedFallback: Set<String> = ["cal:personal:primary"]
+        XCTAssertFalse(fallback.isAlertAllowed(mutedCalendarKeys: mutedFallback))
+    }
 }

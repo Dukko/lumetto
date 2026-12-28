@@ -85,7 +85,7 @@ struct SettingsView: View {
         case .lists: ListSettings()
         case .appearance: AppearanceSettings()
         case .new: NewItemSettings()
-        case .alerts: Form { AlertChoices() }.formStyle(.grouped)
+        case .alerts: Form { AlertChoices() }.formStyle(.grouped).frame(height: 500)
         case .sync: SyncSettings()
         case .connections: ConnectionsForm().formStyle(.grouped).frame(height: 520)
         }
