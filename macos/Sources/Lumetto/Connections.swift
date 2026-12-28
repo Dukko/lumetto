@@ -1,7 +1,28 @@
 // Connections & Integrations: Local-First (EventKit, Keychain Trello, Bookmarked Vault, BYOK AI)
 // and optional Self-Hosted Server mode. Shared with the iOS app.
+import AuthenticationServices
 import SwiftUI
 import UniformTypeIdentifiers
+
+@MainActor
+private final class GoogleWebAuthPresenter: NSObject, ASWebAuthenticationPresentationContextProviding {
+    static let shared = GoogleWebAuthPresenter()
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        #if os(macOS)
+        return NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
+        #else
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        guard let scene else {
+            preconditionFailure("No active UIWindowScene available for authentication.")
+        }
+        return scene.windows.first { $0.isKeyWindow } ?? scene.windows.first ?? UIWindow(windowScene: scene)
+        #endif
+    }
+}
 
 struct Connections: Decodable {
     struct Account: Decodable {
@@ -53,7 +74,11 @@ final class ConnectionsModel: ObservableObject {
     @Published var signedOut = false
     @Published var ask: Question?
 
-    // Local-First Keychain & Vault & BYOK AI fields
+    // Local-First Keychain & Vault & BYOK AI & Direct Google fields
+    @Published var localGoogleClientID = ""
+    @Published var localGoogleClientSecret = ""
+    @Published var localGoogleAccounts: [DirectGoogleAccount] = []
+    private var googleAuthSession: ASWebAuthenticationSession?
     @Published var localTrelloKey = ""
     @Published var localTrelloToken = ""
     @Published var aiConfig = BYOKAIConfig.load()
@@ -94,10 +119,98 @@ final class ConnectionsModel: ObservableObject {
     private func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     func refreshLocalState() {
+        localGoogleAccounts = DirectGoogleCalendarClient.shared.accounts()
         aiConfig = BYOKAIConfig.load()
         vaultSettings = LocalVaultSettings.load()
         vaultExcludedCSV = vaultSettings.excludedFolders.joined(separator: ", ")
         vaultName = LocalVaultEngine.shared.vaultDisplayName
+    }
+
+    func saveLocalGoogleClient() {
+        let cid = trimmed(localGoogleClientID)
+        let secret = trimmed(localGoogleClientSecret)
+        if !cid.isEmpty { KeychainSecrets.writeString(cid, for: .googleOAuthClientID) }
+        if !secret.isEmpty { KeychainSecrets.writeString(secret, for: .googleOAuthClientSecret) }
+        localGoogleClientID = ""
+        localGoogleClientSecret = ""
+        problem = nil
+        saved = "Google OAuth client saved to Keychain."
+    }
+
+    func signInDirectGoogle(_ store: Store) {
+        let typedID = trimmed(localGoogleClientID)
+        let clientID = typedID.isEmpty ? (KeychainSecrets.readString(.googleOAuthClientID) ?? "") : typedID
+        let typedSecret = trimmed(localGoogleClientSecret)
+        let clientSecret = typedSecret.isEmpty ? KeychainSecrets.readString(.googleOAuthClientSecret) : typedSecret
+        if !typedID.isEmpty { KeychainSecrets.writeString(typedID, for: .googleOAuthClientID) }
+        if !typedSecret.isEmpty { KeychainSecrets.writeString(typedSecret, for: .googleOAuthClientSecret) }
+
+        let session: GooglePKCESession
+        do {
+            session = try DirectGoogleCalendarClient.makePKCESession(clientId: clientID, clientSecret: clientSecret)
+        } catch {
+            problem = error.localizedDescription
+            return
+        }
+
+        busy = true
+        problem = nil
+        saved = nil
+        let auth = ASWebAuthenticationSession(
+            url: session.authURL,
+            callbackURLScheme: session.callbackScheme
+        ) { [weak self, weak store] callbackURL, error in
+            Task { @MainActor in
+                guard let self else { return }
+                self.googleAuthSession = nil
+                if let error {
+                    let ns = error as NSError
+                    if !(ns.domain == ASWebAuthenticationSessionErrorDomain && ns.code == ASWebAuthenticationSessionError.canceledLogin.rawValue) {
+                        self.problem = error.localizedDescription
+                    }
+                    self.busy = false
+                    return
+                }
+                guard let callbackURL, let store else {
+                    self.busy = false
+                    return
+                }
+                do {
+                    let acct = try await store.localDataSource.google.completeSignIn(callbackURL: callbackURL, session: session)
+                    self.localGoogleAccounts = store.localDataSource.google.accounts()
+                    self.localGoogleClientID = ""
+                    self.localGoogleClientSecret = ""
+                    self.saved = "Connected Google account \(acct.email)."
+                    await store.loadCalendars()
+                    await store.refresh(force: true)
+                } catch {
+                    self.problem = error.localizedDescription
+                }
+                self.busy = false
+            }
+        }
+        auth.presentationContextProvider = GoogleWebAuthPresenter.shared
+        auth.prefersEphemeralWebBrowserSession = false
+        googleAuthSession = auth
+        if !auth.start() {
+            googleAuthSession = nil
+            busy = false
+            problem = "Could not open Google sign-in."
+        }
+    }
+
+    func disconnectDirectGoogle(_ account: DirectGoogleAccount, _ store: Store) {
+        ask = Question(
+            title: "Disconnect \(account.email)?",
+            message: "Lumetto will remove this Google account's tokens from Keychain on this device.",
+            button: "Disconnect"
+        ) { [weak self] in
+            store.localDataSource.google.disconnect(accountSlug: account.accountSlug)
+            self?.localGoogleAccounts = store.localDataSource.google.accounts()
+            self?.saved = "Disconnected \(account.email)."
+            await store.loadCalendars()
+            await store.refresh(force: true)
+        }
     }
 
     func saveLocalTrello(_ store: Store) {
@@ -312,6 +425,7 @@ struct ConnectionsForm: View {
                 Section { Label(saved, systemImage: "checkmark.circle").foregroundStyle(Color.personal) }
             }
             if store.isLocalMode {
+                localGoogleSection
                 localTrelloSection
                 localVaultSection
                 localAISection
@@ -399,6 +513,44 @@ struct ConnectionsForm: View {
     }
 
     // MARK: - Local-First Direct Integrations
+
+    private var localGoogleSection: some View {
+        let hasClientID = KeychainSecrets.readString(.googleOAuthClientID) != nil
+        let hasSecret = KeychainSecrets.readString(.googleOAuthClientSecret) != nil
+        return Section {
+            ForEach(model.localGoogleAccounts) { acct in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(acct.email)
+                        if let name = acct.name, !name.isEmpty {
+                            Text(name).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button("Disconnect", role: .destructive) {
+                        model.disconnectDirectGoogle(acct, store)
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+            field("OAuth Client ID", $model.localGoogleClientID, saved: hasClientID ? "Saved in Keychain" : "…apps.googleusercontent.com")
+            field("Client secret (optional)", $model.localGoogleClientSecret, saved: hasSecret ? "Saved in Keychain" : "Optional", secret: true)
+            HStack {
+                Button("Save Client ID") { model.saveLocalGoogleClient() }
+                    .disabled(model.localGoogleClientID.trimmingCharacters(in: .whitespaces).isEmpty
+                              && model.localGoogleClientSecret.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button(model.localGoogleAccounts.isEmpty ? "Sign in with Google" : "Add Another Account") {
+                    model.signInDirectGoogle(store)
+                }
+                .disabled(!hasClientID && model.localGoogleClientID.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            Link("Create an OAuth Client ID in Google Cloud", destination: URL(string: "https://console.cloud.google.com/apis/credentials")!)
+        } header: {
+            Text("Google Calendar (Direct)")
+        } footer: {
+            Text("Connect Google directly (PKCE, stored in Apple Keychain) to create, subscribe to, rename, recolor, and delete Google Calendars without a server. Use an iOS OAuth Client ID from Google Cloud Console.")
+        }
+    }
 
     private var localTrelloSection: some View {
         let connected = store.localDataSource.trello.isConfigured

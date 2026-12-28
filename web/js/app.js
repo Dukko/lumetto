@@ -63,7 +63,7 @@ const clampInt = (raw, min, max, fallback) => {
 };
 let savedFirstHour = clampInt(localStorage.getItem("lumetto.firstHour"), 0, 23, 6);
 let savedLastHour = Math.max(savedFirstHour + 1, clampInt(localStorage.getItem("lumetto.lastHour"), 1, 24, 23));
-let savedOpenHour = clampInt(localStorage.getItem("lumetto.openHour"), 0, 23, 7);
+let savedOpenHour = clampInt(localStorage.getItem("lumetto.openHour"), -1, 23, 7);
 let savedHourHeight = clampInt(localStorage.getItem("lumetto.hourHeight"), 30, 120, 60);
 if (savedFirstHour === 0 && savedLastHour === 1 && savedHourHeight === 30) {
   savedFirstHour = 6;
@@ -417,7 +417,7 @@ function applySyncedKnownPrefs(changedGroups = PREF_GROUPS) {
       else state.firstHour = state.lastHour - 1;
     }
     if (typeof lay.openHour === "number" && Number.isFinite(lay.openHour)) {
-      state.openHour = clampInt(lay.openHour, 0, 23, state.openHour);
+      state.openHour = clampInt(lay.openHour, -1, 23, state.openHour);
     }
     if (typeof lay.hourHeight === "number" && Number.isFinite(lay.hourHeight)) {
       state.hourHeight = clampInt(lay.hourHeight, 30, 120, state.hourHeight);
@@ -2162,7 +2162,7 @@ async function handleOpenConnections(newlyCreatedToken = null) {
             if (sib) sib.value = String(state.firstHour);
           }
         } else if (key === "openHour") {
-          state.openHour = clampInt(value, 0, 23, state.openHour);
+          state.openHour = clampInt(value, -1, 23, state.openHour);
         } else if (key === "hourHeight") {
           state.hourHeight = clampInt(value, 30, 120, state.hourHeight);
         }

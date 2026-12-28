@@ -39,7 +39,7 @@ struct TodayWidgetView: View {
                                 .font(soon ? .wTiny.weight(.semibold) : .wTiny)
                                 .foregroundStyle(soon ? look.p.brass : look.secondary)
                                 .widgetAccentable(soon)
-                            Text(e.title).font(.wHead).foregroundStyle(look.p.parchment).privacySensitive()
+                            Text(e.title).font(.wHead).foregroundStyle(look.p.parchment).privacySensitive(!snap.showTitlesWhenLocked)
                             AccountDot(event: e, place: false)
                         }
                         .lineLimit(1)
@@ -156,7 +156,7 @@ struct TodayWidgetView: View {
                 Text(e.start.clockOnly).font(.wTiny).foregroundStyle(look.secondary).frame(width: 40, alignment: .trailing)
                 Capsule().fill(look.color(e)).frame(width: 3).widgetAccentable()
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(e.title).font(.wHead).foregroundStyle(look.p.parchment).privacySensitive()
+                    Text(e.title).font(.wHead).foregroundStyle(look.p.parchment).privacySensitive(!snap.showTitlesWhenLocked)
                     Text([e.account, on ? "until \(e.end.clockOnly)" : e.where_].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.wTiny).foregroundStyle(look.ink(e))
                 }

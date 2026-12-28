@@ -67,6 +67,7 @@ func dueText(_ t: WidgetTask, _ now: Date) -> String {
 struct CheckBox: View {
     let task: WidgetTask
     let now: Date
+    var compact: Bool = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -74,9 +75,9 @@ struct CheckBox: View {
                                : (task.checked ? "checkmark.circle.fill" : "circle")
         Button(intent: CheckOffIntent(task)) {
             Image(systemName: symbol)
-                .font(.title3)
+                .font(compact ? .system(size: 13, weight: .medium) : .title3)
                 .foregroundStyle(Look(scheme).box(task, now))
-                .frame(minWidth: 22, minHeight: 22)
+                .frame(minWidth: compact ? 16 : 22, minHeight: compact ? 16 : 22)
                 .contentShape(Rectangle())
                 .widgetAccentable()
         }
@@ -91,17 +92,18 @@ struct TaskRow: View {
     let now: Date
     var detail: String? = nil
     var trailing: String? = nil
+    var compact: Bool = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let look = Look(scheme)
         let late = task.overdue(at: now) && !task.checked
-        HStack(spacing: 8) {
-            CheckBox(task: task, now: now)
+        HStack(spacing: compact ? 5 : 8) {
+            CheckBox(task: task, now: now, compact: compact)
             Link(destination: DeepLink.task(task.id).url) {
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(task.title).font(.wRow).strikethrough(task.checked)
+                        Text(task.title).font(compact ? .wTiny.weight(.medium) : .wRow).strikethrough(task.checked)
                             .foregroundStyle(task.checked ? look.secondary : look.p.parchment)
                             .privacySensitive()
                         if let detail {
@@ -124,13 +126,18 @@ struct AccountDot: View {
     let event: WidgetEvent
     var place = true
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.showsWidgetContainerBackground) private var showsBackground
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
         let look = Look(scheme)
+        let adaptive = !showsBackground || renderingMode != .fullColor
         HStack(spacing: 5) {
             Circle().fill(look.color(event)).frame(width: 7, height: 7).widgetAccentable()
             Text([event.account, place ? event.where_ : ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.wMeta).foregroundStyle(look.ink(event)).lineLimit(1)
+                .font(.wMeta)
+                .foregroundStyle(adaptive ? AnyShapeStyle(.secondary) : AnyShapeStyle(look.ink(event)))
+                .lineLimit(1)
         }
     }
 }
@@ -189,13 +196,17 @@ struct StaleLine: View {
     let snap: Snapshot
     let now: Date
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.showsWidgetContainerBackground) private var showsBackground
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
+        let adaptive = !showsBackground || renderingMode != .fullColor
+        let ink = adaptive ? AnyShapeStyle(.secondary) : AnyShapeStyle(Look(scheme).secondary)
         if snap.unreachable {
-            Text("Server unreachable").font(.wTiny).foregroundStyle(Look(scheme).secondary)
+            Text("Server unreachable").font(.wTiny).foregroundStyle(ink)
         } else if let saved = snap.staleSince(now) {
             Text("As of \(Calendar.current.isDate(saved, inSameDayAs: now) ? saved.short : saved.formatted(.dateTime.weekday(.abbreviated).hour().minute()))")
-                .font(.wTiny).foregroundStyle(Look(scheme).secondary)
+                .font(.wTiny).foregroundStyle(ink)
         }
     }
 }

@@ -12,6 +12,7 @@ extension AppTheme {
 }
 
 private func hourName(_ hour: Int) -> String {
+    if hour < 0 { return "Current time" }
     if hour == 24 { return "Midnight" }
     return Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: .now)!
         .formatted(date: .omitted, time: .shortened)
@@ -48,13 +49,14 @@ struct SettingsSheet: View {
                         ForEach((firstHour + 1)...24, id: \.self) { Text(hourName($0)).tag($0) }
                     }
                     Picker("Opens at", selection: $openHour) {
+                        Text("Current time").tag(OpenHour.currentTime)
                         ForEach(0..<24, id: \.self) { Text(hourName($0)).tag($0) }
                     }
                 }
                 Section("New items") {
                     Picker("Calendar", selection: $account) {
-                        if store.isLocalMode && !store.accountGroups.isEmpty {
-                            ForEach(store.accountGroups) { group in
+                        if store.isLocalMode && !store.writableAccountGroups.isEmpty {
+                            ForEach(store.writableAccountGroups) { group in
                                 Text(group.title).tag(group.slug)
                             }
                         } else {
@@ -81,6 +83,16 @@ struct SettingsSheet: View {
                     }
                     Toggle("Hide working locations", isOn: $store.hideWorkLocations)
                     Toggle("Completed tasks", isOn: $store.showDone)
+                }
+                Section {
+                    Toggle("Show meeting titles when locked", isOn: $store.showTitlesWhenLocked)
+                        .onChange(of: store.showTitlesWhenLocked) { _, enabled in
+                            Task { await LiveMeeting.updatePrivacy(showTitles: enabled) }
+                        }
+                } header: {
+                    Text("CarPlay & Lock Screen")
+                } footer: {
+                    Text("Displays meeting titles on CarPlay and Lock Screen widgets and Live Activities without unlocking your iPhone.")
                 }
                 Section {
                     NavigationLink("Sync") { SyncChoices() }
@@ -204,12 +216,30 @@ private struct ShownToggle: View {
 }
 
 private struct CalendarChoices: View {
+    enum ActiveSheet: Identifiable {
+        case subscribe
+        case newCalendar
+        case edit(CalendarInfo)
+
+        var id: String {
+            switch self {
+            case .subscribe: "subscribe"
+            case .newCalendar: "newCalendar"
+            case .edit(let cal): "edit:\(cal.account):\(cal.id)"
+            }
+        }
+    }
+
     @EnvironmentObject var store: Store
+    @State private var activeSheet: ActiveSheet?
+    @State private var pendingDelete: CalendarInfo?
+    @State private var errorMessage: String?
 
     var body: some View {
         Form {
             if store.isLocalMode {
-                if store.accountGroups.isEmpty {
+                let groups = store.accountGroups.filter { $0.slug != SubscribedCalendar.accountSlug }
+                if groups.isEmpty {
                     Section {
                         Text("No calendars loaded yet.").foregroundStyle(.secondary)
                         Button("Connect Apple Calendars") {
@@ -217,7 +247,7 @@ private struct CalendarChoices: View {
                         }
                     }
                 } else {
-                    ForEach(store.accountGroups) { group in
+                    ForEach(groups) { group in
                         Section(group.title) {
                             Toggle(group.title, isOn: Binding(
                                 get: { !store.hiddenAccounts.contains(group.slug) },
@@ -227,12 +257,7 @@ private struct CalendarChoices: View {
                             ))
                             .fontWeight(.semibold)
                             ForEach(group.calendars) { calendar in
-                                HStack {
-                                    ShownToggle(key: Store.calendarKey(calendar.account, calendar.id), name: calendar.name)
-                                        .tint(store.color(account: calendar.account, calendar: calendar.id))
-                                        .disabled(store.hiddenAccounts.contains(group.slug))
-                                    CalendarColorPicker(account: calendar.account, calendar: calendar)
-                                }
+                                localCalendarRow(calendar, groupSlug: group.slug)
                             }
                         }
                     }
@@ -242,9 +267,162 @@ private struct CalendarChoices: View {
                 account("Personal", "personal", .personal)
                 iCloud
             }
+
+            subscribedSection
+
+            if let errorMessage {
+                Section {
+                    Text(errorMessage).foregroundStyle(Color.danger)
+                }
+            }
         }
         .navigationTitle("Calendars")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Button("Subscribe to iCal…", systemImage: "link.badge.plus") {
+                        activeSheet = .subscribe
+                    }
+                    if !store.writableCalendarSources().isEmpty || !store.manageableGoogleAccounts().isEmpty {
+                        Button("New Calendar…", systemImage: "calendar.badge.plus") {
+                            activeSheet = .newCalendar
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                }
+            }
+        }
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .subscribe: SubscribeCalendarSheet()
+            case .newCalendar: NewCalendarSheet()
+            case .edit(let cal): EditCalendarSheet(calendar: cal)
+            }
+        }
+        .confirmationDialog(
+            pendingDelete.map {
+                if $0.isLumettoSubscription { return "Remove “\($0.name)”?" }
+                if $0.isGoogleManaged { return "Unsubscribe from “\($0.name)”?" }
+                return "Delete “\($0.name)”?"
+            } ?? "",
+            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingDelete
+        ) { cal in
+            Button(cal.isLumettoSubscription ? "Delete Subscription" : (cal.isGoogleManaged ? "Unsubscribe" : "Delete Calendar"), role: .destructive) {
+                Task {
+                    do {
+                        if cal.isLumettoSubscription {
+                            await store.deleteSubscribedCalendar(id: cal.id)
+                        } else if cal.isGoogleManaged {
+                            try await store.deleteGoogleCalendar(calendar: cal, permanent: false)
+                        } else {
+                            try await store.deleteLocalCalendar(id: cal.id)
+                        }
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+            }
+        } message: { cal in
+            Text(cal.isLumettoSubscription
+                 ? "Lumetto will stop syncing this feed and remove its cached events from this device."
+                 : (cal.isGoogleManaged
+                    ? "Removes this calendar from your Google Calendar list. To permanently delete an owned calendar, open Edit Calendar."
+                    : "All events in this calendar will be permanently deleted from its account."))
+        }
         .task { await store.loadCalendars() }
+    }
+
+    @ViewBuilder private func localCalendarRow(_ calendar: CalendarInfo, groupSlug: String) -> some View {
+        let row = HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                ShownToggle(key: Store.calendarKey(calendar.account, calendar.id), name: calendar.name)
+                    .tint(store.color(account: calendar.account, calendar: calendar.id))
+                    .disabled(store.hiddenAccounts.contains(groupSlug))
+                if calendar.isImmutable == true || calendar.writable == false {
+                    Text(calendar.isSubscribed == true ? "Subscribed · Read-only" : "Read-only")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading)
+                }
+            }
+            CalendarColorPicker(account: calendar.account, calendar: calendar)
+        }
+        if calendar.canManageInLumetto {
+            row
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button("Delete", role: .destructive) { pendingDelete = calendar }
+                    Button("Edit") { activeSheet = .edit(calendar) }.tint(.blue)
+                }
+                .contextMenu {
+                    Button("Edit Calendar…", systemImage: "pencil") { activeSheet = .edit(calendar) }
+                    Button("Delete Calendar…", systemImage: "trash", role: .destructive) { pendingDelete = calendar }
+                }
+        } else {
+            row
+        }
+    }
+
+    private var subscribedSection: some View {
+        let subs = store.allSubscribedCalendars
+        return Section {
+            if !subs.isEmpty {
+                ForEach(subs) { cal in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ShownToggle(key: Store.calendarKey(cal.account, cal.id), name: cal.name)
+                                .tint(store.color(account: cal.account, calendar: cal.id))
+                            if let err = cal.lastError, !err.isEmpty {
+                                Text(err)
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                                    .padding(.leading)
+                                    .lineLimit(2)
+                            } else if let host = cal.subscriptionURL.flatMap({ URL(string: $0)?.host }) {
+                                Text(host)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.leading)
+                            }
+                        }
+                        CalendarColorPicker(account: cal.account, calendar: cal)
+                        Button {
+                            activeSheet = .edit(cal)
+                        } label: {
+                            Image(systemName: "info.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Edit \(cal.name)")
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("Delete", role: .destructive) { pendingDelete = cal }
+                        Button("Edit") { activeSheet = .edit(cal) }.tint(.blue)
+                    }
+                    .contextMenu {
+                        Button("Edit Subscription…", systemImage: "pencil") { activeSheet = .edit(cal) }
+                        Button("Refresh Subscriptions", systemImage: "arrow.triangle.2.circlepath") {
+                            Task { await store.refreshSubscribedCalendars() }
+                        }
+                        Button("Delete Subscription…", systemImage: "trash", role: .destructive) { pendingDelete = cal }
+                    }
+                }
+                Button("Refresh Subscriptions", systemImage: "arrow.triangle.2.circlepath") {
+                    Task { await store.refreshSubscribedCalendars() }
+                }
+            }
+            Button("Subscribe to iCal URL…", systemImage: "link.badge.plus") {
+                activeSheet = .subscribe
+            }
+        } header: {
+            Text("Subscribed Calendars")
+        } footer: {
+            if subs.isEmpty {
+                Text("Subscribe to any public or private https:// or webcal:// (.ics) feed.")
+            }
+        }
     }
 
     private var iCloud: some View {
@@ -275,6 +453,18 @@ private struct CalendarChoices: View {
                     ShownToggle(key: Store.calendarKey(account, calendar.id), name: calendar.name, source: source)
                         .tint(store.color(account: account, calendar: calendar.id))
                     CalendarColorPicker(account: account, calendar: calendar)
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    if calendar.canUnsubscribeInGoogle {
+                        Button("Remove", role: .destructive) { pendingDelete = calendar }
+                    }
+                    Button("Edit") { activeSheet = .edit(calendar) }.tint(.blue)
+                }
+                .contextMenu {
+                    Button("Edit Calendar…", systemImage: "pencil") { activeSheet = .edit(calendar) }
+                    if calendar.canUnsubscribeInGoogle {
+                        Button("Unsubscribe…", systemImage: "trash", role: .destructive) { pendingDelete = calendar }
+                    }
                 }
             }
         } footer: {

@@ -91,12 +91,22 @@ struct WidgetEvent: Identifiable, Equatable {
     var colorHex: String?
     var place: String
     var join: URL?
+    var physicalPlace: String? = nil
+
+    var shortPhysicalPlace: String? {
+        guard let physicalPlace else { return nil }
+        let head = physicalPlace.split(separator: ",", maxSplits: 1).first
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let value = head.isEmpty ? physicalPlace : head
+        return value.isEmpty ? nil : value
+    }
 
     /// "Room 214", or the video service.
     var where_: String {
         if let host = join?.host() {
             return host.contains("zoom") ? "Zoom" : host.contains("meet") ? "Meet" : "Teams"
         }
+        if let shortPhysicalPlace { return shortPhysicalPlace }
         return place.hasPrefix("http") ? "" : String(place.prefix { $0 != "," })
     }
 }
@@ -109,6 +119,7 @@ struct Snapshot: Equatable {
     var savedAt: Date?
     /// The server couldn't be reached and nothing was saved, so no events doesn't mean a free day.
     var unreachable = false
+    var showTitlesWhenLocked = false
 
     /// Shown only for a copy over 3 hours old.
     func staleSince(_ now: Date) -> Date? { savedAt.flatMap { now.timeIntervalSince($0) > 3 * 3600 ? $0 : nil } }
@@ -139,6 +150,7 @@ extension Snapshot {
     static func load(now: Date = .now) async -> Snapshot {
         var out = Snapshot()
         let prefs = Shared.read(Shared.Prefs.self, .prefs) ?? Shared.Prefs()
+        out.showTitlesWhenLocked = prefs.showsTitlesWhenLocked
         let cal = Calendar.current
         let today = cal.startOfDay(for: now)
         let from = cal.date(byAdding: .day, value: -1, to: today)!, to = cal.date(byAdding: .day, value: 8, to: today)!
@@ -176,7 +188,7 @@ extension Snapshot {
             return WidgetEvent(id: e.key, title: e.summary ?? "Untitled", start: start, end: end, allDay: e.allDay == true,
                                ooo: e.isOOO, account: icloud ? (e.calendarName ?? "iCloud") : e.account == "work" ? "Work" : "Personal",
                                work: e.account == "work", colorHex: prefs.calendarColors[key] ?? e.color ?? prefs.originalColors[key],
-                               place: e.location ?? "", join: e.meetingURL)
+                               place: e.location ?? "", join: e.meetingURL, physicalPlace: e.physicalLocation)
         }
 
         var reminders = overview?.reminders?.items ?? []

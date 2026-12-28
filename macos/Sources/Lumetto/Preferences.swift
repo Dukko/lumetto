@@ -428,7 +428,7 @@ final class SettingsSync: ObservableObject {
                 defaults.set(name, forKey: key)
             }
         case .layout:
-            let ranges = ["firstHour": 0...23, "lastHour": 1...24, "openHour": 0...23, "hourHeight": 30...120,
+            let ranges = ["firstHour": 0...23, "lastHour": 1...24, "openHour": OpenHour.currentTime...23, "hourHeight": 30...120,
                           "dayCount": 1...14]
             let stored = key == "dayCount" ? daysKey : key
             guard key == "showDone" || ranges[key] != nil else { return true }

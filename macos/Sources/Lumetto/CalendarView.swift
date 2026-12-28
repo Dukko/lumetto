@@ -234,6 +234,7 @@ private final class DayScroll: ObservableObject {
 struct CalendarView: View {
     @EnvironmentObject var store: Store
     @StateObject private var dayScroll = DayScroll()
+    @AppStorage(Prefs.openHour.key) private var openHour = Prefs.openHour.value
 
     private var days: [Date] {
         store.days.map { Calendar.current.date(byAdding: .day, value: dayScroll.offset, to: $0)! }
@@ -506,7 +507,12 @@ struct CalendarView: View {
             .task {
                 // The grid has no height yet when it first appears, so wait a moment.
                 try? await Task.sleep(for: .milliseconds(50))
-                proxy.scrollTo(max(firstHour, min(lastHour - 1, Prefs.int(Prefs.openHour))), anchor: .top)
+                proxy.scrollTo(OpenHour.scrollHour(openHour, first: firstHour, last: lastHour), anchor: .top)
+            }
+            .onChange(of: openHour) { _, newValue in
+                withAnimation(.snappy) {
+                    proxy.scrollTo(OpenHour.scrollHour(newValue, first: firstHour, last: lastHour), anchor: .top)
+                }
             }
         }
     }

@@ -11,7 +11,9 @@ enum Sample {
                               place: String = "", join: String? = nil, allDay: Bool = false, ooo: Bool = false) -> WidgetEvent {
         WidgetEvent(id: "\(day)\(title)", title: title, start: allDay ? at(day, 0) : at(day, from.0, from.1),
                     end: allDay ? at(day + 1, 0) : at(day, to.0, to.1), allDay: allDay, ooo: ooo,
-                    account: work ? "Work" : "Personal", work: work, place: place, join: join.flatMap(URL.init(string:)))
+                    account: work ? "Work" : "Personal", work: work, place: place,
+                    join: join.flatMap(URL.init(string:)),
+                    physicalPlace: Event(id: "", location: place).physicalLocation)
     }
 
     private static func task(_ title: String, card: Bool, _ day: Int, _ hour: Int?, _ source: String,

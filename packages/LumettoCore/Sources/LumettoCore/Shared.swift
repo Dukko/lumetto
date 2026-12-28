@@ -58,18 +58,22 @@ public enum Shared: Sendable {
         public var useICloud = false
         /// Keys of hidden events. Optional so choices saved before this still read.
         public var hiddenEvents: [String]?
+        /// Allows meeting titles on CarPlay and Lock Screen widgets and Live Activities. Optional so older files decode.
+        public var showTitlesWhenLocked: Bool?
+        public var showsTitlesWhenLocked: Bool { showTitlesWhenLocked == true }
 
         /// The same rule as the apps: lists and main calendars start on, other calendars start off.
         public func isShown(_ key: String) -> Bool { hiddenLists.contains(key) == Prefs.startsHidden(key) }
         public static func startsHidden(_ key: String) -> Bool { key.hasPrefix("cal:") && !key.hasSuffix(":primary") }
         public static func calendarKey(_ account: String?, _ id: String?) -> String { "cal:\(account ?? "personal"):\(id ?? "primary")" }
-        public init(hidden: [String] = [], hiddenLists: [String] = [], calendarColors: [String: String] = [:], originalColors: [String: String] = [:], useICloud: Bool = false, hiddenEvents: [String]? = nil) {
+        public init(hidden: [String] = [], hiddenLists: [String] = [], calendarColors: [String: String] = [:], originalColors: [String: String] = [:], useICloud: Bool = false, hiddenEvents: [String]? = nil, showTitlesWhenLocked: Bool? = nil) {
             self.hidden = hidden
             self.hiddenLists = hiddenLists
             self.calendarColors = calendarColors
             self.originalColors = originalColors
             self.useICloud = useICloud
             self.hiddenEvents = hiddenEvents
+            self.showTitlesWhenLocked = showTitlesWhenLocked
         }
     }
 }
@@ -117,5 +121,18 @@ public enum DeepLink: Equatable, Sendable {
             self = .join(link)
         default: return nil
         }
+    }
+}
+
+/// Resolves the `openHour` preference: `0...23` for a fixed hour, or `-1` for the current time.
+public enum OpenHour: Sendable {
+    public static let currentTime = -1
+
+    /// Target hour to scroll to at the top of a day/week grid (one hour before `now` when set to
+    /// `currentTime`), clamped to `first..<last`.
+    public static func scrollHour(_ stored: Int, first: Int, last: Int, now: Date = .now, calendar: Calendar = .current) -> Int {
+        let upper = max(first, last - 1)
+        let target = stored < 0 ? calendar.component(.hour, from: now) - 1 : stored
+        return max(first, min(upper, target))
     }
 }

@@ -11,6 +11,7 @@ struct MirrorSheet: View {
     @State private var config: MirrorConfig?
     @State private var direction = "personal_to_work"
     @State private var enabled = false
+    @State private var daysAhead = 30
 
     // Local-First state
     @State private var localConfig = LocalMirrorConfig()
@@ -79,6 +80,11 @@ struct MirrorSheet: View {
                 }
                 Toggle("Mirror both directions", isOn: $localConfig.bidirectional)
                 Toggle("Clip to work hours (9 AM – 4 PM)", isOn: $localConfig.clipToWorkHours)
+                Picker("Look ahead", selection: $localConfig.daysAhead) {
+                    ForEach(dayChoices(including: localConfig.daysAhead), id: \.self) { days in
+                        Text("\(days) days").tag(days)
+                    }
+                }
                 TextField("Block title", text: $localConfig.label)
                 Toggle("Sync automatically", isOn: $localConfig.enabled)
                 Button("Save settings", action: save)
@@ -94,6 +100,11 @@ struct MirrorSheet: View {
                 Text("Personal → Work").tag("personal_to_work")
                 Text("Work → Personal").tag("work_to_personal")
                 Text("Both directions").tag("both")
+            }
+            Picker("Look ahead", selection: $daysAhead) {
+                ForEach(dayChoices(including: daysAhead), id: \.self) { days in
+                    Text("\(days) days").tag(days)
+                }
             }
             Toggle("Sync automatically", isOn: $enabled)
             Button("Save settings", action: save)
@@ -112,10 +123,15 @@ struct MirrorSheet: View {
         return config != nil
     }
 
+    private func dayChoices(including current: Int) -> [Int] {
+        Set([14, 30, 60, max(1, min(60, current))]).sorted()
+    }
+
     private func apply(_ new: MirrorConfig) {
         config = new
         direction = new.direction ?? "personal_to_work"
         enabled = new.enabled == true
+        daysAhead = max(1, min(60, new.daysAhead ?? 14))
     }
 
     private func save() {
@@ -125,7 +141,7 @@ struct MirrorSheet: View {
             return
         }
         run {
-            apply(try await store.saveMirror(direction: direction, enabled: enabled))
+            apply(try await store.saveMirror(direction: direction, enabled: enabled, daysAhead: daysAhead))
             return "Saved"
         }
     }
@@ -143,7 +159,7 @@ struct MirrorSheet: View {
             return
         }
         run {
-            let result = try await store.mirrorSync(direction: direction, dryRun: dryRun)
+            let result = try await store.mirrorSync(direction: direction, dryRun: dryRun, days: daysAhead)
             let problems = result.errors?.isEmpty == false ? " · \(result.errors!.count) failed" : ""
             return (dryRun ? "Preview: " : "Synced: ") + result.summary + problems
         }

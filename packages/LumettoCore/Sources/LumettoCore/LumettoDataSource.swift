@@ -213,7 +213,7 @@ public struct LocalMirrorConfig: Codable, Equatable, Sendable {
         destinationCalendarId: String = "",
         bidirectional: Bool = false,
         label: String = "Busy",
-        daysAhead: Int = 14,
+        daysAhead: Int = 30,
         clipToWorkHours: Bool = true,
         workStartHour: Int = 9,
         workEndHour: Int = 16
@@ -285,24 +285,35 @@ public final class LocalMirrorStore: @unchecked Sendable {
 public final class LocalDataSource: LumettoDataSource, @unchecked Sendable {
     public let mode: LumettoMode = .local
     public let calendars: LocalCalendarService
+    public let subscriptions: ICalSubscriptionService
+    public let google: DirectGoogleCalendarClient
     public let trello: DirectTrelloClient
     public let timeblocks: LocalTimeblockStore
     public let mirrorStore: LocalMirrorStore
 
     public init(
         calendars: LocalCalendarService = LocalCalendarService(),
+        subscriptions: ICalSubscriptionService = .shared,
+        google: DirectGoogleCalendarClient = .shared,
         trello: DirectTrelloClient = DirectTrelloClient(),
         timeblocks: LocalTimeblockStore = .shared,
         mirrorStore: LocalMirrorStore = .shared
     ) {
         self.calendars = calendars
+        self.subscriptions = subscriptions
+        self.google = google
         self.trello = trello
         self.timeblocks = timeblocks
         self.mirrorStore = mirrorStore
     }
 
     public func fetchOverview(start: Date, end: Date, days: Int, force: Bool) async throws -> Overview {
-        let calResult = await calendars.fetch(from: start, to: end)
+        async let calTask = calendars.fetch(from: start, to: end)
+        async let subTask = subscriptions.fetchEvents(from: start, to: end, force: force)
+        async let gcalTask = google.fetchEvents(from: start, to: end)
+        let calResult = await calTask
+        let subResult = await subTask
+        let gcalResult = await gcalTask
         var trelloData = TrelloData(boards: [], cards: [], error: nil, code: nil)
         if trello.isConfigured {
             do {
@@ -311,7 +322,13 @@ public final class LocalDataSource: LumettoDataSource, @unchecked Sendable {
                 trelloData = TrelloData(boards: [], cards: [], error: error.localizedDescription, code: "trello_error")
             }
         }
-        let sources = Dictionary(uniqueKeysWithValues: Set(calResult.calendars.map(\.account)).map { ($0, "eventkit") })
+        var sources = Dictionary(uniqueKeysWithValues: Set(calResult.calendars.map(\.account)).map { ($0, "eventkit") })
+        for cal in gcalResult.calendars {
+            sources[cal.account] = "google-direct"
+        }
+        if !subResult.calendars.isEmpty {
+            sources[SubscribedCalendar.accountSlug] = "ical"
+        }
         let status = Status(
             obsidian: Status.Obsidian(connected: KeychainSecrets.readData(.vaultBookmark) != nil, noteCount: nil),
             google: nil,
@@ -321,7 +338,7 @@ public final class LocalDataSource: LumettoDataSource, @unchecked Sendable {
         return Overview(
             timeblocks: timeblocks.all(),
             status: status,
-            calendar: CalendarData(events: calResult.events, sources: sources),
+            calendar: CalendarData(events: calResult.events + gcalResult.events + subResult.events, sources: sources),
             reminders: nil, // Populated directly by EventKitReminders on Store
             trello: trelloData,
             errors: nil
@@ -329,18 +346,32 @@ public final class LocalDataSource: LumettoDataSource, @unchecked Sendable {
     }
 
     public func fetchEvents(start: Date, end: Date) async throws -> CalendarData {
-        let calResult = await calendars.fetch(from: start, to: end)
-        let sources = Dictionary(uniqueKeysWithValues: Set(calResult.calendars.map(\.account)).map { ($0, "eventkit") })
-        return CalendarData(events: calResult.events, sources: sources)
+        async let calTask = calendars.fetch(from: start, to: end)
+        async let subTask = subscriptions.fetchEvents(from: start, to: end, force: false)
+        async let gcalTask = google.fetchEvents(from: start, to: end)
+        let calResult = await calTask
+        let subResult = await subTask
+        let gcalResult = await gcalTask
+        var sources = Dictionary(uniqueKeysWithValues: Set(calResult.calendars.map(\.account)).map { ($0, "eventkit") })
+        for cal in gcalResult.calendars {
+            sources[cal.account] = "google-direct"
+        }
+        if !subResult.calendars.isEmpty {
+            sources[SubscribedCalendar.accountSlug] = "ical"
+        }
+        return CalendarData(events: calResult.events + gcalResult.events + subResult.events, sources: sources)
     }
 
     public func fetchCalendars() async throws -> [CalendarInfo] {
-        calendars.calendars()
+        calendars.calendars() + google.cachedCalendars() + subscriptions.calendars()
     }
 
     @discardableResult
     public func createEvent(_ input: CalendarEventInput) async throws -> Event {
-        try calendars.createEvent(
+        if input.account.hasPrefix(DirectGoogleCalendarClient.accountPrefix) {
+            return try await google.createEvent(input)
+        }
+        return try calendars.createEvent(
             calendarId: input.calendarId,
             account: input.account,
             summary: input.summary,
@@ -355,10 +386,17 @@ public final class LocalDataSource: LumettoDataSource, @unchecked Sendable {
 
     @discardableResult
     public func updateEvent(account: String, calendarId: String, id: String, patch: [String: Any]) async throws -> Event? {
-        try calendars.updateEvent(id: id, patch: patch)
+        if account.hasPrefix(DirectGoogleCalendarClient.accountPrefix) {
+            return try await google.updateEvent(accountSlug: account, calendarId: calendarId, id: id, patch: patch)
+        }
+        return try calendars.updateEvent(id: id, patch: patch)
     }
 
     public func deleteEvent(account: String, calendarId: String, id: String) async throws {
+        if account.hasPrefix(DirectGoogleCalendarClient.accountPrefix) {
+            try await google.deleteEvent(accountSlug: account, calendarId: calendarId, id: id)
+            return
+        }
         try calendars.deleteEvent(id: id)
     }
 

@@ -281,15 +281,33 @@ final class CaptureModel: ObservableObject {
         }
     }
 
+    /// Safe ID-keyed binding so shrinking or clearing `review` during Form teardown cannot crash with index-out-of-range.
+    func binding(for item: CaptureItem) -> Binding<CaptureItem> {
+        Binding(
+            get: { [weak self] in
+                self?.review.first(where: { $0.id == item.id }) ?? item
+            },
+            set: { [weak self] updated in
+                guard let self, let index = self.review.firstIndex(where: { $0.id == item.id }) else { return }
+                self.review[index] = updated
+            }
+        )
+    }
+
     /// `reviewing` runs when items are waiting to be confirmed, `done` once everything is saved.
     func save(_ store: Store, reviewing: @escaping () -> Void = {}, done: @escaping () -> Void) {
         if kind == .quick {
             if !review.isEmpty {
                 saving = true
+                let pending = review
                 Task {
-                    review = await store.add(review)
+                    let failed = await store.add(pending)
                     saving = false
-                    if review.isEmpty { done() }
+                    if failed.isEmpty {
+                        done()
+                    } else {
+                        review = failed
+                    }
                 }
                 return
             }

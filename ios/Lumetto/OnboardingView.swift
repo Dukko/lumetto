@@ -579,6 +579,7 @@ struct OnboardingView: View {
                             .foregroundStyle(Color.parchment)
                         Spacer()
                         Picker("Day opens at", selection: $openHour) {
+                            Text("Current time").tag(OpenHour.currentTime)
                             ForEach([6, 7, 8, 9, 10], id: \.self) { hour in
                                 Text(hourLabel(hour)).tag(hour)
                             }
@@ -839,7 +840,8 @@ struct OnboardingView: View {
     }
 
     private func hourLabel(_ hour: Int) -> String {
-        Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: .now)!
+        if hour < 0 { return "Current time" }
+        return Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: .now)!
             .formatted(date: .omitted, time: .shortened)
     }
 

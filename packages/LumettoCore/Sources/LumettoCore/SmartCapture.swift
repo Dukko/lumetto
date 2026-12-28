@@ -205,6 +205,44 @@ extension SmartCapture {
         let found = claimed.filter { word in there.contains { $0.hasPrefix(word.prefix(5)) } }
         return !claimed.isEmpty && found.count * 3 >= claimed.count * 2
     }
+
+    /// Short spoken summary of upcoming meetings for Siri/CarPlay, falling back to deterministic prose offline.
+    public static func commuteBrief(from events: [Event], now: Date = .now, calendar: Calendar = .current) async -> String {
+        let upcoming = events.upcomingMeetings(after: now, limit: 3, calendar: calendar)
+        let fallback = CommuteBrief.deterministic(events: events, now: now, calendar: calendar)
+        guard isAvailable, !upcoming.isEmpty else { return fallback }
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        let schedule = upcoming.map { event -> String in
+            let title = (event.summary ?? "Untitled meeting").trimmingCharacters(in: .whitespacesAndNewlines)
+            let start = event.startDate ?? now
+            let end = event.endDate ?? start
+            let status = start <= now ? "in progress until \(formatter.string(from: end))" : "at \(formatter.string(from: start)) to \(formatter.string(from: end))"
+            let wherePart = event.shortLocation.map { ", location: \($0)" } ?? (event.meetingURL != nil ? ", online" : "")
+            return "- \(title.isEmpty ? "Untitled meeting" : title), \(status)\(wherePart)"
+        }.joined(separator: "\n")
+        let session = LanguageModelSession(instructions: """
+        Write a calm, natural spoken summary of these upcoming meetings for someone driving.
+        Use 1 or 2 short sentences under 45 words. Plain spoken prose only: no markdown, no bullets, no emojis.
+        Only state the meetings, times, and locations provided. Never invent details.
+        """)
+        #if compiler(>=6.4)
+        let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 160)
+        #else
+        let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: 160)
+        #endif
+        do {
+            let answer = try await session.respond(to: schedule, options: options)
+            let text = answer.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.count <= 320 else { return fallback }
+            return text
+        } catch {
+            return fallback
+        }
+    }
 }
 
 /// Plain date rules, matching the server's Quick capture where they overlap.

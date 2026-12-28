@@ -1431,7 +1431,8 @@ export function renderCalendarGrid(mountEl, opts) {
   bindDayScroll(mountEl, onEdgeShift);
 
   if (!hasInitialScrolled && prevScroll === null) {
-    bodyScroll.scrollTop = Math.max(0, (openHour - HOUR_START) * HOUR_PX);
+    const targetOpenHour = openHour < 0 ? Math.max(HOUR_START, new Date().getHours() - 1) : openHour;
+    bodyScroll.scrollTop = Math.max(0, (targetOpenHour - HOUR_START) * HOUR_PX);
     hasInitialScrolled = true;
   } else if (prevScroll !== null) {
     bodyScroll.scrollTop = prevScroll;

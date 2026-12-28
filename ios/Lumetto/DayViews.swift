@@ -147,7 +147,14 @@ struct DayGrid: View {
                     .padding(.bottom, 90)
                 }
                 .refreshable { await Task { await mobile.reload(force: true) }.value }
-                .onAppear { proxy.scrollTo(max(first, min(last - 1, openHour)), anchor: .top) }
+                .onAppear {
+                    proxy.scrollTo(OpenHour.scrollHour(openHour, first: first, last: last), anchor: .top)
+                }
+                .onChange(of: openHour) { _, newValue in
+                    withAnimation(.snappy) {
+                        proxy.scrollTo(OpenHour.scrollHour(newValue, first: first, last: last), anchor: .top)
+                    }
+                }
             }
         }
         .contentShape(Rectangle())

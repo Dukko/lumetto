@@ -152,7 +152,7 @@ public enum BusyMirrorEngine: Sendable {
         existingMappings: [String: MirrorMapping],
         pairs: [MirrorPair],
         label: String = "Busy",
-        daysAhead: Int = 14,
+        daysAhead: Int = 30,
         timeZone: TimeZone = .current,
         now: Date = .now
     ) -> MirrorReconcilePlan {

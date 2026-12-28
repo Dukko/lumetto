@@ -35,12 +35,27 @@ public struct CalendarAccountGroup: Identifiable, Hashable, Sendable {
     }
 }
 
+public struct CalendarSourceInfo: Identifiable, Hashable, Sendable {
+    public var id: String
+    public var title: String
+    public var accountSlug: String
+
+    public init(id: String, title: String, accountSlug: String) {
+        self.id = id
+        self.title = title
+        self.accountSlug = accountSlug
+    }
+}
+
 public final class LocalCalendarService: @unchecked Sendable {
     public enum Failure: LocalizedError, Sendable {
         case noAccess
         case notFound
         case noWritableCalendar
         case readOnly
+        case immutableCalendar
+        case invalidTitle
+        case googleCalDAVUnsupported
 
         public var errorDescription: String? {
             switch self {
@@ -48,6 +63,9 @@ public final class LocalCalendarService: @unchecked Sendable {
             case .notFound: "That calendar event could not be found on this device."
             case .noWritableCalendar: "No writable calendar is available on this device."
             case .readOnly: "This calendar is read-only."
+            case .immutableCalendar: "This calendar is managed by its account and cannot be modified or deleted here."
+            case .invalidTitle: "Enter a calendar name."
+            case .googleCalDAVUnsupported: "Google doesn't allow creating or deleting calendars through Apple Calendar (CalDAV). Connect Google Calendar directly in Settings → Connections to manage Google calendars."
             }
         }
     }
@@ -76,10 +94,9 @@ public final class LocalCalendarService: @unchecked Sendable {
     /// Reads all EventKit calendars (across every account on the device) and events in `[start, end)`.
     public func fetch(from start: Date, to end: Date) async -> (calendars: [CalendarInfo], events: [Event]) {
         guard isAuthorized else { return ([], []) }
-        let ekStore = store
         return await withCheckedContinuation { continuation in
             queue.async {
-                let rawCalendars = ekStore.calendars(for: .event)
+                let rawCalendars = self.store.calendars(for: .event)
                 let calendars = rawCalendars
                     .map { Self.calendarInfo(from: $0) }
                     .sorted {
@@ -92,8 +109,8 @@ public final class LocalCalendarService: @unchecked Sendable {
                     continuation.resume(returning: (calendars, []))
                     return
                 }
-                let pred = ekStore.predicateForEvents(withStart: start, end: end, calendars: rawCalendars)
-                let events = ekStore.events(matching: pred).map { Self.event(from: $0) }
+                let pred = self.store.predicateForEvents(withStart: start, end: end, calendars: rawCalendars)
+                let events = self.store.events(matching: pred).map { Self.event(from: $0) }
                 continuation.resume(returning: (calendars, events))
             }
         }
@@ -101,14 +118,16 @@ public final class LocalCalendarService: @unchecked Sendable {
 
     public func calendars() -> [CalendarInfo] {
         guard isAuthorized else { return [] }
-        return store.calendars(for: .event)
-            .map { Self.calendarInfo(from: $0) }
-            .sorted {
-                let aTitle = ($0.sourceTitle ?? $0.account).lowercased()
-                let bTitle = ($1.sourceTitle ?? $1.account).lowercased()
-                if aTitle != bTitle { return aTitle < bTitle }
-                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-            }
+        return queue.sync {
+            store.calendars(for: .event)
+                .map { Self.calendarInfo(from: $0) }
+                .sorted {
+                    let aTitle = ($0.sourceTitle ?? $0.account).lowercased()
+                    let bTitle = ($1.sourceTitle ?? $1.account).lowercased()
+                    if aTitle != bTitle { return aTitle < bTitle }
+                    return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+                }
+        }
     }
 
     /// Creates a new event in the chosen calendar (or default calendar for new events) and returns its identifier.
@@ -125,27 +144,29 @@ public final class LocalCalendarService: @unchecked Sendable {
         isMirror: Bool = false
     ) throws -> Event {
         guard isAuthorized else { throw Failure.noAccess }
-        let targetCal = resolveWritableCalendar(calendarId: calendarId, account: account)
-        guard let targetCal else { throw Failure.noWritableCalendar }
-        let ek = EKEvent(eventStore: store)
-        ek.calendar = targetCal
-        ek.title = summary
-        ek.location = location?.isEmpty == true ? nil : location
-        var finalNotes = notes ?? ""
-        if isMirror && !finalNotes.localizedCaseInsensitiveContains(BusyMirrorEngine.noteMarker) {
-            finalNotes = finalNotes.isEmpty ? BusyMirrorEngine.noteMarker : "\(finalNotes)\n\(BusyMirrorEngine.noteMarker)"
-        }
-        ek.notes = finalNotes.isEmpty ? nil : finalNotes
-        ek.isAllDay = allDay
-        ek.startDate = start
-        ek.endDate = allDay ? max(start, Calendar.current.date(byAdding: .day, value: -1, to: end) ?? start) : end
-        if isMirror { ek.availability = .busy }
-        do {
-            try store.save(ek, span: .thisEvent, commit: true)
-            return Self.event(from: ek)
-        } catch {
-            store.reset()
-            throw error
+        return try queue.sync {
+            let targetCal = resolveWritableCalendar(calendarId: calendarId, account: account)
+            guard let targetCal else { throw Failure.noWritableCalendar }
+            let ek = EKEvent(eventStore: store)
+            ek.calendar = targetCal
+            ek.title = summary
+            ek.location = location?.isEmpty == true ? nil : location
+            var finalNotes = notes ?? ""
+            if isMirror && !finalNotes.localizedCaseInsensitiveContains(BusyMirrorEngine.noteMarker) {
+                finalNotes = finalNotes.isEmpty ? BusyMirrorEngine.noteMarker : "\(finalNotes)\n\(BusyMirrorEngine.noteMarker)"
+            }
+            ek.notes = finalNotes.isEmpty ? nil : finalNotes
+            ek.isAllDay = allDay
+            ek.startDate = start
+            ek.endDate = allDay ? max(start, Calendar.current.date(byAdding: .day, value: -1, to: end) ?? start) : end
+            if isMirror { ek.availability = .busy }
+            do {
+                try store.save(ek, span: .thisEvent, commit: true)
+                return Self.event(from: ek)
+            } catch {
+                store.reset()
+                throw error
+            }
         }
     }
 
@@ -153,33 +174,147 @@ public final class LocalCalendarService: @unchecked Sendable {
     @discardableResult
     public func updateEvent(id: String, patch: [String: Any]) throws -> Event {
         guard isAuthorized else { throw Failure.noAccess }
-        let ek = try findEvent(id: id)
-        guard ek.calendar.allowsContentModifications else { throw Failure.readOnly }
-        if let title = patch["summary"] as? String, title != ek.title { ek.title = title }
-        if let location = patch["location"] as? String, location != (ek.location ?? "") { ek.location = location }
-        if let notes = patch["description"] as? String, notes != (ek.notes ?? "") { ek.notes = notes }
-        if let start = DateParser.parse(patch["start"] as? String),
-           let end = DateParser.parse(patch["end"] as? String) {
-            let allDay = patch["allDay"] as? Bool ?? ek.isAllDay
-            let last = allDay ? max(start, Calendar.current.date(byAdding: .day, value: -1, to: end) ?? start) : end
-            ek.isAllDay = allDay
-            ek.startDate = start
-            ek.endDate = last
-        }
-        do {
-            try store.save(ek, span: .thisEvent, commit: true)
-            return Self.event(from: ek)
-        } catch {
-            store.reset()
-            throw error
+        return try queue.sync {
+            let ek = try findEvent(id: id)
+            guard ek.calendar.allowsContentModifications else { throw Failure.readOnly }
+            if let title = patch["summary"] as? String, title != ek.title { ek.title = title }
+            if let location = patch["location"] as? String, location != (ek.location ?? "") { ek.location = location }
+            if let notes = patch["description"] as? String, notes != (ek.notes ?? "") { ek.notes = notes }
+            if let start = DateParser.parse(patch["start"] as? String),
+               let end = DateParser.parse(patch["end"] as? String) {
+                let allDay = patch["allDay"] as? Bool ?? ek.isAllDay
+                let last = allDay ? max(start, Calendar.current.date(byAdding: .day, value: -1, to: end) ?? start) : end
+                ek.isAllDay = allDay
+                ek.startDate = start
+                ek.endDate = last
+            }
+            do {
+                try store.save(ek, span: .thisEvent, commit: true)
+                return Self.event(from: ek)
+            } catch {
+                store.reset()
+                throw error
+            }
         }
     }
 
     public func deleteEvent(id: String) throws {
         guard isAuthorized else { throw Failure.noAccess }
-        let ek = try findEvent(id: id)
-        guard ek.calendar.allowsContentModifications else { throw Failure.readOnly }
-        try store.remove(ek, span: .thisEvent, commit: true)
+        try queue.sync {
+            let ek = try findEvent(id: id)
+            guard ek.calendar.allowsContentModifications else { throw Failure.readOnly }
+            try store.remove(ek, span: .thisEvent, commit: true)
+        }
+    }
+
+    // MARK: - Calendar CRUD
+
+    public func writableSources() -> [CalendarSourceInfo] {
+        guard isAuthorized else { return [] }
+        return queue.sync {
+            let defaultSourceId = store.defaultCalendarForNewEvents?.source.sourceIdentifier
+            let allowed: Set<EKSourceType> = [.calDAV, .local, .exchange]
+            return store.sources
+                .filter { allowed.contains($0.sourceType) }
+                .map { source in
+                    let title = source.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let display = title.isEmpty ? "On My Device" : title
+                    let slug = CalendarAccountSlug.make(from: display, sourceIdentifier: source.sourceIdentifier)
+                    return CalendarSourceInfo(id: source.sourceIdentifier, title: display, accountSlug: slug)
+                }
+                .sorted { a, b in
+                    let aDef = a.id == defaultSourceId ? 0 : 1
+                    let bDef = b.id == defaultSourceId ? 0 : 1
+                    if aDef != bDef { return aDef < bDef }
+                    let aCloud = a.accountSlug == "icloud" ? 0 : 1
+                    let bCloud = b.accountSlug == "icloud" ? 0 : 1
+                    if aCloud != bCloud { return aCloud < bCloud }
+                    return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
+                }
+        }
+    }
+
+    @discardableResult
+    public func createCalendar(title: String, sourceId: String?, colorHex: String?) throws -> CalendarInfo {
+        guard isAuthorized else { throw Failure.noAccess }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw Failure.invalidTitle }
+        return try queue.sync {
+            let allowed: Set<EKSourceType> = [.calDAV, .local, .exchange]
+            let source: EKSource? = {
+                if let sourceId, let match = store.sources.first(where: { $0.sourceIdentifier == sourceId && allowed.contains($0.sourceType) }) {
+                    return match
+                }
+                if let def = store.defaultCalendarForNewEvents?.source, allowed.contains(def.sourceType) {
+                    return def
+                }
+                return store.sources.first(where: { allowed.contains($0.sourceType) })
+            }()
+            guard let source else { throw Failure.noWritableCalendar }
+            let cal = EKCalendar(for: .event, eventStore: store)
+            cal.title = trimmed
+            cal.source = source
+            if let cg = Self.cgColor(from: colorHex) {
+                cal.cgColor = cg
+            }
+            do {
+                try store.saveCalendar(cal, commit: true)
+                return Self.calendarInfo(from: cal)
+            } catch {
+                store.reset()
+                let sTitle = source.title.lowercased()
+                if sTitle.contains("google") || sTitle.contains("gmail") {
+                    throw Failure.googleCalDAVUnsupported
+                }
+                throw error
+            }
+        }
+    }
+
+    @discardableResult
+    public func updateCalendar(id: String, title: String?, colorHex: String?) throws -> CalendarInfo {
+        guard isAuthorized else { throw Failure.noAccess }
+        return try queue.sync {
+            guard let cal = store.calendar(withIdentifier: id) else { throw Failure.notFound }
+            guard !cal.isImmutable else { throw Failure.immutableCalendar }
+            if let title {
+                let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { throw Failure.invalidTitle }
+                cal.title = trimmed
+            }
+            if let cg = Self.cgColor(from: colorHex) {
+                cal.cgColor = cg
+            }
+            do {
+                try store.saveCalendar(cal, commit: true)
+                return Self.calendarInfo(from: cal)
+            } catch {
+                store.reset()
+                let sTitle = cal.source.title.lowercased()
+                if sTitle.contains("google") || sTitle.contains("gmail") {
+                    throw Failure.googleCalDAVUnsupported
+                }
+                throw error
+            }
+        }
+    }
+
+    public func deleteCalendar(id: String) throws {
+        guard isAuthorized else { throw Failure.noAccess }
+        try queue.sync {
+            guard let cal = store.calendar(withIdentifier: id) else { throw Failure.notFound }
+            guard !cal.isImmutable else { throw Failure.immutableCalendar }
+            do {
+                try store.removeCalendar(cal, commit: true)
+            } catch {
+                store.reset()
+                let sTitle = cal.source.title.lowercased()
+                if sTitle.contains("google") || sTitle.contains("gmail") {
+                    throw Failure.googleCalDAVUnsupported
+                }
+                throw error
+            }
+        }
     }
 
     // MARK: - Helpers
@@ -229,7 +364,10 @@ public final class LocalCalendarService: @unchecked Sendable {
             sourceTitle: sourceTitle.isEmpty ? "Local" : sourceTitle,
             color: cal.cgColor.flatMap(hexColor),
             writable: cal.allowsContentModifications,
-            readOnly: !cal.allowsContentModifications
+            readOnly: !cal.allowsContentModifications,
+            isSubscribed: cal.type == .subscription,
+            isImmutable: cal.isImmutable,
+            provider: "eventkit"
         )
     }
 
@@ -305,5 +443,15 @@ public final class LocalCalendarService: @unchecked Sendable {
               parts.count >= 3 else { return nil }
         let byte = { (part: CGFloat) in Int((min(max(part, 0), 1) * 255).rounded()) }
         return String(format: "#%02x%02x%02x", byte(parts[0]), byte(parts[1]), byte(parts[2]))
+    }
+
+    private static func cgColor(from hex: String?) -> CGColor? {
+        guard let text = hex?.trimmingCharacters(in: .whitespacesAndNewlines),
+              text.count == 7, text.hasPrefix("#"),
+              let value = UInt32(text.dropFirst(), radix: 16) else { return nil }
+        let r = CGFloat((value >> 16) & 0xff) / 255
+        let g = CGFloat((value >> 8) & 0xff) / 255
+        let b = CGFloat(value & 0xff) / 255
+        return CGColor(srgbRed: r, green: g, blue: b, alpha: 1)
     }
 }

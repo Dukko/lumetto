@@ -9,11 +9,15 @@ public struct MeetingActivityAttributes: ActivityAttributes {
         public var start: Date
         public var end: Date
         public var join: URL?
-        public init(title: String, start: Date, end: Date, join: URL?) {
+        public var location: String?
+        public var showTitleWhenLocked: Bool?
+        public init(title: String, start: Date, end: Date, join: URL?, location: String? = nil, showTitleWhenLocked: Bool? = nil) {
             self.title = title
             self.start = start
             self.end = end
             self.join = join
+            self.location = location
+            self.showTitleWhenLocked = showTitleWhenLocked
         }
     }
 

@@ -145,7 +145,52 @@ public struct CalendarInfo: Codable, Identifiable, Hashable, Sendable {
     public var writable: Bool?
     /// Calendars you can see but not add to.
     public var readOnly: Bool?
-    public init(id: String, account: String, name: String, sourceTitle: String? = nil, color: String? = nil, writable: Bool? = nil, readOnly: Bool? = nil) {
+    public var isSubscribed: Bool?
+    public var isImmutable: Bool?
+    public var subscriptionURL: String?
+    public var lastError: String?
+    public var lastSyncedAt: Date?
+    public var isPrimary: Bool?
+    public var accessRole: String?
+    public var provider: String?
+
+    public enum CodingKeys: String, CodingKey, Sendable {
+        case id, account, name, sourceTitle, color, writable, readOnly
+        case isSubscribed, isImmutable, subscriptionURL, lastError, lastSyncedAt
+        case isPrimary = "primary"
+        case accessRole, provider
+    }
+
+    public var isLumettoSubscription: Bool { account == SubscribedCalendar.accountSlug }
+    public var isGoogleManaged: Bool {
+        provider == "google"
+            || provider == "google-server"
+            || account.hasPrefix(DirectGoogleCalendarClient.accountPrefix)
+    }
+    public var isGoogleOwner: Bool { accessRole == "owner" || isPrimary == true }
+    public var canDeletePermanentlyInGoogle: Bool { isGoogleManaged && isGoogleOwner && isPrimary != true }
+    public var canUnsubscribeInGoogle: Bool { isGoogleManaged && isPrimary != true }
+    public var canManageInLumetto: Bool {
+        isLumettoSubscription || isGoogleManaged || (isImmutable != true && writable == true)
+    }
+
+    public init(
+        id: String,
+        account: String,
+        name: String,
+        sourceTitle: String? = nil,
+        color: String? = nil,
+        writable: Bool? = nil,
+        readOnly: Bool? = nil,
+        isSubscribed: Bool? = nil,
+        isImmutable: Bool? = nil,
+        subscriptionURL: String? = nil,
+        lastError: String? = nil,
+        lastSyncedAt: Date? = nil,
+        isPrimary: Bool? = nil,
+        accessRole: String? = nil,
+        provider: String? = nil
+    ) {
         self.id = id
         self.account = account
         self.name = name
@@ -153,6 +198,14 @@ public struct CalendarInfo: Codable, Identifiable, Hashable, Sendable {
         self.color = color
         self.writable = writable
         self.readOnly = readOnly
+        self.isSubscribed = isSubscribed
+        self.isImmutable = isImmutable
+        self.subscriptionURL = subscriptionURL
+        self.lastError = lastError
+        self.lastSyncedAt = lastSyncedAt
+        self.isPrimary = isPrimary
+        self.accessRole = accessRole
+        self.provider = provider
     }
 }
 

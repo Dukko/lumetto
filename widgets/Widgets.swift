@@ -49,7 +49,7 @@ struct TasksProvider: AppIntentTimelineProvider {
 }
 
 /// The family and colors, and what a tap outside any button opens.
-private struct Frame<Content: View>: View {
+struct Frame<Content: View>: View {
     var link: DeepLink
     @ViewBuilder var content: (WidgetFamily) -> Content
     @Environment(\.widgetFamily) private var family
@@ -60,6 +60,16 @@ private struct Frame<Content: View>: View {
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .widgetURL(link.url)
             .containerBackground(for: .widget) { Look(scheme).p.surface }
+    }
+}
+
+private extension WidgetConfiguration {
+    func disfavorCarPlaySmall() -> some WidgetConfiguration {
+        #if os(iOS)
+        disfavoredLocations([.carPlay], for: [.systemSmall])
+        #else
+        self
+        #endif
     }
 }
 
@@ -90,6 +100,7 @@ struct TasksWidget: Widget {
         }
         .configurationDisplayName("Tasks")
         .description("What is overdue and due today. Check things off here.")
+        .disfavorCarPlaySmall()
         #if os(iOS)
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular])
         #else
@@ -126,7 +137,7 @@ struct ThreeDaysWidget: Widget {
             Frame(link: .today) { _ in ThreeDaysView(snap: entry.snap, now: entry.date) }
         }
         .configurationDisplayName("Three days")
-        .description("Today and the next two days, hour by hour.")
+        .description("Today and the next two days at a glance.")
         .supportedFamilies([.systemExtraLarge])
     }
 }
@@ -176,6 +187,9 @@ struct CaptureControl: ControlWidget {
 struct LumettoWidgets: WidgetBundle {
     var body: some Widget {
         UpNextWidget()
+        #if os(iOS)
+        DriveNextWidget()
+        #endif
         TasksWidget()
         TodayWidget()
         NextDaysWidget()

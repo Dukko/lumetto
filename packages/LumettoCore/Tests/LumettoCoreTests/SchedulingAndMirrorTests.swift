@@ -220,6 +220,58 @@ final class SchedulingAndMirrorTests: XCTestCase {
         XCTAssertEqual(plan.prunedPastKeys, ["personal:old-src=>work/cal-work"])
     }
 
+    func testMirrorDaysAheadDefaultAndWindow() {
+        XCTAssertEqual(LocalMirrorConfig().daysAhead, 30)
+
+        let now = date(2026, 3, 9, 8, 0) // Monday
+        let pair = MirrorPair(
+            sourceAccount: "personal",
+            sourceCalendarId: "cal-personal",
+            destinationAccount: "work",
+            destinationCalendarId: "cal-work",
+            clipToWorkHours: true,
+            workStartHour: 9,
+            workEndHour: 16
+        )
+        // 18 days ahead (Friday 2026-03-27, 10:00–11:00 UTC)
+        let events: [Event] = [
+            Event(id: "p-far", account: "personal", calendarId: "cal-personal", summary: "Appointment",
+                  start: iso(2026, 3, 27, 10, 0), end: iso(2026, 3, 27, 11, 0)),
+        ]
+
+        let plan14 = BusyMirrorEngine.reconcileMirrors(
+            events: events,
+            existingMappings: [:],
+            pairs: [pair],
+            label: "Busy",
+            daysAhead: 14,
+            timeZone: utc,
+            now: now
+        )
+        XCTAssertTrue(plan14.toCreate.isEmpty)
+
+        let plan30 = BusyMirrorEngine.reconcileMirrors(
+            events: events,
+            existingMappings: [:],
+            pairs: [pair],
+            label: "Busy",
+            daysAhead: 30,
+            timeZone: utc,
+            now: now
+        )
+        XCTAssertEqual(plan30.toCreate.count, 1)
+
+        let planDefault = BusyMirrorEngine.reconcileMirrors(
+            events: events,
+            existingMappings: [:],
+            pairs: [pair],
+            label: "Busy",
+            timeZone: utc,
+            now: now
+        )
+        XCTAssertEqual(planDefault.toCreate.count, 1)
+    }
+
     func testCalendarAccountSlugGeneration() {
         XCTAssertEqual(CalendarAccountSlug.make(from: "iCloud", sourceIdentifier: "1"), "icloud")
         XCTAssertEqual(CalendarAccountSlug.make(from: "Google", sourceIdentifier: "2"), "google")
