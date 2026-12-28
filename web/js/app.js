@@ -780,7 +780,7 @@ function renderSidebarSync(status) {
   const g = status?.google?.accounts || {};
   const work = g.work || {};
   const per = g.personal || {};
-  const sk = status?.eventkit || {};
+  const sk = status?.skykeep || status?.eventkit || {};
   const tr = status?.trello || {};
   const ob = status?.obsidian || {};
   const items = [
