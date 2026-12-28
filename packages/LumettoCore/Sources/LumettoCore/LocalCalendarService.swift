@@ -55,6 +55,7 @@ public final class LocalCalendarService: @unchecked Sendable {
         case readOnly
         case immutableCalendar
         case invalidTitle
+        case googleCalDAVUnsupported
 
         public var errorDescription: String? {
             switch self {
@@ -64,6 +65,7 @@ public final class LocalCalendarService: @unchecked Sendable {
             case .readOnly: "This calendar is read-only."
             case .immutableCalendar: "This calendar is managed by its account and cannot be modified or deleted here."
             case .invalidTitle: "Enter a calendar name."
+            case .googleCalDAVUnsupported: "Google doesn't allow creating or deleting calendars through Apple Calendar (CalDAV). Connect Google Calendar directly in Settings → Connections to manage Google calendars."
             }
         }
     }
@@ -260,6 +262,10 @@ public final class LocalCalendarService: @unchecked Sendable {
                 return Self.calendarInfo(from: cal)
             } catch {
                 store.reset()
+                let sTitle = source.title.lowercased()
+                if sTitle.contains("google") || sTitle.contains("gmail") {
+                    throw Failure.googleCalDAVUnsupported
+                }
                 throw error
             }
         }
@@ -284,6 +290,10 @@ public final class LocalCalendarService: @unchecked Sendable {
                 return Self.calendarInfo(from: cal)
             } catch {
                 store.reset()
+                let sTitle = cal.source.title.lowercased()
+                if sTitle.contains("google") || sTitle.contains("gmail") {
+                    throw Failure.googleCalDAVUnsupported
+                }
                 throw error
             }
         }
@@ -298,6 +308,10 @@ public final class LocalCalendarService: @unchecked Sendable {
                 try store.removeCalendar(cal, commit: true)
             } catch {
                 store.reset()
+                let sTitle = cal.source.title.lowercased()
+                if sTitle.contains("google") || sTitle.contains("gmail") {
+                    throw Failure.googleCalDAVUnsupported
+                }
                 throw error
             }
         }
@@ -352,7 +366,8 @@ public final class LocalCalendarService: @unchecked Sendable {
             writable: cal.allowsContentModifications,
             readOnly: !cal.allowsContentModifications,
             isSubscribed: cal.type == .subscription,
-            isImmutable: cal.isImmutable
+            isImmutable: cal.isImmutable,
+            provider: "eventkit"
         )
     }
 

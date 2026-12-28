@@ -150,9 +150,29 @@ public struct CalendarInfo: Codable, Identifiable, Hashable, Sendable {
     public var subscriptionURL: String?
     public var lastError: String?
     public var lastSyncedAt: Date?
+    public var isPrimary: Bool?
+    public var accessRole: String?
+    public var provider: String?
+
+    public enum CodingKeys: String, CodingKey, Sendable {
+        case id, account, name, sourceTitle, color, writable, readOnly
+        case isSubscribed, isImmutable, subscriptionURL, lastError, lastSyncedAt
+        case isPrimary = "primary"
+        case accessRole, provider
+    }
 
     public var isLumettoSubscription: Bool { account == SubscribedCalendar.accountSlug }
-    public var canManageInLumetto: Bool { isLumettoSubscription || (isImmutable != true && writable == true) }
+    public var isGoogleManaged: Bool {
+        provider == "google"
+            || provider == "google-server"
+            || account.hasPrefix(DirectGoogleCalendarClient.accountPrefix)
+    }
+    public var isGoogleOwner: Bool { accessRole == "owner" || isPrimary == true }
+    public var canDeletePermanentlyInGoogle: Bool { isGoogleManaged && isGoogleOwner && isPrimary != true }
+    public var canUnsubscribeInGoogle: Bool { isGoogleManaged && isPrimary != true }
+    public var canManageInLumetto: Bool {
+        isLumettoSubscription || isGoogleManaged || (isImmutable != true && writable == true)
+    }
 
     public init(
         id: String,
@@ -166,7 +186,10 @@ public struct CalendarInfo: Codable, Identifiable, Hashable, Sendable {
         isImmutable: Bool? = nil,
         subscriptionURL: String? = nil,
         lastError: String? = nil,
-        lastSyncedAt: Date? = nil
+        lastSyncedAt: Date? = nil,
+        isPrimary: Bool? = nil,
+        accessRole: String? = nil,
+        provider: String? = nil
     ) {
         self.id = id
         self.account = account
@@ -180,6 +203,9 @@ public struct CalendarInfo: Codable, Identifiable, Hashable, Sendable {
         self.subscriptionURL = subscriptionURL
         self.lastError = lastError
         self.lastSyncedAt = lastSyncedAt
+        self.isPrimary = isPrimary
+        self.accessRole = accessRole
+        self.provider = provider
     }
 }
 

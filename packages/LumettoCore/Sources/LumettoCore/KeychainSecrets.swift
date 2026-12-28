@@ -9,6 +9,9 @@ public enum KeychainSecrets: Sendable {
         case trelloToken = "trello.token"
         case aiAPIKey = "ai.apiKey"
         case vaultBookmark = "vault.bookmark"
+        case googleOAuthClientID = "google.oauth.clientId"
+        case googleOAuthClientSecret = "google.oauth.clientSecret"
+        case googleOAuthAccounts = "google.oauth.accounts"
     }
 
     private static let service = "app.lumetto.client.secrets"

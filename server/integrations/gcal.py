@@ -435,6 +435,7 @@ async def _fetch_account_calendars(account: str, access: str) -> list[dict[str, 
                     "color": _normalize_hex_color(item.get("backgroundColor")),
                     "readOnly": read_only,
                     "primary": is_primary,
+                    "accessRole": access_role,
                 }
             )
         page_token = data.get("nextPageToken")
@@ -483,6 +484,264 @@ async def list_calendars(
                     }
                 )
     return {"calendars": calendars, "errors": errors}
+
+
+def _foreground_for_hex(hex_color: str) -> str:
+    h = hex_color.lstrip("#")
+    r = int(h[0:2], 16)
+    g = int(h[2:4], 16)
+    b = int(h[4:6], 16)
+    luminance = 0.299 * r + 0.587 * g + 0.114 * b
+    return "#000000" if luminance > 155 else "#ffffff"
+
+
+def _normalize_calendar_list_entry(item: dict[str, Any], account: str) -> dict[str, Any]:
+    raw_id = str(item.get("id") or "").strip()
+    is_primary = bool(item.get("primary"))
+    cal_id = "primary" if is_primary else raw_id
+    name = str(
+        item.get("summaryOverride")
+        or item.get("summary")
+        or (ACCOUNT_META[account]["label"] if is_primary else raw_id)
+    ).strip()
+    access_role = str(item.get("accessRole") or ("owner" if is_primary else ""))
+    return {
+        "id": cal_id,
+        "account": account,
+        "name": name,
+        "color": _normalize_hex_color(item.get("backgroundColor")),
+        "readOnly": access_role not in ("owner", "writer"),
+        "primary": is_primary,
+        "accessRole": access_role,
+    }
+
+
+async def create_calendar(
+    *,
+    account: str,
+    summary: str,
+    description: str | None = None,
+    color: str | None = None,
+    tz_name: str = "UTC",
+    client_id: str,
+    client_secret: str,
+) -> dict[str, Any]:
+    if account not in ACCOUNT_META:
+        raise GoogleCalendarError(f"Unknown account '{account}'. Use 'personal' or 'work'.", status_code=400)
+    clean_name = summary.strip()
+    if not clean_name:
+        raise GoogleCalendarError("Calendar name cannot be empty.", status_code=400)
+    access = await _get_access_token(account, client_id, client_secret)
+    client = get_http_client()
+    body: dict[str, Any] = {"summary": clean_name, "timeZone": tz_name or "UTC"}
+    if description and description.strip():
+        body["description"] = description.strip()
+    try:
+        resp = await client.post(
+            f"{GOOGLE_CAL_BASE}/calendars",
+            headers={"Authorization": f"Bearer {access}"},
+            json=body,
+        )
+    except httpx.HTTPError as exc:
+        raise GoogleCalendarError(f"Could not reach Google Calendar ({type(exc).__name__}).", status_code=502) from exc
+    if resp.status_code >= 400:
+        raise GoogleCalendarError(f"Google Calendar create failed ({resp.status_code}): {resp.text[:200]}", status_code=resp.status_code if 400 <= resp.status_code < 500 else 502)
+    created = resp.json()
+    cal_id = str(created.get("id") or "").strip()
+    norm_color = _normalize_hex_color(color)
+    if cal_id and norm_color:
+        try:
+            color_resp = await client.patch(
+                f"{GOOGLE_CAL_BASE}/users/me/calendarList/{quote(cal_id, safe='')}",
+                headers={"Authorization": f"Bearer {access}"},
+                params={"colorRgbFormat": "true"},
+                json={"backgroundColor": norm_color, "foregroundColor": _foreground_for_hex(norm_color)},
+            )
+            if color_resp.status_code < 400:
+                return _normalize_calendar_list_entry(color_resp.json(), account)
+        except httpx.HTTPError:
+            pass
+    return {
+        "id": cal_id,
+        "account": account,
+        "name": str(created.get("summary") or clean_name).strip(),
+        "color": norm_color,
+        "readOnly": False,
+        "primary": False,
+        "accessRole": "owner",
+    }
+
+
+async def subscribe_calendar(
+    *,
+    account: str,
+    calendar_id: str,
+    summary: str | None = None,
+    color: str | None = None,
+    client_id: str,
+    client_secret: str,
+) -> dict[str, Any]:
+    if account not in ACCOUNT_META:
+        raise GoogleCalendarError(f"Unknown account '{account}'. Use 'personal' or 'work'.", status_code=400)
+    clean_id = calendar_id.strip()
+    if not clean_id:
+        raise GoogleCalendarError("Calendar ID or email is required.", status_code=400)
+    access = await _get_access_token(account, client_id, client_secret)
+    client = get_http_client()
+    body: dict[str, Any] = {"id": clean_id}
+    if summary and summary.strip():
+        body["summaryOverride"] = summary.strip()
+    norm_color = _normalize_hex_color(color)
+    params: dict[str, str] = {}
+    if norm_color:
+        body["backgroundColor"] = norm_color
+        body["foregroundColor"] = _foreground_for_hex(norm_color)
+        params["colorRgbFormat"] = "true"
+    try:
+        resp = await client.post(
+            f"{GOOGLE_CAL_BASE}/users/me/calendarList",
+            headers={"Authorization": f"Bearer {access}"},
+            params=params or None,
+            json=body,
+        )
+    except httpx.HTTPError as exc:
+        raise GoogleCalendarError(f"Could not reach Google Calendar ({type(exc).__name__}).", status_code=502) from exc
+    if resp.status_code >= 400:
+        raise GoogleCalendarError(
+            f"Google Calendar subscribe failed ({resp.status_code}): {resp.text[:200]}",
+            status_code=resp.status_code if 400 <= resp.status_code < 500 else 502,
+        )
+    return _normalize_calendar_list_entry(resp.json(), account)
+
+
+async def update_calendar(
+    *,
+    account: str,
+    calendar_id: str,
+    summary: str | None = None,
+    color: str | None = None,
+    client_id: str,
+    client_secret: str,
+) -> dict[str, Any]:
+    if account not in ACCOUNT_META:
+        raise GoogleCalendarError(f"Unknown account '{account}'. Use 'personal' or 'work'.", status_code=400)
+    clean_id = calendar_id.strip()
+    if not clean_id:
+        raise GoogleCalendarError("Calendar ID is required.", status_code=400)
+    access = await _get_access_token(account, client_id, client_secret)
+    client = get_http_client()
+    encoded_id = quote(clean_id, safe="")
+    try:
+        get_resp = await client.get(
+            f"{GOOGLE_CAL_BASE}/users/me/calendarList/{encoded_id}",
+            headers={"Authorization": f"Bearer {access}"},
+        )
+    except httpx.HTTPError as exc:
+        raise GoogleCalendarError(f"Could not reach Google Calendar ({type(exc).__name__}).", status_code=502) from exc
+    if get_resp.status_code >= 400:
+        raise GoogleCalendarError(
+            f"Google Calendar lookup failed ({get_resp.status_code}): {get_resp.text[:200]}",
+            status_code=get_resp.status_code if 400 <= get_resp.status_code < 500 else 502,
+        )
+    current = get_resp.json()
+    access_role = str(current.get("accessRole") or "")
+    is_primary = bool(current.get("primary"))
+
+    list_patch: dict[str, Any] = {}
+    if summary is not None:
+        clean_name = summary.strip()
+        if not clean_name:
+            raise GoogleCalendarError("Calendar name cannot be empty.", status_code=400)
+        if access_role == "owner" or is_primary:
+            try:
+                cal_resp = await client.patch(
+                    f"{GOOGLE_CAL_BASE}/calendars/{encoded_id}",
+                    headers={"Authorization": f"Bearer {access}"},
+                    json={"summary": clean_name},
+                )
+            except httpx.HTTPError as exc:
+                raise GoogleCalendarError(f"Could not reach Google Calendar ({type(exc).__name__}).", status_code=502) from exc
+            if cal_resp.status_code >= 400:
+                raise GoogleCalendarError(
+                    f"Google Calendar rename failed ({cal_resp.status_code}): {cal_resp.text[:200]}",
+                    status_code=cal_resp.status_code if 400 <= cal_resp.status_code < 500 else 502,
+                )
+            list_patch["summaryOverride"] = ""
+        else:
+            list_patch["summaryOverride"] = clean_name
+
+    params: dict[str, str] = {}
+    norm_color = _normalize_hex_color(color)
+    if norm_color:
+        list_patch["backgroundColor"] = norm_color
+        list_patch["foregroundColor"] = _foreground_for_hex(norm_color)
+        params["colorRgbFormat"] = "true"
+
+    if list_patch:
+        try:
+            patch_resp = await client.patch(
+                f"{GOOGLE_CAL_BASE}/users/me/calendarList/{encoded_id}",
+                headers={"Authorization": f"Bearer {access}"},
+                params=params or None,
+                json=list_patch,
+            )
+        except httpx.HTTPError as exc:
+            raise GoogleCalendarError(f"Could not reach Google Calendar ({type(exc).__name__}).", status_code=502) from exc
+        if patch_resp.status_code >= 400:
+            raise GoogleCalendarError(
+                f"Google Calendar update failed ({patch_resp.status_code}): {patch_resp.text[:200]}",
+                status_code=patch_resp.status_code if 400 <= patch_resp.status_code < 500 else 502,
+            )
+        return _normalize_calendar_list_entry(patch_resp.json(), account)
+    return _normalize_calendar_list_entry(current, account)
+
+
+async def delete_calendar(
+    *,
+    account: str,
+    calendar_id: str,
+    permanent: bool = False,
+    client_id: str,
+    client_secret: str,
+) -> dict[str, Any]:
+    if account not in ACCOUNT_META:
+        raise GoogleCalendarError(f"Unknown account '{account}'. Use 'personal' or 'work'.", status_code=400)
+    clean_id = calendar_id.strip()
+    if not clean_id or clean_id == "primary":
+        raise GoogleCalendarError("The primary Google calendar cannot be deleted.", status_code=400)
+    access = await _get_access_token(account, client_id, client_secret)
+    client = get_http_client()
+    encoded_id = quote(clean_id, safe="")
+    try:
+        get_resp = await client.get(
+            f"{GOOGLE_CAL_BASE}/users/me/calendarList/{encoded_id}",
+            headers={"Authorization": f"Bearer {access}"},
+        )
+    except httpx.HTTPError as exc:
+        raise GoogleCalendarError(f"Could not reach Google Calendar ({type(exc).__name__}).", status_code=502) from exc
+    if get_resp.status_code >= 400:
+        raise GoogleCalendarError(
+            f"Google Calendar lookup failed ({get_resp.status_code}): {get_resp.text[:200]}",
+            status_code=get_resp.status_code if 400 <= get_resp.status_code < 500 else 502,
+        )
+    current = get_resp.json()
+    if current.get("primary"):
+        raise GoogleCalendarError("The primary Google calendar cannot be deleted.", status_code=400)
+    access_role = str(current.get("accessRole") or "")
+    if permanent and access_role != "owner":
+        raise GoogleCalendarError("Only the owner can permanently delete this Google calendar. Unsubscribe instead.", status_code=403)
+
+    target = f"{GOOGLE_CAL_BASE}/calendars/{encoded_id}" if permanent else f"{GOOGLE_CAL_BASE}/users/me/calendarList/{encoded_id}"
+    try:
+        del_resp = await client.delete(target, headers={"Authorization": f"Bearer {access}"})
+    except httpx.HTTPError as exc:
+        raise GoogleCalendarError(f"Could not reach Google Calendar ({type(exc).__name__}).", status_code=502) from exc
+    if del_resp.status_code >= 400:
+        raise GoogleCalendarError(
+            f"Google Calendar delete failed ({del_resp.status_code}): {del_resp.text[:200]}",
+            status_code=del_resp.status_code if 400 <= del_resp.status_code < 500 else 502,
+        )
+    return {"deleted": True, "permanent": bool(permanent), "id": clean_id, "account": account}
 
 
 async def _fetch_calendar_events(

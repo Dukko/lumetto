@@ -428,7 +428,7 @@ class SyncHub:
                 if cached and cached["age_seconds"] <= self.ttl_seconds:
                     payload = cached["payload"]
                     cals = payload.get("calendars") or []
-                    if all("color" in c for c in cals):
+                    if all("color" in c and "accessRole" in c for c in cals):
                         return {
                             "calendars": (
                                 cals

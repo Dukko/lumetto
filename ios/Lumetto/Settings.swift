@@ -283,7 +283,7 @@ private struct CalendarChoices: View {
                     Button("Subscribe to iCal…", systemImage: "link.badge.plus") {
                         activeSheet = .subscribe
                     }
-                    if store.isLocalMode && !store.writableCalendarSources().isEmpty {
+                    if !store.writableCalendarSources().isEmpty || !store.manageableGoogleAccounts().isEmpty {
                         Button("New Calendar…", systemImage: "calendar.badge.plus") {
                             activeSheet = .newCalendar
                         }
@@ -301,16 +301,22 @@ private struct CalendarChoices: View {
             }
         }
         .confirmationDialog(
-            pendingDelete.map { $0.isLumettoSubscription ? "Remove “\($0.name)”?" : "Delete “\($0.name)”?" } ?? "",
+            pendingDelete.map {
+                if $0.isLumettoSubscription { return "Remove “\($0.name)”?" }
+                if $0.isGoogleManaged { return "Unsubscribe from “\($0.name)”?" }
+                return "Delete “\($0.name)”?"
+            } ?? "",
             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
             titleVisibility: .visible,
             presenting: pendingDelete
         ) { cal in
-            Button(cal.isLumettoSubscription ? "Delete Subscription" : "Delete Calendar", role: .destructive) {
+            Button(cal.isLumettoSubscription ? "Delete Subscription" : (cal.isGoogleManaged ? "Unsubscribe" : "Delete Calendar"), role: .destructive) {
                 Task {
                     do {
                         if cal.isLumettoSubscription {
                             await store.deleteSubscribedCalendar(id: cal.id)
+                        } else if cal.isGoogleManaged {
+                            try await store.deleteGoogleCalendar(calendar: cal, permanent: false)
                         } else {
                             try await store.deleteLocalCalendar(id: cal.id)
                         }
@@ -322,7 +328,9 @@ private struct CalendarChoices: View {
         } message: { cal in
             Text(cal.isLumettoSubscription
                  ? "Lumetto will stop syncing this feed and remove its cached events from this device."
-                 : "All events in this calendar will be permanently deleted from its account.")
+                 : (cal.isGoogleManaged
+                    ? "Removes this calendar from your Google Calendar list. To permanently delete an owned calendar, open Edit Calendar."
+                    : "All events in this calendar will be permanently deleted from its account."))
         }
         .task { await store.loadCalendars() }
     }
@@ -445,6 +453,18 @@ private struct CalendarChoices: View {
                     ShownToggle(key: Store.calendarKey(account, calendar.id), name: calendar.name, source: source)
                         .tint(store.color(account: account, calendar: calendar.id))
                     CalendarColorPicker(account: account, calendar: calendar)
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    if calendar.canUnsubscribeInGoogle {
+                        Button("Remove", role: .destructive) { pendingDelete = calendar }
+                    }
+                    Button("Edit") { activeSheet = .edit(calendar) }.tint(.blue)
+                }
+                .contextMenu {
+                    Button("Edit Calendar…", systemImage: "pencil") { activeSheet = .edit(calendar) }
+                    if calendar.canUnsubscribeInGoogle {
+                        Button("Unsubscribe…", systemImage: "trash", role: .destructive) { pendingDelete = calendar }
+                    }
                 }
             }
         } footer: {

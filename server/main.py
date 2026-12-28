@@ -228,6 +228,25 @@ def _match_trello_list_id(boards: list[dict[str, Any]], hint: str | None) -> str
 # ---------- Pydantic Models ----------
 
 
+class GoogleCalendarCreatePayload(BaseModel):
+    account: str = Field(..., pattern="^(personal|work)$")
+    name: str = Field(..., min_length=1, max_length=120)
+    description: str | None = None
+    color: str | None = None
+
+
+class GoogleCalendarSubscribePayload(BaseModel):
+    account: str = Field(..., pattern="^(personal|work)$")
+    calendarId: str = Field(..., min_length=1, max_length=256)
+    name: str | None = None
+    color: str | None = None
+
+
+class GoogleCalendarUpdatePayload(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    color: str | None = None
+
+
 class ConnectionsUpdate(BaseModel):
     trello_api_key: str | None = None
     trello_token: str | None = None
@@ -1520,6 +1539,90 @@ async def get_calendars(
         include_meta=includeMeta,
         include_icloud=icloud,
     )
+
+
+@app.post("/api/v1/calendar/calendars", status_code=201, tags=["calendar"])
+async def create_google_calendar(payload: GoogleCalendarCreatePayload) -> dict[str, Any]:
+    cfg = load_config()
+    try:
+        res = await gcal.create_calendar(
+            account=payload.account,
+            summary=payload.name,
+            description=payload.description,
+            color=payload.color,
+            tz_name=cfg["timezone"],
+            client_id=cfg["google_client_id"],
+            client_secret=cfg["google_client_secret"],
+        )
+    except gcal.GoogleCalendarError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    sync_hub.invalidate("calendar", action="calendar_created")
+    return res
+
+
+@app.post("/api/v1/calendar/calendars/subscribe", status_code=201, tags=["calendar"])
+async def subscribe_google_calendar(payload: GoogleCalendarSubscribePayload) -> dict[str, Any]:
+    cfg = load_config()
+    try:
+        res = await gcal.subscribe_calendar(
+            account=payload.account,
+            calendar_id=payload.calendarId,
+            summary=payload.name,
+            color=payload.color,
+            client_id=cfg["google_client_id"],
+            client_secret=cfg["google_client_secret"],
+        )
+    except gcal.GoogleCalendarError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    sync_hub.invalidate("calendar", action="calendar_subscribed")
+    return res
+
+
+@app.patch("/api/v1/calendar/calendars/{account}/{calendar_id:path}", tags=["calendar"])
+async def update_google_calendar(
+    account: str,
+    calendar_id: str,
+    payload: GoogleCalendarUpdatePayload,
+) -> dict[str, Any]:
+    if account not in ("work", "personal"):
+        raise HTTPException(status_code=400, detail=f"Unknown account '{account}'.")
+    cfg = load_config()
+    try:
+        res = await gcal.update_calendar(
+            account=account,
+            calendar_id=calendar_id,
+            summary=payload.name,
+            color=payload.color,
+            client_id=cfg["google_client_id"],
+            client_secret=cfg["google_client_secret"],
+        )
+    except gcal.GoogleCalendarError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    sync_hub.invalidate("calendar", action="calendar_updated")
+    return res
+
+
+@app.delete("/api/v1/calendar/calendars/{account}/{calendar_id:path}", tags=["calendar"])
+async def delete_google_calendar(
+    account: str,
+    calendar_id: str,
+    permanent: bool = Query(default=False),
+) -> dict[str, Any]:
+    if account not in ("work", "personal"):
+        raise HTTPException(status_code=400, detail=f"Unknown account '{account}'.")
+    cfg = load_config()
+    try:
+        res = await gcal.delete_calendar(
+            account=account,
+            calendar_id=calendar_id,
+            permanent=permanent,
+            client_id=cfg["google_client_id"],
+            client_secret=cfg["google_client_secret"],
+        )
+    except gcal.GoogleCalendarError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    sync_hub.invalidate("calendar", action="calendar_deleted")
+    return res
 
 
 @app.get("/api/v1/calendar/events", tags=["calendar"])

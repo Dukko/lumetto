@@ -104,9 +104,11 @@ final class Store: ObservableObject {
         if isDemoMode { return demoDataSource.fetchCalendarSnapshot(from: start, to: end) }
         async let calTask = localDataSource.calendars.fetch(from: start, to: end)
         async let subTask = localDataSource.subscriptions.fetchEvents(from: start, to: end, force: false)
+        async let gcalTask = localDataSource.google.fetchEvents(from: start, to: end)
         let calRes = await calTask
         let subRes = await subTask
-        return (calRes.calendars + subRes.calendars, calRes.events + subRes.events)
+        let gcalRes = await gcalTask
+        return (calRes.calendars + gcalRes.calendars + subRes.calendars, calRes.events + gcalRes.events + subRes.events)
     }
 
     func loadLocalMirrorConfig() -> LocalMirrorConfig {
@@ -625,17 +627,26 @@ final class Store: ObservableObject {
             return
         }
         if isLocalMode {
-            let local = localDataSource.calendars.calendars() + localDataSource.subscriptions.calendars()
+            let local = localDataSource.calendars.calendars()
+                + localDataSource.google.cachedCalendars()
+                + localDataSource.subscriptions.calendars()
             if local != calendars { calendars = local }
             return
         }
         let subs = localDataSource.subscriptions.calendars()
         if subs != subscribedCalendars { subscribedCalendars = subs }
         struct Reply: Decodable { var calendars: [CalendarInfo] }
-        guard let raw = try? await API.send("GET", "/calendar/calendars"),
+        guard let raw = try? await API.send("GET", "/calendar/calendars", query: ["includeMeta": "1"]),
               let reply = try? JSONDecoder().decode(Reply.self, from: raw) else { return }
         // The main calendar first, then by name.
-        let sorted = reply.calendars.sorted {
+        let stamped = reply.calendars.map { cal -> CalendarInfo in
+            var copy = cal
+            if copy.provider == nil && (copy.account == "work" || copy.account == "personal") {
+                copy.provider = "google-server"
+            }
+            return copy
+        }
+        let sorted = stamped.sorted {
             ($0.id != "primary" ? 1 : 0, $0.name.lowercased()) < ($1.id != "primary" ? 1 : 0, $1.name.lowercased())
         }
         if sorted != calendars { calendars = sorted }
@@ -756,6 +767,105 @@ final class Store: ObservableObject {
         await loadCalendars()
         await refresh(force: false)
         show("Deleted “\(name)”")
+    }
+
+    // MARK: Google Calendar Management (Local-First Direct + Self-Hosted)
+
+    func manageableGoogleAccounts() -> [(slug: String, title: String)] {
+        if isDemoMode { return [] }
+        if isLocalMode {
+            return localDataSource.google.accounts().map { ($0.accountSlug, $0.sourceTitle) }
+        }
+        var result: [(slug: String, title: String)] = []
+        let accts = data.status?.google?.accounts
+        for (slug, label) in [("work", "Google · Work"), ("personal", "Google · Personal")] {
+            let connected = accts?[slug]?.connected == true || calendars.contains { $0.account == slug }
+            if connected {
+                result.append((slug, label))
+            }
+        }
+        return result
+    }
+
+    @discardableResult
+    func createGoogleCalendar(account: String, title: String, colorHex: String?) async throws -> CalendarInfo {
+        let created: CalendarInfo
+        if account.hasPrefix(DirectGoogleCalendarClient.accountPrefix) || isLocalMode {
+            created = try await localDataSource.google.createCalendar(accountSlug: account, title: title, colorHex: colorHex)
+        } else {
+            var body: [String: Any] = ["account": account, "name": title.trimmingCharacters(in: .whitespacesAndNewlines)]
+            if let colorHex { body["color"] = colorHex }
+            let raw = try await API.send("POST", "/calendar/calendars", body: body)
+            var decoded = try JSONDecoder().decode(CalendarInfo.self, from: raw)
+            decoded.provider = "google-server"
+            created = decoded
+        }
+        await loadCalendars()
+        await refresh(force: true)
+        show("Created Google calendar “\(created.name)”")
+        return created
+    }
+
+    @discardableResult
+    func subscribeGoogleCalendar(account: String, calendarId: String, title: String?, colorHex: String?) async throws -> CalendarInfo {
+        let added: CalendarInfo
+        if account.hasPrefix(DirectGoogleCalendarClient.accountPrefix) || isLocalMode {
+            added = try await localDataSource.google.subscribeCalendar(accountSlug: account, calendarId: calendarId, title: title, colorHex: colorHex)
+        } else {
+            var body: [String: Any] = [
+                "account": account,
+                "calendarId": calendarId.trimmingCharacters(in: .whitespacesAndNewlines),
+            ]
+            if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+                body["name"] = title
+            }
+            if let colorHex { body["color"] = colorHex }
+            let raw = try await API.send("POST", "/calendar/calendars/subscribe", body: body)
+            var decoded = try JSONDecoder().decode(CalendarInfo.self, from: raw)
+            decoded.provider = "google-server"
+            added = decoded
+        }
+        await loadCalendars()
+        await refresh(force: true)
+        show("Added Google calendar “\(added.name)”")
+        return added
+    }
+
+    func updateGoogleCalendar(calendar: CalendarInfo, title: String, colorHex: String?) async throws {
+        if calendar.provider == "google" || calendar.account.hasPrefix(DirectGoogleCalendarClient.accountPrefix) {
+            let updated = try await localDataSource.google.updateCalendar(
+                accountSlug: calendar.account,
+                calendarId: calendar.id,
+                title: title,
+                colorHex: colorHex
+            )
+            if colorHex != nil { calendarColors["\(updated.account)/\(updated.id)"] = nil }
+        } else {
+            var body: [String: Any] = ["name": title.trimmingCharacters(in: .whitespacesAndNewlines)]
+            if let colorHex { body["color"] = colorHex }
+            _ = try await API.send("PATCH", "/calendar/calendars/\(calendar.account)/\(API.escape(calendar.id))", body: body)
+            if colorHex != nil { calendarColors["\(calendar.account)/\(calendar.id)"] = nil }
+        }
+        await loadCalendars()
+        await refresh(force: true)
+        show("Updated “\(title)”")
+    }
+
+    func deleteGoogleCalendar(calendar: CalendarInfo, permanent: Bool) async throws {
+        if calendar.provider == "google" || calendar.account.hasPrefix(DirectGoogleCalendarClient.accountPrefix) {
+            try await localDataSource.google.deleteCalendar(accountSlug: calendar.account, calendarId: calendar.id, permanent: permanent)
+        } else {
+            _ = try await API.send(
+                "DELETE",
+                "/calendar/calendars/\(calendar.account)/\(API.escape(calendar.id))",
+                query: ["permanent": permanent ? "1" : "0"]
+            )
+        }
+        calendarColors["\(calendar.account)/\(calendar.id)"] = nil
+        hiddenLists.remove(Store.calendarKey(calendar.account, calendar.id))
+        await loadCalendars()
+        await refresh(force: true)
+        show(permanent ? "Deleted “\(calendar.name)”" : "Unsubscribed from “\(calendar.name)”")
     }
 
     func startLocalCalendars(requestIfUndetermined: Bool = true) async {
@@ -884,7 +994,11 @@ final class Store: ObservableObject {
             }
             do {
                 let overview = try await dataSource.fetchOverview(start: start, end: end, days: dayCount, force: force)
-                let localCals = isDemoMode ? demoDataSource.calendars() : (localDataSource.calendars.calendars() + localDataSource.subscriptions.calendars())
+                let localCals = isDemoMode
+                    ? demoDataSource.calendars()
+                    : (localDataSource.calendars.calendars()
+                        + localDataSource.google.cachedCalendars()
+                        + localDataSource.subscriptions.calendars())
                 guard mine == generation else { return }
                 if localCals != calendars { calendars = localCals }
                 if overview != data { data = overview }
