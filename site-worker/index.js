@@ -133,11 +133,222 @@ async function handleWaitlist(request, env) {
   }
 }
 
+function parseByteRange(rangeHeader, totalSize) {
+  if (!rangeHeader || !Number.isFinite(totalSize) || totalSize <= 0) {
+    return null;
+  }
+  const trimmed = rangeHeader.trim();
+  if (!/^bytes=/i.test(trimmed) || trimmed.includes(",")) {
+    return null;
+  }
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(trimmed);
+  if (!match) {
+    return null;
+  }
+  const [, rawStart, rawEnd] = match;
+  if (rawStart === "" && rawEnd === "") {
+    return { unsatisfiable: true };
+  }
+  if (rawStart === "") {
+    const suffix = Number(rawEnd);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) {
+      return { unsatisfiable: true };
+    }
+    return { start: Math.max(0, totalSize - suffix), end: totalSize - 1 };
+  }
+  const start = Number(rawStart);
+  if (!Number.isSafeInteger(start) || start >= totalSize) {
+    return { unsatisfiable: true };
+  }
+  if (rawEnd === "") {
+    return { start, end: totalSize - 1 };
+  }
+  const end = Number(rawEnd);
+  if (!Number.isSafeInteger(end) || end < start) {
+    return { unsatisfiable: true };
+  }
+  return { start, end: Math.min(end, totalSize - 1) };
+}
+
+function sliceReadableStream(body, start, end) {
+  const reader = body.getReader();
+  let pos = 0;
+  let doneUpstream = false;
+
+  return new ReadableStream({
+    async pull(controller) {
+      while (!doneUpstream) {
+        const { done, value } = await reader.read();
+        if (done) {
+          doneUpstream = true;
+          controller.close();
+          return;
+        }
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        const chunkStart = pos;
+        const chunkEnd = pos + chunk.byteLength - 1;
+        pos += chunk.byteLength;
+
+        if (chunkEnd < start) {
+          continue;
+        }
+
+        const sliceStart = Math.max(0, start - chunkStart);
+        const sliceEnd = Math.min(chunk.byteLength, end - chunkStart + 1);
+        if (sliceEnd > sliceStart) {
+          controller.enqueue(chunk.subarray(sliceStart, sliceEnd));
+        }
+
+        if (pos > end) {
+          doneUpstream = true;
+          reader.cancel().catch(() => {});
+          controller.close();
+        }
+        return;
+      }
+    },
+    cancel(reason) {
+      doneUpstream = true;
+      return reader.cancel(reason).catch(() => {});
+    },
+  });
+}
+
+function matchesIfNoneMatch(headerVal, etag) {
+  if (!headerVal || !etag) return false;
+  const normalized = etag.replace(/^W\//, "");
+  return headerVal.split(",").some((token) => {
+    const t = token.trim();
+    return t === "*" || t === etag || t.replace(/^W\//, "") === normalized;
+  });
+}
+
+async function handleVideoAsset(request, env) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", {
+      status: 405,
+      headers: { Allow: "GET, HEAD" },
+    });
+  }
+
+  // Strip Range so env.ASSETS returns 200 with full Content-Length and ETag.
+  const assetRes = await env.ASSETS.fetch(new Request(request.url, { method: "GET" }));
+  if (!assetRes.ok) {
+    return assetRes;
+  }
+
+  const headers = new Headers();
+  headers.set("Content-Type", "video/mp4");
+  headers.set("Accept-Ranges", "bytes");
+  headers.set("Cache-Control", "public, max-age=86400");
+  const etag = assetRes.headers.get("etag");
+  if (etag) {
+    headers.set("ETag", etag);
+  }
+
+  const rawLen = assetRes.headers.get("content-length");
+  const totalSize = rawLen !== null ? Number(rawLen) : NaN;
+  const hasKnownSize = Number.isSafeInteger(totalSize) && totalSize > 0;
+
+  if (request.method === "HEAD") {
+    await assetRes.body?.cancel().catch(() => {});
+    if (hasKnownSize) {
+      headers.set("Content-Length", String(totalSize));
+    }
+    return new Response(null, { status: 200, headers });
+  }
+
+  const ifRange = request.headers.get("if-range");
+  const ignoreRange = Boolean(ifRange && (!etag || ifRange.trim() !== etag));
+  const rangeHeader = ignoreRange ? null : request.headers.get("range");
+
+  if (!rangeHeader) {
+    if (matchesIfNoneMatch(request.headers.get("if-none-match"), etag)) {
+      await assetRes.body?.cancel().catch(() => {});
+      return new Response(null, { status: 304, headers });
+    }
+    if (hasKnownSize) {
+      headers.set("Content-Length", String(totalSize));
+    }
+    return new Response(assetRes.body, { status: 200, headers });
+  }
+
+  if (hasKnownSize && assetRes.body) {
+    const parsed = parseByteRange(rangeHeader, totalSize);
+    if (parsed === null) {
+      headers.set("Content-Length", String(totalSize));
+      return new Response(assetRes.body, { status: 200, headers });
+    }
+    if (parsed.unsatisfiable) {
+      await assetRes.body.cancel().catch(() => {});
+      headers.set("Content-Range", `bytes */${totalSize}`);
+      return new Response("Range Not Satisfiable", { status: 416, headers });
+    }
+    const { start, end } = parsed;
+    headers.set("Content-Range", `bytes ${start}-${end}/${totalSize}`);
+    headers.set("Content-Length", String(end - start + 1));
+    return new Response(sliceReadableStream(assetRes.body, start, end), {
+      status: 206,
+      headers,
+    });
+  }
+
+  // Fallback when Content-Length is omitted by upstream.
+  const bytes = new Uint8Array(await assetRes.arrayBuffer());
+  const parsed = parseByteRange(rangeHeader, bytes.byteLength);
+  if (parsed === null) {
+    headers.set("Content-Length", String(bytes.byteLength));
+    return new Response(bytes, { status: 200, headers });
+  }
+  if (parsed.unsatisfiable) {
+    headers.set("Content-Range", `bytes */${bytes.byteLength}`);
+    return new Response("Range Not Satisfiable", { status: 416, headers });
+  }
+  const { start, end } = parsed;
+  headers.set("Content-Range", `bytes ${start}-${end}/${bytes.byteLength}`);
+  headers.set("Content-Length", String(end - start + 1));
+  return new Response(bytes.subarray(start, end + 1), { status: 206, headers });
+}
+
+async function handleVttAsset(request, env) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", {
+      status: 405,
+      headers: { Allow: "GET, HEAD" },
+    });
+  }
+
+  const assetRes = await env.ASSETS.fetch(new Request(request.url, { method: "GET" }));
+  if (!assetRes.ok) {
+    return assetRes;
+  }
+
+  const headers = new Headers();
+  headers.set("Content-Type", "text/vtt; charset=utf-8");
+  headers.set("Cache-Control", "public, max-age=3600");
+  const etag = assetRes.headers.get("etag");
+  if (etag) {
+    headers.set("ETag", etag);
+  }
+
+  if (request.method === "HEAD") {
+    await assetRes.body?.cancel().catch(() => {});
+    return new Response(null, { status: 200, headers });
+  }
+  return new Response(assetRes.body, { status: 200, headers });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/api/waitlist") {
       return handleWaitlist(request, env);
+    }
+    if (url.pathname.startsWith("/assets/") && url.pathname.endsWith(".mp4")) {
+      return handleVideoAsset(request, env);
+    }
+    if (url.pathname.startsWith("/assets/") && url.pathname.endsWith(".vtt")) {
+      return handleVttAsset(request, env);
     }
     return env.ASSETS.fetch(request);
   },
