@@ -213,7 +213,7 @@ public struct LocalMirrorConfig: Codable, Equatable, Sendable {
         destinationCalendarId: String = "",
         bidirectional: Bool = false,
         label: String = "Busy",
-        daysAhead: Int = 14,
+        daysAhead: Int = 30,
         clipToWorkHours: Bool = true,
         workStartHour: Int = 9,
         workEndHour: Int = 16

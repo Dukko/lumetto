@@ -13,6 +13,7 @@ struct MirrorConfig: Decodable, Equatable {
     var enabled: Bool?
     var direction: String?
     var label: String?
+    var daysAhead: Int?
 }
 
 struct MirrorResult: Decodable {
@@ -310,13 +311,17 @@ extension Store {
         try await decode("GET", "/mirror/config")
     }
 
-    func saveMirror(direction: String, enabled: Bool) async throws -> MirrorConfig {
-        try await decode("POST", "/mirror/config", body: ["direction": direction, "enabled": enabled])
+    func saveMirror(direction: String, enabled: Bool, daysAhead: Int? = nil) async throws -> MirrorConfig {
+        var body: [String: Any] = ["direction": direction, "enabled": enabled]
+        if let daysAhead { body["daysAhead"] = daysAhead }
+        return try await decode("POST", "/mirror/config", body: body)
     }
 
     /// A dry run only reports what would change.
-    func mirrorSync(direction: String, dryRun: Bool) async throws -> MirrorResult {
-        let result: MirrorResult = try await decode("POST", "/mirror/sync", body: ["direction": direction, "dryRun": dryRun])
+    func mirrorSync(direction: String, dryRun: Bool, days: Int? = nil) async throws -> MirrorResult {
+        var body: [String: Any] = ["direction": direction, "dryRun": dryRun]
+        if let days { body["days"] = days }
+        let result: MirrorResult = try await decode("POST", "/mirror/sync", body: body)
         if !dryRun { await refresh(force: true) }
         return result
     }

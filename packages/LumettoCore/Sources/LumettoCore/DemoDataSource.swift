@@ -37,7 +37,7 @@ public final class DemoDataSource: LumettoDataSource, @unchecked Sendable {
         destinationCalendarId: "work-primary",
         bidirectional: false,
         label: "Busy",
-        daysAhead: 14,
+        daysAhead: 30,
         clipToWorkHours: true,
         workStartHour: 9,
         workEndHour: 16
