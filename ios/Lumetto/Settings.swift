@@ -12,6 +12,7 @@ extension AppTheme {
 }
 
 private func hourName(_ hour: Int) -> String {
+    if hour < 0 { return "Current time" }
     if hour == 24 { return "Midnight" }
     return Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: .now)!
         .formatted(date: .omitted, time: .shortened)
@@ -48,6 +49,7 @@ struct SettingsSheet: View {
                         ForEach((firstHour + 1)...24, id: \.self) { Text(hourName($0)).tag($0) }
                     }
                     Picker("Opens at", selection: $openHour) {
+                        Text("Current time").tag(OpenHour.currentTime)
                         ForEach(0..<24, id: \.self) { Text(hourName($0)).tag($0) }
                     }
                 }

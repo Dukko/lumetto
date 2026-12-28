@@ -123,3 +123,16 @@ public enum DeepLink: Equatable, Sendable {
         }
     }
 }
+
+/// Resolves the `openHour` preference: `0...23` for a fixed hour, or `-1` for the current time.
+public enum OpenHour: Sendable {
+    public static let currentTime = -1
+
+    /// Target hour to scroll to at the top of a day/week grid (one hour before `now` when set to
+    /// `currentTime`), clamped to `first..<last`.
+    public static func scrollHour(_ stored: Int, first: Int, last: Int, now: Date = .now, calendar: Calendar = .current) -> Int {
+        let upper = max(first, last - 1)
+        let target = stored < 0 ? calendar.component(.hour, from: now) - 1 : stored
+        return max(first, min(upper, target))
+    }
+}

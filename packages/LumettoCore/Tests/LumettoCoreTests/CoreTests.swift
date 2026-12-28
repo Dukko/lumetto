@@ -419,4 +419,20 @@ final class CarPlayCoreTests: XCTestCase {
         XCTAssertTrue(brief.contains("Design Review at 120 Market St"))
         XCTAssertFalse(brief.contains("Retro"))
     }
+
+    func testOpenHourScrollHour() {
+        let afternoon = ISO8601DateFormatter().date(from: "2026-03-10T14:30:00Z")!
+        let justAfterMidnight = ISO8601DateFormatter().date(from: "2026-03-10T00:15:00Z")!
+        let earlyMorning = ISO8601DateFormatter().date(from: "2026-03-10T06:10:00Z")!
+        let lateNight = ISO8601DateFormatter().date(from: "2026-03-10T23:45:00Z")!
+
+        XCTAssertEqual(OpenHour.scrollHour(7, first: 6, last: 23, now: afternoon, calendar: calendar), 7)
+        XCTAssertEqual(OpenHour.scrollHour(2, first: 6, last: 23, now: afternoon, calendar: calendar), 6)
+        XCTAssertEqual(OpenHour.scrollHour(23, first: 6, last: 23, now: afternoon, calendar: calendar), 22)
+
+        XCTAssertEqual(OpenHour.scrollHour(OpenHour.currentTime, first: 6, last: 23, now: afternoon, calendar: calendar), 13)
+        XCTAssertEqual(OpenHour.scrollHour(OpenHour.currentTime, first: 0, last: 24, now: justAfterMidnight, calendar: calendar), 0)
+        XCTAssertEqual(OpenHour.scrollHour(OpenHour.currentTime, first: 6, last: 23, now: earlyMorning, calendar: calendar), 6)
+        XCTAssertEqual(OpenHour.scrollHour(OpenHour.currentTime, first: 6, last: 23, now: lateNight, calendar: calendar), 22)
+    }
 }

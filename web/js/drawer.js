@@ -1639,6 +1639,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
           <div class="field">
             <label for="dsOpenHour">Opens at</label>
             <select id="dsOpenHour">
+              <option value="-1" ${Number(displaySettings.openHour) === -1 ? "selected" : ""}>Current time</option>
               ${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${Number(displaySettings.openHour) === h ? "selected" : ""}>${formatHourOption(h)}</option>`).join("")}
             </select>
           </div>

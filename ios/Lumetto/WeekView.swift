@@ -279,10 +279,9 @@ struct WeekView: View {
 
     private func initialScrollHour(first: Int, last: Int, showsToday: Bool) -> Int {
         if showsToday {
-            let nowHour = Calendar.current.component(.hour, from: .now)
-            return max(first, min(last - 2, nowHour - 1))
+            return OpenHour.scrollHour(OpenHour.currentTime, first: first, last: max(first + 1, last - 1))
         }
-        return max(first, min(last - 1, openHour))
+        return OpenHour.scrollHour(openHour, first: first, last: last)
     }
 
     private func hourGutter(first: Int, last: Int, showsToday: Bool) -> some View {

@@ -26,6 +26,7 @@ enum Prefs {
 }
 
 private func hourName(_ hour: Int) -> String {
+    if hour < 0 { return "Current time" }
     let midnight = Calendar.current.startOfDay(for: .now)
     if hour == 24 { return "Midnight (end of day)" }
     return Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: midnight)!
@@ -107,6 +108,7 @@ private struct CalendarSettings: View {
                     ForEach((firstHour + 1)...24, id: \.self) { Text(hourName($0)).tag($0) }
                 }
                 Picker("Scrolled to when opened", selection: $openHour) {
+                    Text("Current time").tag(OpenHour.currentTime)
                     ForEach(0..<24, id: \.self) { Text(hourName($0)).tag($0) }
                 }
             }
