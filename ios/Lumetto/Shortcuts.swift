@@ -139,7 +139,7 @@ struct CommuteBriefIntent: AppIntent {
 
 struct NavigateToNextMeetingIntent: AppIntent {
     static let title: LocalizedStringResource = "Navigate to next meeting"
-    static let description = IntentDescription("Start driving directions in Apple Maps to your next meeting's location.")
+    static let description = IntentDescription("Start driving directions in Maps to your next meeting's location.")
     static let authenticationPolicy = IntentAuthenticationPolicy.alwaysAllowed
     static let supportedModes: IntentModes = .background
 
@@ -179,7 +179,7 @@ struct NavigateToNextMeetingIntent: AppIntent {
         if let mapsURL = components.url, await UIApplication.shared.open(mapsURL) {
             return .result(dialog: "Starting directions to \(label) for \(meetingName).")
         }
-        return .result(dialog: "I couldn’t open Apple Maps for \(label).")
+        return .result(dialog: "I couldn’t open Maps for \(label).")
     }
 }
 
