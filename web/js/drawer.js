@@ -815,11 +815,12 @@ function mountChunkScheduler(container, {
   let plannedChunks = [];
   let planMeta = null;
 
+  const isCard = Boolean(cardId);
   const dlVal = toDateOnlyInput(dueIso);
   container.innerHTML = `
     <div class="conn-section" style="padding:11px 12px">
       <div class="conn-head">
-        <h3>Time-Block (Auto-Chunk)</h3>
+        <h3>${isCard ? "Schedule on timeline" : "Time-Block (Auto-Chunk)"}</h3>
         <div class="obs-action-btns">
           ${onFindSingleSlot ? `<button type="button" class="pane-action" data-tb-single>Quick 1h slot</button>` : ""}
         </div>
@@ -851,12 +852,12 @@ function mountChunkScheduler(container, {
             <option value="180">3h</option>
           </select>
         </div>
-        <div class="field">
+        ${isCard ? "" : `<div class="field">
           <label for="tbAccount">Calendar</label>
           <select id="tbAccount" data-tb-account>
             ${renderWritableCalendarOptions(writableCalendars, defaultAccount, { showHours: true })}
           </select>
-        </div>
+        </div>`}
         <div class="field tb-span-2">
           <label for="tbDeadline">Deadline (optional)</label>
           <input id="tbDeadline" type="date" data-tb-deadline value="${esc(dlVal)}">
@@ -866,7 +867,7 @@ function mountChunkScheduler(container, {
         <button type="button" class="btn-primary" data-tb-plan>Plan chunks</button>
       </div>
       <div data-tb-results class="slot-list" style="margin-top:8px">
-        <span class="hint">Splits multi-hour work across open gaps (respects Work 9–4 &amp; OOO).</span>
+        <span class="hint">${isCard ? "Sets the card’s due time on the calendar timeline without creating a calendar event." : "Splits multi-hour work across open gaps (respects Work 9–4 &amp; OOO)."}</span>
       </div>
     </div>
   `;
@@ -895,7 +896,7 @@ function mountChunkScheduler(container, {
           <button type="button" class="tb-chunk-remove" data-tb-rm="${idx}" title="Remove this slot" aria-label="Remove slot"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>`).join("")}
       <div class="obs-action-btns" style="margin-top:6px">
-        <button type="button" class="btn-primary tnum" data-tb-book-all>Book all (${plannedChunks.length} block${plannedChunks.length === 1 ? "" : "s"})</button>
+        <button type="button" class="btn-primary tnum" data-tb-book-all>${isCard ? "Schedule on timeline" : `Book all (${plannedChunks.length} block${plannedChunks.length === 1 ? "" : "s"})`}</button>
       </div>
     `;
     resultsEl.querySelectorAll("[data-tb-rm]").forEach((btn) => {
@@ -907,8 +908,8 @@ function mountChunkScheduler(container, {
     resultsEl.querySelector("[data-tb-book-all]")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
-      btn.textContent = "Booking…";
-      const { account, calendarId } = parseCalendarChoice(container.querySelector("[data-tb-account]").value);
+      btn.textContent = isCard ? "Scheduling…" : "Booking…";
+      const { account, calendarId } = parseCalendarChoice(container.querySelector("[data-tb-account]")?.value || defaultAccount);
       try {
         await onBookBatch({
           title,
@@ -921,7 +922,7 @@ function mountChunkScheduler(container, {
         });
       } catch (err) {
         btn.disabled = false;
-        btn.textContent = `Book all (${plannedChunks.length})`;
+        btn.textContent = isCard ? "Schedule on timeline" : `Book all (${plannedChunks.length})`;
         resultsEl.insertAdjacentHTML("beforeend", `<span class="hint">${esc(err.message)}</span>`);
       }
     });
@@ -946,7 +947,7 @@ function mountChunkScheduler(container, {
       resultsEl.innerHTML = slots.map((s, idx) => `
         <div class="slot-row">
           <span class="tnum">${esc(s.label)}</span>
-          <button type="button" class="pane-action" data-book-slot="${idx}">Book</button>
+          <button type="button" class="pane-action" data-book-slot="${idx}">${isCard ? "Schedule" : "Book"}</button>
         </div>`).join("");
       resultsEl.querySelectorAll("[data-book-slot]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -964,7 +965,7 @@ function mountChunkScheduler(container, {
     const totalMinutes = Math.round(hrs * 60);
     const minChunkMinutes = Number(container.querySelector("[data-tb-min]").value) || 30;
     const maxChunkMinutes = Math.max(minChunkMinutes, Number(container.querySelector("[data-tb-max]").value) || 120);
-    const { account, calendarId } = parseCalendarChoice(container.querySelector("[data-tb-account]").value);
+    const { account, calendarId } = parseCalendarChoice(container.querySelector("[data-tb-account]")?.value || defaultAccount);
     const deadline = container.querySelector("[data-tb-deadline]").value || null;
     const workStart = account === "personal" ? 8 : 9;
     const workEnd = account === "personal" ? 20 : 16;

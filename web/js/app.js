@@ -1037,6 +1037,7 @@ function renderAll({ skipTasksRail = false } = {}) {
     events: evs,
     reminders: rems,
     trelloCards: cards,
+    timeblocks: state.data?.timeblocks || [],
     visibleSources: state.visibleSources,
     showDone: state.showDone,
     firstHour: state.firstHour,
@@ -1707,9 +1708,13 @@ function openEventEditor(ev = null, opts = {}) {
         calendarId: payload.calendarId || "primary",
         blocks: payload.blocks,
       });
-      const n = (res.created || []).length;
+      const nCreated = (res.created || []).length;
+      const nUpdated = (res.updatedCards || []).length;
       const errNote = res.errors?.length ? ` (${res.errors.length} failed)` : "";
-      toast(`Booked ${n} task block${n === 1 ? "" : "s"}${errNote}`);
+      const parts = [];
+      if (nUpdated) parts.push(`Scheduled ${nUpdated} Trello task${nUpdated === 1 ? "" : "s"}`);
+      if (nCreated) parts.push(`${parts.length ? "booked" : "Booked"} ${nCreated} task block${nCreated === 1 ? "" : "s"}`);
+      toast(`${parts.length ? parts.join(", ") : "Nothing scheduled"}${errNote}`);
       closeDrawer();
       await loadData(true);
     },
@@ -1820,9 +1825,13 @@ async function handleBookBatchChunks(payload) {
     reminderId: payload.reminderId || null,
     chunks: payload.chunks,
   });
-  const n = (res.created || []).length;
+  const nCreated = (res.created || []).length;
+  const nUpdated = (res.updatedCards || []).length;
   const errNote = res.errors?.length ? ` (${res.errors.length} failed)` : "";
-  toast(`Booked ${n} block${n === 1 ? "" : "s"}${errNote}`);
+  const msg = nUpdated && !nCreated
+    ? `Scheduled ${nUpdated} Trello task${nUpdated === 1 ? "" : "s"} on timeline`
+    : `Booked ${nCreated} block${nCreated === 1 ? "" : "s"}`;
+  toast(`${msg}${errNote}`);
   closeDrawer();
   await loadData(true);
 }
@@ -1845,9 +1854,13 @@ function handleOpenOrganizeDay() {
         calendarId: payload.calendarId || "primary",
         blocks: payload.blocks,
       });
-      const n = (res.created || []).length;
+      const nCreated = (res.created || []).length;
+      const nUpdated = (res.updatedCards || []).length;
       const errNote = res.errors?.length ? ` (${res.errors.length} failed)` : "";
-      toast(`Organized ${n} block${n === 1 ? "" : "s"} onto calendar${errNote}`);
+      const parts = [];
+      if (nUpdated) parts.push(`Scheduled ${nUpdated} Trello task${nUpdated === 1 ? "" : "s"}`);
+      if (nCreated) parts.push(`${parts.length ? "booked" : "Booked"} ${nCreated} block${nCreated === 1 ? "" : "s"}`);
+      toast(`${parts.length ? parts.join(", ") : "Nothing scheduled"}${errNote}`);
       closeDrawer();
       await loadData(true);
     },
@@ -1876,16 +1889,20 @@ function openCardEditor(card = null, { focusScheduler = false } = {}) {
     onPlanChunks: (payload) => api.planTimeblocks(payload),
     onBookBatch: handleBookBatchChunks,
     onBookSlot: async (c, slot) => {
+      const prevDue = c.due || null;
       try {
-        await api.createTimeblock({
-          cardId: c.id,
-          cardName: c.name,
-          account: "work",
-          start: slot.start,
-          end: slot.end,
-          summary: c.name,
+        await api.updateCard(c.id, { due: slot.start });
+        toast(`Scheduled "${c.name}" · ${slot.label}`, {
+          undoLabel: "Undo",
+          onUndo: async () => {
+            try {
+              await api.updateCard(c.id, { due: prevDue });
+              await loadData();
+            } catch (err) {
+              toast(err.message || "Could not undo schedule.", { type: "error" });
+            }
+          },
         });
-        toast(`Booked time-block: ${slot.label}`);
         closeDrawer();
         await loadData();
       } catch (err) {

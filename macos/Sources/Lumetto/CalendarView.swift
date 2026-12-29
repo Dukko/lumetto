@@ -247,7 +247,7 @@ struct CalendarView: View {
         let visibleEvents = store.events
         let workLocations = visibleEvents.filter(\.isWorkLocation)
         let allDayEvents = DayRows.order(visibleEvents.filter { $0.allDay == true && !$0.isWorkLocation })
-        let (eventsByDay, remindersByDay) = bucketTimed(visibleEvents, stripDays: stripDays)
+        let (eventsByDay, tasksByDay) = bucketTimed(visibleEvents, stripDays: stripDays)
         VStack(spacing: 0) {
             notice
             GeometryReader { geo in
@@ -260,7 +260,7 @@ struct CalendarView: View {
                     tray(width, shown: shown, stripDays: stripDays, allDayEvents: allDayEvents)
                         .zIndex(1)
                     Divider()
-                    grid(width, stripDays: stripDays, eventsByDay: eventsByDay, remindersByDay: remindersByDay)
+                    grid(width, stripDays: stripDays, eventsByDay: eventsByDay, tasksByDay: tasksByDay)
                 }
                 .onChange(of: width, initial: true) { dayScroll.columnWidth = width }
             }
@@ -277,8 +277,8 @@ struct CalendarView: View {
         .background(Color.canvas)
     }
 
-    /// Pre-buckets timed events and timed reminders across `stripDays` in a single pass.
-    private func bucketTimed(_ visibleEvents: [Event], stripDays: [Date]) -> ([Date: [Event]], [Date: [Reminder]]) {
+    /// Pre-buckets timed events, timed reminders, and deduplicated dated Trello cards across `stripDays` in a single pass.
+    private func bucketTimed(_ visibleEvents: [Event], stripDays: [Date]) -> ([Date: [Event]], [Date: [TaskItem]]) {
         let cal = Calendar.current
         guard let stripStart = stripDays.first, let lastDay = stripDays.last,
               let stripEnd = cal.date(byAdding: .day, value: 1, to: lastDay) else {
@@ -292,14 +292,28 @@ struct CalendarView: View {
                 eventsByDay[day, default: []].append(e)
             }
         }
-        var remindersByDay: [Date: [Reminder]] = [:]
+        var tasksByDay: [Date: [TaskItem]] = [:]
         if !store.hidden.contains(.reminders) {
             for r in store.reminders where r.allDay != true && (store.showDone || r.completed != true) {
                 guard let due = DateParser.parse(r.due), due >= stripStart, due < stripEnd else { continue }
-                remindersByDay[cal.startOfDay(for: due), default: []].append(r)
+                tasksByDay[cal.startOfDay(for: due), default: []].append(.reminder(r))
             }
         }
-        return (eventsByDay, remindersByDay)
+        if !store.hidden.contains(.trello) {
+            let timeblocks = store.data.timeblocks ?? []
+            for c in store.cards where store.showDone || !c.isDone {
+                guard let due = DateParser.parse(c.due), due >= stripStart, due < stripEnd else { continue }
+                if TrelloCalendarFilter.isRepresentedByEvent(
+                    card: c,
+                    due: due,
+                    visibleEvents: visibleEvents,
+                    timeblocks: timeblocks,
+                    calendar: cal
+                ) { continue }
+                tasksByDay[cal.startOfDay(for: due), default: []].append(.card(c))
+            }
+        }
+        return (eventsByDay, tasksByDay)
     }
 
     /// The days on screen plus the spare ones, slid by the scroll in progress and cut off at the
@@ -384,7 +398,7 @@ struct CalendarView: View {
         }
     }
 
-    /// All-day events, all-day reminders and dated Trello cards, placed in rows across these days.
+    /// All-day events and all-day reminders, placed in rows across these days.
     private func trayItems(_ days: [Date], allDayEvents: [Event], _ tasks: [Date: [TaskItem]], inView: ClosedRange<Int>) -> [TrayItem] {
         var items = allDayEvents.compactMap { event in
             event.columns(in: days).map { TrayItem(kind: .event(event), span: $0) }
@@ -501,7 +515,7 @@ struct CalendarView: View {
         .contextMenu { EventMenu(event: event) }
     }
 
-    private func grid(_ width: CGFloat, stripDays: [Date], eventsByDay: [Date: [Event]], remindersByDay: [Date: [Reminder]]) -> some View {
+    private func grid(_ width: CGFloat, stripDays: [Date], eventsByDay: [Date: [Event]], tasksByDay: [Date: [TaskItem]]) -> some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 HStack(alignment: .top, spacing: 0) {
@@ -515,7 +529,7 @@ struct CalendarView: View {
                     }
                     strip(width, stripDays: stripDays, height: gridHeight) { day in
                         // Skips the columns a swipe only moved. Store changes still redraw them.
-                        DayColumn(day: day, width: width, events: eventsByDay[day] ?? [], reminders: remindersByDay[day] ?? [], lampFocus: store.lampFocus)
+                        DayColumn(day: day, width: width, events: eventsByDay[day] ?? [], tasks: tasksByDay[day] ?? [], lampFocus: store.lampFocus)
                             .equatable()
                     }
                 }
@@ -582,13 +596,12 @@ struct CalendarView: View {
         }
     }
 
-    /// Sorts the tasks into days once, so the columns don't each search every card.
+    /// Sorts all-day reminders into days once, so the columns don't each search every task.
     private func trayTasks() -> [Date: [TaskItem]] {
         var tasks: [TaskItem] = []
         if !store.hidden.contains(.reminders) {
             tasks += store.reminders.filter { $0.allDay == true }.map(TaskItem.reminder)
         }
-        if !store.hidden.contains(.trello) { tasks += store.cards.map(TaskItem.card) }
         var days: [Date: [TaskItem]] = [:]
         for task in tasks {
             guard let due = task.due, store.showDone || !task.done else { continue }
@@ -632,14 +645,14 @@ private extension View {
 }
 
 private struct Placed: Identifiable {
-    enum Kind { case event(Event), reminder(Reminder) }
+    enum Kind { case event(Event), task(TaskItem) }
     let kind: Kind
     let start: Int, end: Int
     var column = 0, columns = 1
     var id: String {
         switch kind {
         case .event(let e): "e\(e.account ?? "")\(e.id)"
-        case .reminder(let r): "r" + r.id
+        case .task(let t): t.id
         }
     }
 }
@@ -658,7 +671,7 @@ private struct DayColumn: View, Equatable {
     let day: Date
     let width: CGFloat
     let events: [Event]
-    let reminders: [Reminder]
+    let tasks: [TaskItem]
     let lampFocus: Bool
     @EnvironmentObject var store: Store
     // Local state lives in a Box: see build.sh about the @State macro.
@@ -666,7 +679,7 @@ private struct DayColumn: View, Equatable {
     @StateObject private var dropping = Box(false)
 
     nonisolated static func == (a: DayColumn, b: DayColumn) -> Bool {
-        a.day == b.day && a.width == b.width && a.events == b.events && a.reminders == b.reminders && a.lampFocus == b.lampFocus
+        a.day == b.day && a.width == b.width && a.events == b.events && a.tasks == b.tasks && a.lampFocus == b.lampFocus
     }
 
     var body: some View {
@@ -698,7 +711,7 @@ private struct DayColumn: View, Equatable {
                     guard lampFocus else { return false }
                     switch placed.kind {
                     case .event(let e): return !LampFocusWindow.contains(event: e)
-                    case .reminder(let r): return !LampFocusWindow.contains(taskDue: DateParser.parse(r.due), allDay: r.allDay == true, done: r.completed == true)
+                    case .task(let t): return !LampFocusWindow.contains(taskDue: t.due, allDay: t.allDay, done: t.done)
                     }
                 }()
                 GridBlock(placed: placed, day: day, columnWidth: width, slim: w < 72, dimmedByLamp: dimmed)
@@ -757,10 +770,10 @@ private struct DayColumn: View, Equatable {
             let end = min(lastHour * 60, max(start + 22, f >= next ? 24 * 60 : minutes(f)))
             if start < lastHour * 60 && end > firstHour * 60 { out.append(Placed(kind: .event(e), start: start, end: end)) }
         }
-        for r in reminders {
-            guard let due = DateParser.parse(r.due) else { continue }
+        for task in tasks {
+            guard let due = task.due else { continue }
             let start = max(firstHour * 60, min(lastHour * 60 - 28, minutes(due)))
-            out.append(Placed(kind: .reminder(r), start: start, end: start + 28))
+            out.append(Placed(kind: .task(task), start: start, end: start + 28))
         }
         return out
     }
@@ -784,29 +797,49 @@ private struct GridBlock: View {
     var body: some View {
         switch placed.kind {
         case .event(let event): eventBlock(event)
-        case .reminder(let reminder):
+        case .task(let task):
+            let isCard: Bool = { if case .card = task { return true }; return false }()
+            let shownTitle: String = {
+                if case .card(let c) = task, let total = c.checkTotal, total > 0 {
+                    return "\(task.title) (\(c.checkDone ?? 0)/\(total))"
+                }
+                return task.title
+            }()
             HStack(spacing: 4) {
                 // Completing it is still in the right-click menu.
-                if !slim { CheckButton(task: .reminder(reminder)) }
-                Button { store.editor = .reminder(reminder) } label: {
+                if !slim { CheckButton(task: task) }
+                Button {
+                    switch task {
+                    case .reminder(let r): store.editor = .reminder(r)
+                    case .card(let c): store.editor = .card(c)
+                    }
+                } label: {
                     // Two lines where the block has the height, so a narrow one still reads.
-                    GlyphTitle(title: reminder.title ?? "").lineLimit(yFor(placed.end) - yFor(placed.start) >= 28 ? 2 : 1)
-                        .strikethrough(reminder.completed == true)
+                    GlyphTitle(title: task.title, shown: shownTitle).lineLimit(yFor(placed.end) - yFor(placed.start) >= 28 ? 2 : 1)
+                        .strikethrough(task.done)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(.plain)
-                if !slim, let rec = reminder.recurrence {
+                if !slim, case .reminder(let r) = task, let rec = r.recurrence {
                     Image(systemName: "repeat").font(.caption2).foregroundStyle(.secondary).help(rec.summary)
                 }
             }
             .font(.caption).foregroundStyle(Color.parchment)
             .padding(.horizontal, slim ? 3 : 5).frame(maxHeight: .infinity)
-            .help(reminder.title ?? "")
-            .background(Color.reminderList(reminder.listId).opacity(0.18), in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.reminderList(reminder.listId).opacity(0.45)))
+            .help(shownTitle)
+            .background(task.tint.opacity(0.18), in: RoundedRectangle(cornerRadius: 7))
+            .overlay {
+                if isCard {
+                    RoundedRectangle(cornerRadius: 7)
+                        .strokeBorder(task.tint.opacity(0.55), style: StrokeStyle(lineWidth: 0.75, dash: [4, 2.5]))
+                } else {
+                    RoundedRectangle(cornerRadius: 7)
+                        .strokeBorder(task.tint.opacity(0.45))
+                }
+            }
             .opacity(dimmedByLamp ? 0.36 : 1)
-            .draggable(TaskItem.reminder(reminder).id)
-            .contextMenu { TaskMenu(task: .reminder(reminder)) }
+            .draggable(task.id)
+            .contextMenu { TaskMenu(task: task) }
         }
     }
 

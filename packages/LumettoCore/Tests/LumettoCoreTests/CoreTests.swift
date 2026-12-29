@@ -587,4 +587,81 @@ final class CarPlayCoreTests: XCTestCase {
         XCTAssertTrue(allDaySpoken.contains("All day"))
         XCTAssertTrue(allDaySpoken.contains("out of office"))
     }
+
+    func testTrelloCalendarFilterNormalizationAndDeduplication() {
+        XCTAssertEqual(TrelloCalendarFilter.normalizedTitle("  Write   Report (1/2)  "), "write report")
+        XCTAssertEqual(TrelloCalendarFilter.normalizedTitle("Ship v1.0"), "ship v1.0")
+        XCTAssertEqual(TrelloCalendarFilter.normalizedTitle(nil), "")
+
+        let cal = Calendar(identifier: .gregorian)
+        let due = ISO8601DateFormatter().date(from: "2026-12-29T15:00:00Z")!
+        let card = Card(id: "cardABC", name: "Draft Newsletter", due: "2026-12-29T15:00:00Z")
+
+        // Matches via Timeblock link (including inside collapsed event copies)
+        let copy = Event(id: "ev-work", account: "work", summary: "Focus Block", start: "2026-12-29T14:00:00Z", end: "2026-12-29T15:00:00Z")
+        var collapsed = Event(id: "ev-personal", account: "personal", summary: "Focus Block", start: "2026-12-29T14:00:00Z", end: "2026-12-29T15:00:00Z")
+        collapsed.copies = [collapsed, copy]
+        let tb = Timeblock(eventKey: "event:work:ev-work", cardId: "cardABC")
+        XCTAssertTrue(TrelloCalendarFilter.isRepresentedByEvent(card: card, due: due, visibleEvents: [collapsed], timeblocks: [tb], calendar: cal))
+
+        // Matches via description marker
+        let markerEv = Event(
+            id: "ev-desc",
+            account: "personal",
+            summary: "Afternoon Block",
+            description: "Lumetto time-block linked to Trello card cardabc",
+            start: "2026-12-29T16:00:00Z",
+            end: "2026-12-29T17:00:00Z"
+        )
+        XCTAssertTrue(TrelloCalendarFilter.isRepresentedByEvent(card: card, due: due, visibleEvents: [markerEv], timeblocks: [], calendar: cal))
+
+        // Matches via normalized event summary including chunk suffix
+        let chunkEv = Event(
+            id: "ev-title",
+            account: "work",
+            summary: "  draft  newsletter (2/3) ",
+            start: "2026-12-29T13:00:00Z",
+            end: "2026-12-29T14:00:00Z"
+        )
+        XCTAssertTrue(TrelloCalendarFilter.isRepresentedByEvent(card: card, due: due, visibleEvents: [chunkEv], timeblocks: [], calendar: cal))
+
+        // Does NOT match on a different day
+        let otherDayEv = Event(
+            id: "ev-other-day",
+            account: "work",
+            summary: "Draft Newsletter",
+            start: "2026-12-30T15:00:00Z",
+            end: "2026-12-30T16:00:00Z"
+        )
+        XCTAssertFalse(TrelloCalendarFilter.isRepresentedByEvent(card: card, due: due, visibleEvents: [otherDayEv], timeblocks: [], calendar: cal))
+
+        // Does NOT match declined or hidden preview events
+        let declinedEv = Event(
+            id: "ev-declined",
+            account: "work",
+            summary: "Draft Newsletter",
+            start: "2026-12-29T15:00:00Z",
+            end: "2026-12-29T16:00:00Z",
+            myResponse: "declined"
+        )
+        var hiddenEv = Event(
+            id: "ev-hidden",
+            account: "work",
+            summary: "Draft Newsletter",
+            start: "2026-12-29T15:00:00Z",
+            end: "2026-12-29T16:00:00Z"
+        )
+        hiddenEv.isHiddenPreview = true
+        XCTAssertFalse(TrelloCalendarFilter.isRepresentedByEvent(card: card, due: due, visibleEvents: [declinedEv, hiddenEv], timeblocks: [], calendar: cal))
+
+        // Does NOT match unrelated events
+        let unrelatedEv = Event(
+            id: "ev-unrelated",
+            account: "work",
+            summary: "1:1 with Manager",
+            start: "2026-12-29T15:00:00Z",
+            end: "2026-12-29T15:30:00Z"
+        )
+        XCTAssertFalse(TrelloCalendarFilter.isRepresentedByEvent(card: card, due: due, visibleEvents: [unrelatedEv], timeblocks: [], calendar: cal))
+    }
 }

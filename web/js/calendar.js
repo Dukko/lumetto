@@ -711,6 +711,46 @@ function isEventDimmedForMode(ev, mode) {
   return false;
 }
 
+function normalizeTaskTitle(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  return trimmed
+    .replace(/\s*\(\d+\/\d+\)$/, "")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+function isCardRepresentedByEvent(card, dueDate, visibleEvents, timeblocks) {
+  if (!card || !dueDate || !Array.isArray(visibleEvents)) return false;
+  const dueDayKey = localDayKey(dueDate);
+  const linkedEventKeys = new Set(
+    (timeblocks || [])
+      .filter((tb) => tb && tb.cardId && tb.cardId === card.id)
+      .map((tb) => tb.eventKey)
+  );
+  const cardTitle = normalizeTaskTitle(card.name);
+  const marker = `trello card ${String(card.id || "").toLowerCase()}`;
+  const dayStart = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
+  const dayEnd = addDays(dayStart, 1);
+
+  for (const ev of visibleEvents) {
+    if (!ev || ev.myResponse === "declined" || ev._isHiddenPreview) continue;
+    const s = parseDate(ev.start);
+    const e = parseDate(ev.end) || (s ? new Date(s.getTime() + (ev.allDay ? 86400000 : 3600000)) : null);
+    if (!s || !e) continue;
+    const overlapsDay = (s < dayEnd && e > dayStart) || localDayKey(s) === dueDayKey;
+    if (!overlapsDay) continue;
+    const candidates = Array.isArray(ev._groupEvents) && ev._groupEvents.length ? ev._groupEvents : [ev];
+    for (const c of candidates) {
+      const evKey = `event:${c.account || "personal"}:${c.id}`;
+      if (linkedEventKeys.has(evKey)) return true;
+      if (String(c.description || "").toLowerCase().includes(marker)) return true;
+    }
+    if (cardTitle && normalizeTaskTitle(ev.summary) === cardTitle) return true;
+  }
+  return false;
+}
+
 function buildAllDayTrayHtml({
   days,
   dayCount,
@@ -769,7 +809,7 @@ function buildAllDayTrayHtml({
     seg.lane = lane;
   }
 
-  // Per-day all-day reminders and dated Trello cards
+  // Per-day all-day reminders (dated Trello cards render on the hourly timeline)
   const taskChipsByDay = days.map((d) => {
     const key = localDayKey(d);
     const chips = [];
@@ -784,22 +824,6 @@ function buildAllDayTrayHtml({
             <button type="button" class="chip-check ${rem.completed ? "checked" : ""}" draggable="false" data-rem-toggle="${esc(rem.id)}" aria-pressed="${Boolean(rem.completed)}" aria-label="Toggle reminder ${esc(rem.title)}"></button>
             ${renderIconHtml(rem.title, iconPrefs)}
             <button type="button" class="chip-text chip-text-btn" data-rem-id="${esc(rem.id)}" title="${esc(rem.title)}">${esc(rem.title)}</button>
-          </div>
-        `);
-      }
-    }
-    if (visibleSources.trello) {
-      for (const card of trelloCards) {
-        if (!card.due) continue;
-        const isDone = Boolean(card.dueComplete) || /\bdone\b/i.test(card.listName || "");
-        if (isDone && !showDone) continue;
-        const cd = parseDate(card.due);
-        if (!cd || localDayKey(cd) !== key) continue;
-        const ratio = card.checkTotal ? ` ${card.checkDone}/${card.checkTotal}` : "";
-        chips.push(`
-          <div class="allday-chip trello ${isDone ? "done" : ""}" draggable="true" data-drag-kind="trello" data-drag-id="${esc(card.id)}" data-drag-title="${esc(card.name)}" title="${esc(card.boardName + " · " + card.name)}">
-            <button type="button" class="chip-check sq ${card.dueComplete ? "checked" : ""}" draggable="false" data-card-toggle="${esc(card.id)}" aria-pressed="${Boolean(card.dueComplete)}" aria-label="Toggle card ${esc(card.name)}"></button>
-            <button type="button" class="chip-text chip-text-btn" data-card-id="${esc(card.id)}">${esc(card.name)}${ratio ? ` <span class="tnum">(${esc(ratio.trim())})</span>` : ""}</button>
           </div>
         `);
       }
@@ -876,6 +900,8 @@ function buildTimedColumnsHtml({
   nowTop,
   events,
   reminders,
+  trelloCards = [],
+  timeblocks = [],
   visibleSources,
   showDone,
   getEventColor,
@@ -918,6 +944,19 @@ function buildTimedColumnsHtml({
         if (!rd || localDayKey(rd) !== key) continue;
         const startMin = Math.max(HOUR_START * 60, Math.min(HOUR_END * 60 - 25, rd.getHours() * 60 + rd.getMinutes()));
         timed.push({ kind: "reminder", item: rem, startMin, endMin: startMin + 28, realStart: rd, realEnd: new Date(rd.getTime() + 1800000) });
+      }
+    }
+
+    if (visibleSources.trello) {
+      for (const card of trelloCards) {
+        if (!card.due) continue;
+        const isDone = Boolean(card.dueComplete) || /\bdone\b/i.test(card.listName || "");
+        if (isDone && !showDone) continue;
+        const cd = parseDate(card.due);
+        if (!cd || localDayKey(cd) !== key) continue;
+        if (isCardRepresentedByEvent(card, cd, events, timeblocks)) continue;
+        const startMin = Math.max(HOUR_START * 60, Math.min(HOUR_END * 60 - 25, cd.getHours() * 60 + cd.getMinutes()));
+        timed.push({ kind: "trello", item: card, startMin, endMin: startMin + 28, realStart: cd, realEnd: new Date(cd.getTime() + 1800000) });
       }
     }
 
@@ -985,6 +1024,20 @@ function buildTimedColumnsHtml({
             </div>
             ${height >= 36 ? `<div class="gi-time">${esc(fmtRange(entry.realStart, entry.realEnd))}${ev.location && !meetUrl ? ` · ${esc(ev.location)}` : ""}${warnHtml}</div>` : ""}
             ${!ev.readOnly ? `<div class="gi-resize" data-resize-ev="${esc(ev.id)}" aria-hidden="true"></div>` : ""}
+          </div>
+        `;
+      } else if (entry.kind === "trello") {
+        const card = entry.item;
+        const isDone = Boolean(card.dueComplete) || /\bdone\b/i.test(card.listName || "");
+        const ratio = card.checkTotal ? ` ${card.checkDone}/${card.checkTotal}` : "";
+        const lampDimCls = lampFocus && (isDone || entry.realStart.getTime() > lampEndMs) ? "lamp-dimmed" : "";
+        itemsHtml += `
+          <div class="grid-item trello ${isDone ? "done" : ""} ${lampDimCls}" style="${posStyle}" draggable="true" data-drag-kind="trello" data-drag-id="${esc(card.id)}" data-drag-title="${esc(card.name)}" title="${esc((card.boardName ? card.boardName + " · " : "") + card.name)}">
+            <div class="gi-top">
+              <button type="button" class="chip-check sq ${card.dueComplete ? "checked" : ""}" draggable="false" data-card-toggle="${esc(card.id)}" aria-pressed="${Boolean(card.dueComplete)}" aria-label="Toggle card ${esc(card.name)}"></button>
+              ${renderIconHtml(card.name, iconPrefs)}
+              <button type="button" class="gi-title chip-text-btn" data-card-id="${esc(card.id)}">${esc(card.name)}${ratio ? ` <span class="tnum">(${esc(ratio.trim())})</span>` : ""}</button>
+            </div>
           </div>
         `;
       } else {
@@ -1367,6 +1420,7 @@ export function renderCalendarGrid(mountEl, opts) {
     events,
     reminders,
     trelloCards,
+    timeblocks = [],
     visibleSources,
     showDone,
     firstHour = 6,
@@ -1458,6 +1512,8 @@ export function renderCalendarGrid(mountEl, opts) {
     nowTop,
     events,
     reminders,
+    trelloCards,
+    timeblocks,
     visibleSources,
     showDone,
     getEventColor,

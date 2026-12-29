@@ -2124,6 +2124,12 @@ body.is-dragging .allday-span-bar { pointer-events: none; }
   border-color: var(--rem-border);
   color: var(--rem-fg);
 }
+.grid-item.trello {
+  background: var(--trello-bg);
+  border-color: var(--trello-border);
+  border-style: dashed;
+  color: var(--trello-fg);
+}
 .grid-item.read-only {
   cursor: pointer;
   border-style: dashed;

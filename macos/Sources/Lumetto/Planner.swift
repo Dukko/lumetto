@@ -78,7 +78,9 @@ private struct ChunkReply: Decodable {
 private struct BookReply: Decodable {
     struct Made: Decodable { var id: String; var calendarId: String? }
     struct Link: Decodable { var eventKey: String? }
+    struct UpdatedCard: Decodable { var cardId: String; var due: String?; var previousDue: String? }
     var created: [Made]?
+    var updatedCards: [UpdatedCard]?
     var links: [Link]?
     var errors: [String]?
 }
@@ -425,63 +427,105 @@ final class PlanModel: ObservableObject {
         if store.isLocalMode {
             var createdEvents: [Event] = []
             var createdLinkKeys: [String] = []
+            var updatedCardRestores: [(cardId: String, previousDue: String?)] = []
             var errors: [String] = []
-            for (idx, block) in chosen.enumerated() {
-                let suffix = task != nil && chosen.count > 1 ? " (\(idx + 1)/\(chosen.count))" : ""
-                let title = String((block.title + suffix).prefix(200))
-                do {
-                    let ev = try await store.dataSource.createEvent(CalendarEventInput(
-                        account: calendar.account,
-                        calendarId: calendar.id,
-                        summary: title,
-                        start: block.start,
-                        end: block.end,
-                        allDay: false
-                    ))
-                    createdEvents.append(ev)
-                    let key = "event:\(ev.account ?? calendar.account):\(ev.id)"
-                    let isTrello: Bool
-                    let cardId: String
-                    let remId: String?
-                    let remTitle: String?
-                    if let task {
-                        switch task {
-                        case .card(let c):
-                            isTrello = true; cardId = c.id; remId = nil; remTitle = nil
-                        case .reminder(let r):
-                            isTrello = false; cardId = ""; remId = r.id; remTitle = r.title
+
+            if let task, case .card(let card) = task {
+                if let earliest = chosen.min(by: { $0.start < $1.start }) {
+                    let prevDue = store.allCards.first { $0.id == card.id }?.due ?? card.due
+                    do {
+                        try await store.dataSource.updateTrelloCard(id: card.id, fields: ["due": earliest.start.ISO8601Format()])
+                        updatedCardRestores.append((cardId: card.id, previousDue: prevDue))
+                    } catch {
+                        errors.append(error.localizedDescription)
+                    }
+                }
+            } else {
+                var trelloTargets: [String: Date] = [:]
+                var eventBlocks: [Proposal] = []
+                for block in chosen {
+                    if task == nil && block.source == "trello", let cardId = block.taskID, !cardId.isEmpty {
+                        if let existing = trelloTargets[cardId] {
+                            trelloTargets[cardId] = min(existing, block.start)
+                        } else {
+                            trelloTargets[cardId] = block.start
                         }
                     } else {
-                        isTrello = block.source == "trello"
-                        cardId = isTrello ? (block.taskID ?? "") : ""
-                        remId = isTrello ? nil : block.taskID
-                        remTitle = isTrello ? nil : block.title
+                        eventBlocks.append(block)
                     }
-                    store.dataSource.saveTimeblockLink(Timeblock(
-                        eventKey: key, cardId: cardId, cardName: isTrello ? block.title : nil,
-                        completed: false, reminderTitle: remTitle, source: isTrello ? "trello" : "reminder",
-                        reminderId: remId, eventId: ev.id, account: ev.account ?? calendar.account,
-                        calendarId: ev.calendarId, summary: title, start: ev.start, end: ev.end
-                    ))
-                    createdLinkKeys.append(key)
-                } catch {
-                    errors.append(error.localizedDescription)
+                }
+
+                for (cardId, start) in trelloTargets.sorted(by: { $0.value < $1.value }) {
+                    let prevDue = store.allCards.first { $0.id == cardId }?.due
+                    do {
+                        try await store.dataSource.updateTrelloCard(id: cardId, fields: ["due": start.ISO8601Format()])
+                        updatedCardRestores.append((cardId: cardId, previousDue: prevDue))
+                    } catch {
+                        errors.append(error.localizedDescription)
+                    }
+                }
+
+                for (idx, block) in eventBlocks.enumerated() {
+                    let suffix = task != nil && eventBlocks.count > 1 ? " (\(idx + 1)/\(eventBlocks.count))" : ""
+                    let title = String((block.title + suffix).prefix(200))
+                    do {
+                        let ev = try await store.dataSource.createEvent(CalendarEventInput(
+                            account: calendar.account,
+                            calendarId: calendar.id,
+                            summary: title,
+                            start: block.start,
+                            end: block.end,
+                            allDay: false
+                        ))
+                        createdEvents.append(ev)
+                        let key = "event:\(ev.account ?? calendar.account):\(ev.id)"
+                        let remId: String?
+                        let remTitle: String?
+                        if let task, case .reminder(let r) = task {
+                            remId = r.id; remTitle = r.title
+                        } else {
+                            remId = block.taskID; remTitle = block.title
+                        }
+                        store.dataSource.saveTimeblockLink(Timeblock(
+                            eventKey: key, cardId: "", cardName: nil,
+                            completed: false, reminderTitle: remTitle, source: "reminder",
+                            reminderId: remId, eventId: ev.id, account: ev.account ?? calendar.account,
+                            calendarId: ev.calendarId, summary: title, start: ev.start, end: ev.end
+                        ))
+                        createdLinkKeys.append(key)
+                    } catch {
+                        errors.append(error.localizedDescription)
+                    }
                 }
             }
-            guard !createdEvents.isEmpty else {
-                bookProblem = errors.first ?? "Nothing was booked."
+
+            guard !createdEvents.isEmpty || !updatedCardRestores.isEmpty else {
+                bookProblem = errors.first ?? "Nothing was scheduled."
                 return false
             }
             let undo: () async -> Void = {
+                for item in updatedCardRestores {
+                    let restore: Any = item.previousDue ?? NSNull()
+                    await store.write("PATCH", "/trello/cards/\(API.escape(item.cardId))", ["due": restore])
+                }
                 for k in createdLinkKeys { store.dataSource.deleteTimeblockLink(eventKey: k) }
                 for ev in createdEvents { await store.write("DELETE", store.eventPath(ev)) }
                 await store.refresh(force: true)
             }
-            let count = "\(createdEvents.count) block\(createdEvents.count == 1 ? "" : "s")"
+            var parts: [String] = []
+            if !updatedCardRestores.isEmpty {
+                let n = updatedCardRestores.count
+                parts.append("Scheduled \(n) Trello task\(n == 1 ? "" : "s")")
+            }
+            if !createdEvents.isEmpty {
+                let n = createdEvents.count
+                parts.append("\(parts.isEmpty ? "Booked" : "booked") \(n) block\(n == 1 ? "" : "s")")
+            }
+            let summaryMsg = parts.joined(separator: ", ")
             if let first = errors.first {
-                store.show("Booked \(count). \(errors.count) failed: \(first)", isError: true, undo: undo)
+                store.show("\(summaryMsg). \(errors.count) failed: \(first)", isError: true, undo: undo)
             } else {
-                store.show("Booked \(count)", undo: undo)
+                store.show(summaryMsg, undo: undo)
             }
             Task { await store.refresh(force: true) }
             return true
@@ -508,14 +552,19 @@ final class PlanModel: ObservableObject {
         do {
             let reply: BookReply = try await post(path, body)
             let made = reply.created ?? []
+            let updated = reply.updatedCards ?? []
             let errors = reply.errors ?? []
-            guard !made.isEmpty else {
+            guard !made.isEmpty || !updated.isEmpty else {
                 bookProblem = errors.first ?? "Nothing was booked."
                 return false
             }
             let keys = (reply.links ?? []).compactMap(\.eventKey)
             let account = calendar.account
             let undo: () async -> Void = {
+                for item in updated {
+                    let restore: Any = item.previousDue ?? NSNull()
+                    await store.write("PATCH", "/trello/cards/\(API.escape(item.cardId))", ["due": restore])
+                }
                 for key in keys {
                     do {
                         _ = try await API.send("DELETE", "/timeblocks/\(API.escape(key))", query: ["deleteEvent": "true"])
@@ -529,11 +578,20 @@ final class PlanModel: ObservableObject {
                 }
                 await store.refresh(force: true)
             }
-            let count = "\(made.count) block\(made.count == 1 ? "" : "s")"
+            var parts: [String] = []
+            if !updated.isEmpty {
+                let n = updated.count
+                parts.append("Scheduled \(n) Trello task\(n == 1 ? "" : "s")")
+            }
+            if !made.isEmpty {
+                let n = made.count
+                parts.append("\(parts.isEmpty ? "Booked" : "booked") \(n) block\(n == 1 ? "" : "s")")
+            }
+            let summaryMsg = parts.joined(separator: ", ")
             if let first = errors.first {
-                store.show("Booked \(count). \(errors.count) failed: \(first)", isError: true, undo: undo)
+                store.show("\(summaryMsg). \(errors.count) failed: \(first)", isError: true, undo: undo)
             } else {
-                store.show("Booked \(count)", undo: undo)
+                store.show(summaryMsg, undo: undo)
             }
             Task { await store.refresh(force: true) }
             return true
@@ -550,6 +608,9 @@ final class PlanModel: ObservableObject {
     }
 
     var bookLabel: String {
+        if case .card = task {
+            return booking ? "Scheduling…" : "Schedule on timeline"
+        }
         if booking { return "Booking…" }
         return picked.isEmpty ? "Book" : "Book \(picked.count) block\(picked.count == 1 ? "" : "s")"
     }
@@ -560,6 +621,16 @@ struct PlanSections: View {
     @ObservedObject var model: PlanModel
     @EnvironmentObject var store: Store
 
+    private var isTrelloOnly: Bool {
+        if case .card = model.task { return true }
+        return model.task == nil && model.sources == "trello"
+    }
+
+    private var includesTrello: Bool {
+        if case .card = model.task { return true }
+        return model.task == nil && model.sources != "reminders"
+    }
+
     var body: some View {
         Section {
             if let task = model.task {
@@ -567,7 +638,13 @@ struct PlanSections: View {
             } else {
                 dayOptions
             }
-            calendarPicker
+            if !isTrelloOnly {
+                calendarPicker
+            }
+        } footer: {
+            if includesTrello {
+                Text("Trello cards update their due time on the timeline without creating calendar events.")
+            }
         }
         suggestions
     }

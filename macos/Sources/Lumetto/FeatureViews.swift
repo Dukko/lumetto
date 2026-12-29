@@ -162,7 +162,7 @@ struct MirrorView: View {
     }
 }
 
-/// On a card: book a free slot for it.
+/// On a card: pick a free slot and set the card's due time on the timeline (no calendar event created).
 struct TimeblockSection: View {
     let card: Card
     @EnvironmentObject var store: Store
@@ -172,12 +172,12 @@ struct TimeblockSection: View {
     @StateObject private var booking = Box(false)
 
     var body: some View {
-        Section("Time-block") {
+        Section("Schedule on timeline") {
             Button("Find Free Slots", action: find)
             if let message = message.value { Text(message).foregroundStyle(.secondary) }
             ForEach(slots.value ?? []) { slot in
                 LabeledContent(slot.label) {
-                    Button("Book") {
+                    Button("Schedule") {
                         guard !booking.value else { return }
                         booking.value = true
                         Task {

@@ -214,3 +214,55 @@ public enum LampFocusWindow: Sendable {
         return "\(formatter(now)) – \(formatter(end))"
     }
 }
+
+/// Deduplicates dated Trello cards against calendar events that already represent them on the same day.
+public enum TrelloCalendarFilter: Sendable {
+    private static let chunkSuffixPattern = #"\s*\(\d+/\d+\)$"#
+
+    /// Trims, strips a trailing chunk suffix like `" (1/2)"`, collapses whitespace, and lowercases.
+    public static func normalizedTitle(_ raw: String?) -> String {
+        guard let raw else { return "" }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let stripped = trimmed.replacingOccurrences(of: chunkSuffixPattern, with: "", options: .regularExpression)
+        return stripped
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+            .lowercased()
+    }
+
+    /// True when a visible, non-declined event on the same calendar day already represents `card`.
+    public static func isRepresentedByEvent(
+        card: Card,
+        due: Date,
+        visibleEvents: [Event],
+        timeblocks: [Timeblock],
+        calendar: Calendar = .current
+    ) -> Bool {
+        let dayStart = calendar.startOfDay(for: due)
+        let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86400)
+        let linkedEventKeys = Set(
+            timeblocks
+                .filter { !$0.cardId.isEmpty && $0.cardId == card.id }
+                .map(\.eventKey)
+        )
+        let cardTitle = normalizedTitle(card.name)
+        let marker = "trello card \(card.id.lowercased())"
+
+        for event in visibleEvents {
+            if event.isDeclined || event.isHiddenPreview == true { continue }
+            guard let start = event.startDate, let end = event.endDate,
+                  start < dayEnd && end > dayStart else { continue }
+            let candidates = event.copies ?? [event]
+            for c in candidates {
+                let key = "event:\(c.account ?? "personal"):\(c.id)"
+                if linkedEventKeys.contains(key) { return true }
+                if let desc = c.description, desc.lowercased().contains(marker) { return true }
+            }
+            if !cardTitle.isEmpty && normalizedTitle(event.summary) == cardTitle {
+                return true
+            }
+        }
+        return false
+    }
+}

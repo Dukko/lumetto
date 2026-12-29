@@ -584,12 +584,30 @@ extension Store {
         }
     }
 
-    /// A card gets a block linked to it; a reminder gets a plain event with its name.
+    /// A Trello card updates its due time directly (no calendar event); a reminder gets a plain event.
     func book(_ opening: Opening, for task: TaskItem, on account: String, store: Store, close: @escaping () -> Void) {
         booking = true
         let start = opening.start.ISO8601Format(), end = opening.end.ISO8601Format()
         Task {
             defer { booking = false }
+            if case .card(let card) = task {
+                let path = "/trello/cards/\(API.escape(card.id))"
+                let oldDue: Any = card.due ?? NSNull()
+                let ok = await store.write(
+                    "PATCH",
+                    path,
+                    ["due": start],
+                    success: "Scheduled \(opening.start.formatted(.dateTime.weekday(.wide))) \(opening.start.clock)"
+                ) {
+                    await store.write("PATCH", path, ["due": oldDue])
+                }
+                if ok {
+                    close()
+                } else {
+                    problem = store.error ?? "Couldn’t update card due time."
+                }
+                return
+            }
             if store.isLocalMode {
                 let target = store.writableCalendars.first { $0.account == account } ?? store.writableCalendars.first
                 let targetAccount = target?.account ?? account
@@ -603,13 +621,6 @@ extension Store {
                         allDay: false
                     ))
                     let eventKey = "event:\(created.account ?? targetAccount):\(created.id)"
-                    if case .card(let card) = task {
-                        store.dataSource.saveTimeblockLink(Timeblock(
-                            eventKey: eventKey, cardId: card.id, cardName: task.title, completed: false,
-                            source: "trello", eventId: created.id, account: created.account ?? targetAccount,
-                            calendarId: created.calendarId, summary: task.title, start: created.start, end: created.end
-                        ))
-                    }
                     close()
                     store.show("Blocked \(opening.start.formatted(.dateTime.weekday(.wide))) \(opening.start.clock)") {
                         store.dataSource.deleteTimeblockLink(eventKey: eventKey)
@@ -623,28 +634,12 @@ extension Store {
                 return
             }
             do {
-                let path: String, body: [String: Any]
-                if case .card(let card) = task {
-                    path = "/timeblocks"
-                    body = ["cardId": card.id, "cardName": task.title, "account": account,
-                            "start": start, "end": end, "summary": task.title]
-                } else {
-                    path = "/calendar/events"
-                    body = ["account": account, "summary": task.title, "start": start, "end": end, "allDay": false]
-                }
+                let path = "/calendar/events"
+                let body: [String: Any] = ["account": account, "summary": task.title, "start": start, "end": end, "allDay": false]
                 let raw = try await API.send("POST", path, body: body)
                 let reply = try JSONSerialization.jsonObject(with: raw) as? [String: Any]
                 var undo: (() async -> Void)?
-                if let key = (reply?["link"] as? [String: Any])?["eventKey"] as? String {
-                    undo = {
-                        do {
-                            _ = try await API.send("DELETE", "/timeblocks/\(API.escape(key))", query: ["deleteEvent": "true"])
-                            await store.refresh()
-                        } catch {
-                            store.show(error.localizedDescription, isError: true)
-                        }
-                    }
-                } else if let id = reply?["id"] as? String {
+                if let id = reply?["id"] as? String {
                     let calendar = reply?["calendarId"] as? String ?? "primary"
                     undo = { await store.write("DELETE", "/calendar/events/\(account)/\(API.escape(calendar))/\(API.escape(id))") }
                 }

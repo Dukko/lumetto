@@ -174,7 +174,7 @@ struct MirrorSheet: View {
     }
 }
 
-/// On a card: book a free slot for it.
+/// On a card: pick a free slot and set the card's due time on the timeline (no calendar event created).
 struct TimeblockSection: View {
     let card: Card
     @EnvironmentObject var store: Store
@@ -198,12 +198,12 @@ struct TimeblockSection: View {
             }
             ForEach(slots) { slot in
                 LabeledContent(slot.label) {
-                    Button("Book") { run { if await store.book(slot, for: card) { dismiss() } } }
+                    Button("Schedule") { run { if await store.book(slot, for: card) { dismiss() } } }
                         .buttonStyle(.bordered)
                 }
             }
         } header: {
-            Text("Time-block")
+            Text("Schedule on timeline")
         } footer: {
             if let message { Text(message) }
         }

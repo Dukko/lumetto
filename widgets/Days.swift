@@ -113,7 +113,13 @@ struct ThreeDaysView: View {
         let cal = Calendar.current
         let days = (0..<3).map { cal.date(byAdding: .day, value: $0, to: cal.startOfDay(for: now))! }
         let tasks: [WidgetTask?] = days.enumerated().map { i, day in
-            i == 0 ? snap.due(at: now).first : snap.tasks.first { !$0.checked && cal.isDate($0.due, inSameDayAs: day) }
+            let eventTitles = Set(snap.events(on: day).map { TrelloCalendarFilter.normalizedTitle($0.title) }.filter { !$0.isEmpty })
+            let candidates = i == 0 ? snap.due(at: now) : snap.tasks.filter { !$0.checked && cal.isDate($0.due, inSameDayAs: day) }
+            return candidates.first { t in
+                guard t.card else { return true }
+                let norm = TrelloCalendarFilter.normalizedTitle(t.title)
+                return norm.isEmpty || !eventTitles.contains(norm)
+            }
         }
         let hasAnyTask = tasks.contains { $0 != nil }
 

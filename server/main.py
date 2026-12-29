@@ -1068,12 +1068,35 @@ async def plan_timeblocks_endpoint(payload: TimeblockPlanPayload) -> dict[str, A
 async def create_timeblocks_batch(payload: TimeblockBatchCreatePayload) -> dict[str, Any]:
     cfg = load_config()
     entitlements.require_pro_feature(cfg, "smart_scheduling")
+    if payload.cardId:
+        if not payload.chunks:
+            return {"created": [], "updatedCards": [], "links": [], "errors": ["No time slots provided."]}
+        first_start = min(payload.chunks, key=lambda ch: ch.start).start
+        prev_due: str | None = None
+        try:
+            tr_data = await sync_hub.get_trello(cfg)
+            for c in (tr_data.get("cards") or []):
+                if c.get("id") == payload.cardId:
+                    prev_due = c.get("due")
+                    break
+        except Exception:
+            pass
+        try:
+            await _trello(cfg).update_card(payload.cardId, due=first_start)
+        except TrelloError as exc:
+            return {"created": [], "updatedCards": [], "links": [], "errors": [str(exc)]}
+        sync_hub.invalidate("trello", action="card_scheduled")
+        return {
+            "created": [],
+            "updatedCards": [{"cardId": payload.cardId, "due": first_start, "previousDue": prev_due}],
+            "links": [],
+            "errors": [],
+        }
+
     account = payload.account if payload.account in ("work", "personal") else "work"
     base_title = payload.title.strip()
     total = len(payload.chunks)
     desc_parts = ["Lumetto auto-scheduled time-block"]
-    if payload.cardId:
-        desc_parts.append(f"linked to Trello card {payload.cardId}")
     if payload.reminderId:
         desc_parts.append(f"linked to reminder {payload.reminderId}")
     desc = " · ".join(desc_parts)
@@ -1098,24 +1121,15 @@ async def create_timeblocks_batch(payload: TimeblockBatchCreatePayload) -> dict[
                 calendar_id=payload.calendarId,
             )
             created.append(ev)
-            if payload.cardId or payload.reminderId:
+            if payload.reminderId:
                 ev_key = f"event:{account}:{ev['id']}"
-                if payload.cardId:
-                    link_data = {
-                        "source": "trello",
-                        "cardId": payload.cardId,
-                        "cardName": base_title,
-                        "reminderId": payload.reminderId or "",
-                        "reminderTitle": "",
-                    }
-                else:
-                    link_data = {
-                        "source": "reminder",
-                        "cardId": "",
-                        "cardName": "",
-                        "reminderId": payload.reminderId,
-                        "reminderTitle": base_title,
-                    }
+                link_data = {
+                    "source": "reminder",
+                    "cardId": "",
+                    "cardName": "",
+                    "reminderId": payload.reminderId,
+                    "reminderTitle": base_title,
+                }
                 link = timeblocks.save_link(
                     ev_key,
                     {
@@ -1135,7 +1149,7 @@ async def create_timeblocks_batch(payload: TimeblockBatchCreatePayload) -> dict[
 
     if created:
         sync_hub.invalidate("calendar", action="timeblocks_batch_created")
-    return {"created": created, "links": links, "errors": errors}
+    return {"created": created, "updatedCards": [], "links": links, "errors": errors}
 
 
 @app.post("/api/v1/timeblocks/organize-day", tags=["timeblocks"])
@@ -1302,15 +1316,45 @@ async def apply_organize_day_endpoint(payload: OrganizeDayApplyPayload) -> dict[
     entitlements.require_pro_feature(cfg, "smart_scheduling")
     account = payload.account if payload.account in ("work", "personal") else "work"
     created: list[dict[str, Any]] = []
+    updated_cards: list[dict[str, Any]] = []
     links: list[dict[str, Any]] = []
     errors: list[str] = []
 
+    previous_dues: dict[str, str | None] = {}
+    trello_targets: dict[str, str] = {}
+    reminder_blocks: list[tuple[int, Any]] = []
     for idx, blk in enumerate(payload.blocks):
+        if blk.source == "trello" and blk.taskId:
+            existing = trello_targets.get(blk.taskId)
+            if existing is None or blk.start < existing:
+                trello_targets[blk.taskId] = blk.start
+        else:
+            reminder_blocks.append((idx, blk))
+
+    if trello_targets:
+        try:
+            tr_data = await sync_hub.get_trello(cfg)
+            for c in (tr_data.get("cards") or []):
+                cid = c.get("id")
+                if cid:
+                    previous_dues[str(cid)] = c.get("due")
+        except Exception:
+            pass
+        for card_id, earliest_start in trello_targets.items():
+            try:
+                await _trello(cfg).update_card(card_id, due=earliest_start)
+                updated_cards.append({
+                    "cardId": card_id,
+                    "due": earliest_start,
+                    "previousDue": previous_dues.get(card_id),
+                })
+            except TrelloError as exc:
+                errors.append(f"trello card {card_id}: {exc}")
+
+    for idx, blk in reminder_blocks:
         title = blk.title.strip()
         desc = "Lumetto organized day block"
-        if blk.source == "trello" and blk.taskId:
-            desc += f" · linked to Trello card {blk.taskId}"
-        elif blk.source == "reminder" and blk.taskId:
+        if blk.source == "reminder" and blk.taskId:
             desc += f" · linked to reminder {blk.taskId}"
         try:
             ev = await gcal.create_event(
@@ -1327,28 +1371,7 @@ async def apply_organize_day_endpoint(payload: OrganizeDayApplyPayload) -> dict[
                 calendar_id=payload.calendarId,
             )
             created.append(ev)
-            if blk.source == "trello" and blk.taskId:
-                ev_key = f"event:{account}:{ev['id']}"
-                links.append(
-                    timeblocks.save_link(
-                        ev_key,
-                        {
-                            "source": "trello",
-                            "cardId": blk.taskId,
-                            "cardName": title,
-                            "reminderId": "",
-                            "reminderTitle": "",
-                            "eventId": ev["id"],
-                            "account": account,
-                            "calendarId": payload.calendarId,
-                            "summary": title,
-                            "start": ev.get("start") or blk.start,
-                            "end": ev.get("end") or blk.end,
-                            "completed": False,
-                        },
-                    )
-                )
-            elif blk.source == "reminder" and (blk.taskId or title):
+            if blk.source == "reminder" and (blk.taskId or title):
                 ev_key = f"event:{account}:{ev['id']}"
                 links.append(
                     timeblocks.save_link(
@@ -1372,9 +1395,11 @@ async def apply_organize_day_endpoint(payload: OrganizeDayApplyPayload) -> dict[
         except gcal.GoogleCalendarError as exc:
             errors.append(f"block {idx + 1}: {exc}")
 
+    if updated_cards:
+        sync_hub.invalidate("trello", action="organize_day_applied")
     if created:
         sync_hub.invalidate("calendar", action="organize_day_applied")
-    return {"created": created, "links": links, "errors": errors}
+    return {"created": created, "updatedCards": updated_cards, "links": links, "errors": errors}
 
 
 @app.post("/api/v1/timeblocks", status_code=201, tags=["timeblocks"])

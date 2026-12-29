@@ -41,17 +41,82 @@ func layout(_ events: [Event], _ reminders: [TaskItem], on day: Date) -> [Block]
     return blocks
 }
 
-/// Reminders and Trello cards due on each day, as the Mac calendar shows them.
+/// Reminders and deduplicated Trello cards due on each day, as the Mac calendar shows them.
 @MainActor func tasksByDay(_ store: Store) -> [Date: [TaskItem]] {
     var tasks: [TaskItem] = []
     if !store.hidden.contains(.reminders) { tasks += store.reminders.map(TaskItem.reminder) }
-    if !store.hidden.contains(.trello) { tasks += store.cards.map(TaskItem.card) }
+    if !store.hidden.contains(.trello) {
+        let visibleEvents = store.events
+        let timeblocks = store.data.timeblocks ?? []
+        tasks += store.cards.filter { c in
+            guard let due = DateParser.parse(c.due) else { return false }
+            return !TrelloCalendarFilter.isRepresentedByEvent(
+                card: c,
+                due: due,
+                visibleEvents: visibleEvents,
+                timeblocks: timeblocks
+            )
+        }.map(TaskItem.card)
+    }
     var days: [Date: [TaskItem]] = [:]
     for task in tasks {
         guard let due = task.due, store.showDone || !task.done else { continue }
         days[Calendar.current.startOfDay(for: due), default: []].append(task)
     }
     return days
+}
+
+private struct DayTaskCluster: Identifiable {
+    let id: String
+    let day: Date
+    let startMinutes: Int
+    let tasks: [TaskItem]
+}
+
+private struct DayGridBlock: Identifiable {
+    enum Item { case event(Event), tasks([TaskItem]) }
+    let id: String
+    let item: Item
+    let start: Int, end: Int
+    var column = 0, columns = 1
+}
+
+/// Clusters tasks in the same 30-minute bucket into one stacked block on DayGrid.
+private func dayGridLayout(_ events: [Event], _ tasks: [TaskItem], on day: Date) -> [DayGridBlock] {
+    let cal = Calendar.current
+    let next = cal.date(byAdding: .day, value: 1, to: day)!
+    func clock(_ date: Date) -> Int {
+        cal.component(.hour, from: date) * 60 + cal.component(.minute, from: date)
+    }
+    var blocks: [DayGridBlock] = events.compactMap { e in
+        guard let s = e.startDate, let f = e.endDate, s < next, f > day else { return nil }
+        let from = s < day ? 0 : clock(s), to = f >= next ? 24 * 60 : clock(f)
+        return DayGridBlock(id: "ev:\(e.key)", item: .event(e), start: from, end: max(to, from + 20))
+    }
+    var grouped: [Int: [(Int, TaskItem)]] = [:]
+    for task in tasks {
+        guard let due = task.due else { continue }
+        let at = min(clock(due), 24 * 60 - 30)
+        grouped[at / 30, default: []].append((at, task))
+    }
+    for bucket in grouped.keys.sorted() {
+        let sorted = grouped[bucket]!.sorted { ($0.0, $0.1.done ? 1 : 0, $0.1.title) < ($1.0, $1.1.done ? 1 : 0, $1.1.title) }
+        let start = sorted.first!.0
+        let items = sorted.map(\.1)
+        let duration: Int = items.count == 1 ? 30 : (items.count == 2 ? 52 : (items.count == 3 ? 74 : 96))
+        blocks.append(DayGridBlock(
+            id: "tk:\(day.timeIntervalSince1970):\(bucket):\(items.map(\.id).joined(separator: ","))",
+            item: .tasks(items),
+            start: start,
+            end: min(24 * 60, start + max(duration, 30))
+        ))
+    }
+    blocks.sort { ($0.start, $0.end) < ($1.start, $1.end) }
+    for (i, place) in sideBySide(blocks.map { ($0.start, $0.end) }).enumerated() {
+        blocks[i].column = place.column
+        blocks[i].columns = place.columns
+    }
+    return blocks
 }
 
 struct DayGrid: View {
@@ -63,6 +128,7 @@ struct DayGrid: View {
     @AppStorage("allDayOpen") private var allDayOpen = false
     @AppStorage("dayHourHeight") private var storedHourHeight: Double = 56
     @State private var overdueOpen = false
+    @State private var expandedSlot: DayTaskCluster?
     @State private var pinchScale: CGFloat = 1
     @Environment(\.openURL) private var openURL
 
@@ -84,12 +150,12 @@ struct DayGrid: View {
         }
         let allDay = events.filter { $0.allDay == true }
         let timed = events.filter { $0.allDay != true }
-        // Reminders with a time sit on the grid. All-day ones and Trello cards sit above it.
+        // Timed reminders and dated Trello cards sit on the grid; all-day reminders sit above it.
         let tasks = tasksByDay(store)[day] ?? []
-        let onGrid = { (task: TaskItem) in if case .reminder = task { return !task.allDay }; return false }
+        let onGrid = { (task: TaskItem) in !task.allDay }
         let above = tasks.filter { !onGrid($0) }
         // Widen the chosen hours rather than hide an event.
-        let blocks = layout(timed, tasks.filter(onGrid), on: day)
+        let blocks = dayGridLayout(timed, tasks.filter(onGrid), on: day)
         let first = min(firstHour, blocks.map { $0.start / 60 }.min() ?? firstHour)
         let last = max(lastHour, first + 1, blocks.map { ($0.end + 59) / 60 }.max() ?? lastHour)
 
@@ -144,7 +210,7 @@ struct DayGrid: View {
                             ForEach(blocks) { block in
                                 let w = width / CGFloat(block.columns)
                                 let h = CGFloat(block.end - block.start) / 60 * hourHeight - 2
-                                tile(block, height: h)
+                                tile(block, day: day, height: h)
                                     .frame(width: w - 3, height: max(28, h), alignment: .topLeading)
                                     .offset(x: gutter + w * CGFloat(block.column),
                                             y: CGFloat(block.start - first * 60) / 60 * hourHeight)
@@ -201,6 +267,24 @@ struct DayGrid: View {
                 }
         )
         .sidewaysSwipe { mobile.step(days: $0) }
+        .sheet(item: $expandedSlot) { cluster in
+            NavigationStack {
+                List {
+                    ForEach(cluster.tasks) { task in
+                        TaskCell(task: task)
+                    }
+                }
+                .canvasBackground()
+                .navigationTitle("\(cluster.day.formatted(.dateTime.weekday(.abbreviated).day())) · \(Calendar.current.date(bySettingHour: cluster.startMinutes / 60, minute: cluster.startMinutes % 60, second: 0, of: cluster.day)!.clock)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { expandedSlot = nil }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
     }
 
     private func count(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
@@ -338,18 +422,91 @@ struct DayGrid: View {
         .foregroundStyle(Color.parchment)
     }
 
-    @ViewBuilder private func tile(_ block: Block, height: CGFloat) -> some View {
+    @ViewBuilder private func tile(_ block: DayGridBlock, day: Date, height: CGFloat) -> some View {
         switch block.item {
         case .event(let event): tile(event, height: height)
-        case .task(let task):
-            let lampDim = store.lampFocus && !LampFocusWindow.contains(taskDue: task.due, allDay: task.allDay, done: task.done)
-            chip(task)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 4)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background(task.tint.opacity(0.18), in: .rect(cornerRadius: 7))
+        case .tasks(let tasks):
+            if tasks.count == 1, let task = tasks.first {
+                let isCard: Bool = { if case .card = task { return true }; return false }()
+                let lampDim = store.lampFocus && !LampFocusWindow.contains(taskDue: task.due, allDay: task.allDay, done: task.done)
+                chip(task)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .background(task.tint.opacity(0.18), in: .rect(cornerRadius: 7))
+                    .overlay {
+                        if isCard {
+                            RoundedRectangle(cornerRadius: 7)
+                                .strokeBorder(task.tint.opacity(0.5), style: StrokeStyle(lineWidth: 0.75, dash: [4, 2]))
+                        }
+                    }
+                    .clipped()
+                    .opacity(lampDim ? 0.36 : 1)
+                    .contextMenu {
+                        Button(task.checked ? "Reopen" : "Mark complete", systemImage: task.checked ? "arrow.uturn.backward" : "checkmark") {
+                            Task { await mobile.toggle(task) }
+                        }
+                        if store.canReschedule(task) {
+                            Button("Due today", systemImage: "sun.max") { move(task, 0) }
+                            Button("Due tomorrow", systemImage: "sunrise") { move(task, 1) }
+                            Button("Due next week", systemImage: "calendar") { move(task, 7) }
+                        }
+                    }
+            } else {
+                let primaryTint = tasks.first?.tint ?? .reminder
+                let hasCard = tasks.contains { if case .card = $0 { return true }; return false }
+                let capacity = max(2, Int((height - 6) / 22))
+                let maxVisible = tasks.count <= capacity ? tasks.count : max(1, capacity - 1)
+                let shown = Array(tasks.prefix(maxVisible))
+                let overflow = tasks.count - shown.count
+                let allLit = tasks.contains { LampFocusWindow.contains(taskDue: $0.due, allDay: $0.allDay, done: $0.done) }
+                let lampDim = store.lampFocus && !allLit
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(shown) { task in
+                        chip(task)
+                            .font(.caption.weight(.semibold))
+                            .frame(height: 22)
+                            .contextMenu {
+                                Button(task.checked ? "Reopen" : "Mark complete", systemImage: task.checked ? "arrow.uturn.backward" : "checkmark") {
+                                    Task { await mobile.toggle(task) }
+                                }
+                                if store.canReschedule(task) {
+                                    Button("Due today", systemImage: "sun.max") { move(task, 0) }
+                                    Button("Due tomorrow", systemImage: "sunrise") { move(task, 1) }
+                                    Button("Due next week", systemImage: "calendar") { move(task, 7) }
+                                }
+                            }
+                    }
+                    if overflow > 0 {
+                        Button {
+                            expandedSlot = DayTaskCluster(
+                                id: "\(day.timeIntervalSince1970)-\(block.start)",
+                                day: day,
+                                startMinutes: block.start,
+                                tasks: tasks
+                            )
+                        } label: {
+                            Text("+\(overflow) more")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(Color.brass)
+                                .padding(.leading, 8)
+                                .frame(maxWidth: .infinity, height: 18, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 4).padding(.vertical, 3)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(primaryTint.opacity(0.18), in: .rect(cornerRadius: 7))
+                .overlay {
+                    if hasCard {
+                        RoundedRectangle(cornerRadius: 7)
+                            .strokeBorder(primaryTint.opacity(0.5), style: StrokeStyle(lineWidth: 0.75, dash: [4, 2]))
+                    }
+                }
                 .clipped()
                 .opacity(lampDim ? 0.36 : 1)
+            }
         }
     }
 

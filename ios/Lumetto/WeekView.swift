@@ -1111,10 +1111,7 @@ struct WeekView: View {
             guard let s = $0.startDate, let e = $0.endDate else { return false }
             return s < next && e > day
         }
-        let onGrid = { (task: TaskItem) -> Bool in
-            if case .reminder = task { return !task.allDay }
-            return false
-        }
+        let onGrid = { (task: TaskItem) -> Bool in !task.allDay }
         let timedEvents = events.filter { $0.allDay != true }
         let timedTasks = tasks.filter(onGrid)
         return Column(

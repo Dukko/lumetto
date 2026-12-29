@@ -289,20 +289,13 @@ extension Store {
         return Array((found.slots ?? []).prefix(4))
     }
 
-    /// Creates a calendar event linked to the card.
+    /// Updates the card's due time on the timeline without creating a calendar event.
     func book(_ slot: FreeSlot, for card: Card) async -> Bool {
-        let name = card.name ?? "Time block"
-        let target = writableCalendars.first
-        var body: [String: Any] = [
-            "cardId": card.id,
-            "cardName": name,
-            "account": target?.account ?? "work",
-            "start": slot.start,
-            "end": slot.end,
-            "summary": name,
-        ]
-        if let cid = target?.id { body["calendarId"] = cid }
-        return await write("POST", "/timeblocks", body, success: "Booked \(slot.label)")
+        let path = "/trello/cards/\(API.escape(card.id))"
+        let old: Any = card.due ?? NSNull()
+        return await write("PATCH", path, ["due": slot.start], success: "Scheduled “\(card.name ?? "card")” · \(slot.label)") {
+            await self.write("PATCH", path, ["due": old])
+        }
     }
 
     // MARK: Busy mirroring

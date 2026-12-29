@@ -100,6 +100,7 @@ struct FindTimeView: View {
     @StateObject private var model = FindTimeModel()
 
     var body: some View {
+        let isCard: Bool = { if case .card = task { return true }; return false }()
         SheetShell(title: "Find a time for “\(task.title)”") {
             Picker("Length", selection: $minutes) {
                 Text("30 min").tag(30)
@@ -107,9 +108,11 @@ struct FindTimeView: View {
                 Text("2 hours").tag(120)
             }
             .pickerStyle(.segmented)
-            Picker("Calendar", selection: $account) {
-                Text("Work").tag("work")
-                Text("Personal").tag("personal")
+            if !isCard {
+                Picker("Calendar", selection: $account) {
+                    Text("Work").tag("work")
+                    Text("Personal").tag("personal")
+                }
             }
             Toggle("Evenings and weekends", isOn: $anyTime)
             if let problem = model.problem {
@@ -131,7 +134,7 @@ struct FindTimeView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint("Blocks this time on your calendar")
+                        .accessibilityHint(isCard ? "Sets this card's due time on your timeline" : "Blocks this time on your calendar")
                     }
                 }
             }

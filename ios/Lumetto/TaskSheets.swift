@@ -323,6 +323,7 @@ struct FindTimeSheet: View {
     @StateObject private var model = FindTimeModel()
 
     var body: some View {
+        let isCard: Bool = { if case .card = task { return true }; return false }()
         NavigationStack {
             List {
                 Section {
@@ -332,14 +333,16 @@ struct FindTimeSheet: View {
                         Text("2 hours").tag(120)
                     }
                     .pickerStyle(.segmented)
-                    Picker("Calendar", selection: $account) {
-                        if store.isLocalMode && !store.accountGroups.isEmpty {
-                            ForEach(store.accountGroups) { group in
-                                Text(group.title).tag(group.slug)
+                    if !isCard {
+                        Picker("Calendar", selection: $account) {
+                            if store.isLocalMode && !store.accountGroups.isEmpty {
+                                ForEach(store.accountGroups) { group in
+                                    Text(group.title).tag(group.slug)
+                                }
+                            } else {
+                                Text("Work").tag("work")
+                                Text("Personal").tag("personal")
                             }
-                        } else {
-                            Text("Work").tag("work")
-                            Text("Personal").tag("personal")
                         }
                     }
                     Toggle("Evenings and weekends", isOn: $anyTime)
@@ -359,7 +362,7 @@ struct FindTimeSheet: View {
                                 }
                             }
                             .tint(.parchment)
-                            .accessibilityHint("Blocks this time on your calendar")
+                            .accessibilityHint(isCard ? "Sets this card's due time on your timeline" : "Blocks this time on your calendar")
                         }
                     }
                     .listRowBackground(Color.surface)
