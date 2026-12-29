@@ -117,7 +117,7 @@ struct EventSheet: View {
                     }
                 }
             }
-            .navigationTitle(editing ? "Edit" : "")
+            .navigationTitle(editing ? "Edit" : "Event")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -213,6 +213,11 @@ struct EventSheet: View {
             NotesSection(itemKey: "event:\(event.account ?? "personal"):\(event.id)", title: event.summary ?? "", date: event.startDate,
                          account: event.account ?? "personal")
                 .id(event.key)
+        }
+        if !event.isReadOnly {
+            Section {
+                Button("Delete event", systemImage: "trash", role: .destructive) { confirmDelete = true }
+            }
         }
     }
 

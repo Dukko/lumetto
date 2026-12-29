@@ -458,4 +458,13 @@ final class CarPlayCoreTests: XCTestCase {
         let mutedFallback: Set<String> = ["cal:personal:primary"]
         XCTAssertFalse(fallback.isAlertAllowed(mutedCalendarKeys: mutedFallback))
     }
+
+    func testCaptureItemRequestIncludesCalendarIDWhenSet() {
+        var item = CaptureItem(kind: .event, title: "Planning", start: now, account: "icloud")
+        XCTAssertNil(item.request.body["calendarId"])
+        item.calendarID = "cal-123"
+        XCTAssertEqual(item.request.body["calendarId"] as? String, "cal-123")
+        item.calendarID = ""
+        XCTAssertNil(item.request.body["calendarId"])
+    }
 }

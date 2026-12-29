@@ -135,9 +135,38 @@ private struct ReviewRow: View {
             switch item.kind {
             case .event:
                 if !item.allDay { Stepper("\(item.minutes) min", value: $item.minutes, in: 15...720, step: 15) }
-                Picker("Account", selection: $item.account) {
-                    Text("Work").tag("work")
-                    Text("Personal").tag("personal")
+                if store.isLocalMode && !store.writableCalendars.isEmpty {
+                    Picker("Calendar", selection: Binding(
+                        get: { item.calendarID ?? store.writableCalendars.first?.id ?? "" },
+                        set: { id in
+                            item.calendarID = id
+                            if let cal = store.writableCalendars.first(where: { $0.id == id }) {
+                                item.account = cal.account
+                            }
+                        }
+                    )) {
+                        ForEach(store.writableCalendars) { cal in
+                            Text("\(cal.name) (\(cal.sourceTitle ?? cal.account.capitalized))").tag(cal.id)
+                        }
+                    }
+                    .onAppear {
+                        if item.calendarID == nil || item.calendarID?.isEmpty == true {
+                            let match = store.writableCalendars.first(where: { $0.account == item.account })
+                                ?? store.writableCalendars.first
+                            if let match {
+                                item.calendarID = match.id
+                                item.account = match.account
+                            }
+                        }
+                    }
+                } else {
+                    Picker("Account", selection: $item.account) {
+                        Text("Work").tag("work")
+                        Text("Personal").tag("personal")
+                        if !store.iCloudTargets.isEmpty || item.account == ICloudCalendars.account {
+                            Text("iCloud").tag(ICloudCalendars.account)
+                        }
+                    }
                 }
             case .reminder:
                 Picker("List", selection: $item.listID) {

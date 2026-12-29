@@ -14,6 +14,7 @@ public struct CaptureItem: Identifiable, Equatable {
     public var hasDate = true
     public var allDay = false
     public var account = "personal"
+    public var calendarID: String? = nil
     public var listID: String?
     public var notes = ""
 
@@ -23,6 +24,7 @@ public struct CaptureItem: Identifiable, Equatable {
         switch kind {
         case .event:
             var body: [String: Any] = ["summary": title, "account": account, "allDay": allDay, "eventType": "default"]
+            if let calendarID, !calendarID.isEmpty { body["calendarId"] = calendarID }
             if allDay {
                 body["start"] = DateParser.day.string(from: start)
                 body["end"] = DateParser.day.string(from: cal.date(byAdding: .day, value: 1, to: start)!)

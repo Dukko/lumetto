@@ -181,6 +181,28 @@ private struct EventCopies: View {
     }
 }
 
+/// Guards macOS sheets against silently discarding unsaved edits on Close/Cancel/Esc.
+private struct MacEditGuard: ViewModifier {
+    let dirty: Bool
+    @Binding var asking: Bool
+    let discard: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .interactiveDismissDisabled(dirty)
+            .confirmationDialog("Discard your changes?", isPresented: $asking, titleVisibility: .visible) {
+                Button("Discard Changes", role: .destructive, action: discard)
+                Button("Keep Editing", role: .cancel) {}
+            }
+    }
+}
+
+private extension View {
+    func guardsMacEdits(_ dirty: Bool, asking: Binding<Bool>, discard: @escaping () -> Void) -> some View {
+        modifier(MacEditGuard(dirty: dirty, asking: asking, discard: discard))
+    }
+}
+
 private struct EventEditor: View {
     let event: Event
     /// The event as drawn on the calendar, with its copies.
@@ -190,12 +212,36 @@ private struct EventEditor: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var draft: Box<EventDraft>
     @StateObject private var confirmDelete = Box(false)
+    @StateObject private var confirmDiscard = Box(false)
 
     init(event: Event, shown: Event, index: Binding<Int>) {
         self.event = event
         self.shown = shown
         _index = index
         _draft = StateObject(wrappedValue: Box(EventDraft(event)))
+    }
+
+    private var dirty: Bool {
+        !event.isReadOnly && !NSDictionary(dictionary: draft.value.body(ooo: event.isOOO))
+            .isEqual(to: EventDraft(event).body(ooo: event.isOOO))
+    }
+
+    private var titleEmpty: Bool {
+        draft.value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func nudge(_ label: String, start: Int, end: Int) -> some View {
+        Button(label) {
+            let cal = Calendar.current
+            if let nextStart = cal.date(byAdding: .minute, value: start, to: draft.value.start),
+               let nextEnd = cal.date(byAdding: .minute, value: end, to: draft.value.end),
+               nextEnd > nextStart {
+                draft.value.start = nextStart
+                draft.value.end = nextEnd
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
     }
 
     var body: some View {
@@ -219,6 +265,16 @@ private struct EventEditor: View {
             if let calendar = event.calendarName { LabeledContent("Calendar", value: calendar) }
             if event.isReadOnly { Text("Read-only: this event can't be edited or deleted here.").foregroundStyle(.secondary) }
             EventFields(draft: $draft.value, ooo: event.isOOO, isNew: false).disabled(event.isReadOnly)
+            if !event.isReadOnly && !draft.value.allDay {
+                LabeledContent("Adjust") {
+                    HStack(spacing: 6) {
+                        nudge("−15m", start: -15, end: -15)
+                        nudge("+15m", start: 15, end: 15)
+                        nudge("+1h", start: 60, end: 60)
+                        nudge("+1d", start: 1440, end: 1440)
+                    }
+                }
+            }
             IconRow(title: draft.value.title)
             if !event.isOOO {
                 // Leaves the sheet, so not while there are edits to lose.
@@ -232,8 +288,7 @@ private struct EventEditor: View {
                         ProBadge(feature: .aiAssistant)
                     }
                 }
-                .disabled(!NSDictionary(dictionary: draft.value.body(ooo: false))
-                    .isEqual(to: EventDraft(event).body(ooo: false)))
+                .disabled(dirty)
                 ObsidianSection(target: PinTarget(itemKey: "event:\(event.account ?? "personal"):\(event.id)", label: event.summary ?? "Event"),
                                 title: event.summary ?? "", date: event.start ?? "", account: event.account ?? "work", isEvent: true)
             }
@@ -244,14 +299,16 @@ private struct EventEditor: View {
             }
             .fixedSize()
             Spacer()
-            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Close") { if dirty { confirmDiscard.value = true } else { dismiss() } }.keyboardShortcut(.cancelAction)
             if !event.isReadOnly {
                 Button("Save Changes") {
                     Task { if await store.write("PATCH", store.eventPath(event), draft.value.body(ooo: event.isOOO), success: "Event updated") { dismiss() } }
                 }
                 .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                .disabled(!dirty || titleEmpty)
             }
         }
+        .guardsMacEdits(dirty, asking: $confirmDiscard.value) { dismiss() }
         .confirmationDialog("Delete “\(event.summary ?? "event")”?", isPresented: $confirmDelete.value) {
             Button("Delete", role: .destructive) {
                 Task { if await store.write("DELETE", store.eventPath(event), success: "Event deleted") { dismiss() } }
@@ -273,6 +330,20 @@ private struct ReminderDetail: View {
     @StateObject private var notes: Box<String>
     @StateObject private var completed: Box<Bool>
     @StateObject private var confirmDelete = Box(false)
+    @StateObject private var confirmDiscard = Box(false)
+
+    private var dirty: Bool {
+        store.usingEventKit && !EventKitReminders.Changes.from(
+            reminder,
+            title: title.value,
+            listId: listID.value.isEmpty ? nil : listID.value,
+            due: hasDue.value ? due.value : nil,
+            allDay: allDay.value,
+            notes: notes.value,
+            completed: completed.value,
+            recurrence: hasDue.value ? recurrence.value : nil
+        ).isEmpty
+    }
 
     init(reminder: Reminder) {
         self.reminder = reminder
@@ -313,7 +384,7 @@ private struct ReminderDetail: View {
             } actions: {
                 Button("Delete", role: .destructive) { confirmDelete.value = true }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { if dirty { confirmDiscard.value = true } else { dismiss() } }.keyboardShortcut(.cancelAction)
                 Button("Save Changes") {
                     Task {
                         let ok = await store.updateReminder(
@@ -331,8 +402,9 @@ private struct ReminderDetail: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(title.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!dirty || title.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            .guardsMacEdits(dirty, asking: $confirmDiscard.value) { dismiss() }
             .confirmationDialog(
                 reminder.recurrence != nil
                     ? "Delete recurring reminder “\(reminder.title ?? "reminder")”?"
@@ -389,6 +461,18 @@ private struct CardEditor: View {
     @StateObject private var complete: Box<Bool>
     @StateObject private var desc: Box<String>
     @StateObject private var confirmArchive = Box(false)
+    @StateObject private var confirmDiscard = Box(false)
+
+    private var dirty: Bool {
+        let oldDue = DateParser.parse(card.due)
+        let dueChanged = (hasDue.value != (oldDue != nil)) || (hasDue.value && due.value != oldDue)
+        let doneChanged = (hasDue.value && complete.value) != (card.dueComplete == true)
+        return name.value != (card.name ?? "")
+            || listID.value != (card.listId ?? "")
+            || desc.value != (card.desc ?? "")
+            || dueChanged
+            || doneChanged
+    }
 
     init(card: Card) {
         self.card = card
@@ -441,9 +525,11 @@ private struct CardEditor: View {
             Button("Archive", role: .destructive) { confirmArchive.value = true }
             if let url = card.shortUrl.flatMap(URL.init(string:)) { Link("Open in Trello", destination: url) }
             Spacer()
-            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Cancel") { if dirty { confirmDiscard.value = true } else { dismiss() } }.keyboardShortcut(.cancelAction)
             Button("Save", action: save).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                .disabled(!dirty || name.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
+        .guardsMacEdits(dirty, asking: $confirmDiscard.value) { dismiss() }
         .confirmationDialog("Archive this card?", isPresented: $confirmArchive.value) {
             Button("Archive", role: .destructive) {
                 Task { if await store.write("PATCH", path, ["closed": true], success: "Card archived") { dismiss() } }
@@ -474,6 +560,15 @@ private struct CaptureView: View {
     @StateObject private var model: CaptureModel
     /// The first field, so typing can start as soon as the sheet opens.
     @SwiftUI.FocusState private var typing: Bool
+    @StateObject private var confirmDiscard = Box(false)
+
+    private var dirty: Bool {
+        !model.review.isEmpty
+            || !model.line.isEmpty
+            || !model.draft.title.isEmpty
+            || !model.draft.location.isEmpty
+            || !model.draft.notes.isEmpty
+    }
 
     init(kind: CaptureKind, title: String, start: Date?) {
         var d = EventDraft()
@@ -549,10 +644,11 @@ private struct CaptureView: View {
             }
         } actions: {
             Spacer()
-            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Cancel") { if dirty { confirmDiscard.value = true } else { dismiss() } }.keyboardShortcut(.cancelAction)
             Button(model.saveLabel) { model.save(store) { dismiss() } }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                 .disabled(!model.ready)
         }
+        .guardsMacEdits(dirty, asking: $confirmDiscard.value) { dismiss() }
         .defaultFocus($typing, true)
         .task { typing = true }
         .onDisappear { CaptureDefaults.end = nil }
@@ -587,9 +683,38 @@ private struct ReviewRow: View {
             switch item.kind {
             case .event:
                 if !item.allDay { Stepper("\(item.minutes) min", value: $item.minutes, in: 15...720, step: 15) }
-                Picker("Account", selection: $item.account) {
-                    Text("Work").tag("work")
-                    Text("Personal").tag("personal")
+                if store.isLocalMode && !store.writableCalendars.isEmpty {
+                    Picker("Calendar", selection: Binding(
+                        get: { item.calendarID ?? store.writableCalendars.first?.id ?? "" },
+                        set: { id in
+                            item.calendarID = id
+                            if let cal = store.writableCalendars.first(where: { $0.id == id }) {
+                                item.account = cal.account
+                            }
+                        }
+                    )) {
+                        ForEach(store.writableCalendars) { cal in
+                            Text("\(cal.name) (\(cal.sourceTitle ?? cal.account.capitalized))").tag(cal.id)
+                        }
+                    }
+                    .onAppear {
+                        if item.calendarID == nil || item.calendarID?.isEmpty == true {
+                            let match = store.writableCalendars.first(where: { $0.account == item.account })
+                                ?? store.writableCalendars.first
+                            if let match {
+                                item.calendarID = match.id
+                                item.account = match.account
+                            }
+                        }
+                    }
+                } else {
+                    Picker("Account", selection: $item.account) {
+                        Text("Work").tag("work")
+                        Text("Personal").tag("personal")
+                        if !store.iCloudTargets.isEmpty || item.account == ICloudCalendars.account {
+                            Text("iCloud").tag(ICloudCalendars.account)
+                        }
+                    }
                 }
             case .reminder:
                 Picker("List", selection: $item.listID) {
