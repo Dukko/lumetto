@@ -68,9 +68,24 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 16
+    public static let currentBuild: Int = 17
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.0-b17",
+            displayVersion: "1.0 (17)",
+            build: 17,
+            tag: "v1.0-b17",
+            date: "2026-12-29",
+            headline: nil,
+            subtitle: nil,
+            highlights: [],
+            added: [],
+            fixed: [
+                "Use valid frame height parameters for DayGrid task overflow button",
+            ],
+            changed: []
+        ),
         ReleaseEntry(
             id: "v1.0-b16",
             displayVersion: "1.0 (16)",
