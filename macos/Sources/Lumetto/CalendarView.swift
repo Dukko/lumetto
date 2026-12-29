@@ -324,6 +324,20 @@ struct CalendarView: View {
             .font(.callout).padding(.horizontal, 12).padding(.vertical, 6)
             .background(Color.brass.opacity(0.12))
         }
+        if !store.showSidebar && store.hiddenCalendarCount > 0 {
+            let count = store.hiddenCalendarCount
+            HStack(spacing: 8) {
+                Label("\(count) calendar\(count == 1 ? "" : "s") hidden", systemImage: "eye.slash")
+                    .foregroundStyle(Color.muted)
+                Spacer()
+                Button("Show Sidebar") { store.showSidebar = true }
+                    .buttonStyle(.link)
+            }
+            .font(.caption)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .background(Color.surface)
+        }
         let problem = store.data.errors?["calendar"]
         let sources = store.data.calendar?.sources.map { Array($0.values) } ?? []
         if let message = store.error ?? problem.map({ "Calendar sync issue: \($0)" })
@@ -335,6 +349,20 @@ struct CalendarView: View {
             }
             .font(.callout).padding(.horizontal, 12).padding(.vertical, 6)
             .background(Color.brass.opacity(0.12))
+        }
+        if !store.showSidebar && store.hiddenCalendarCount > 0 {
+            let count = store.hiddenCalendarCount
+            HStack(spacing: 8) {
+                Label("\(count) calendar\(count == 1 ? "" : "s") hidden", systemImage: "eye.slash")
+                    .foregroundStyle(Color.muted)
+                Spacer()
+                Button("Show Sidebar") { store.showSidebar = true }
+                    .buttonStyle(.link)
+            }
+            .font(.caption)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .background(Color.surface)
         }
     }
 
@@ -461,20 +489,20 @@ struct CalendarView: View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: from ? 0 : 5, bottomLeadingRadius: from ? 0 : 5,
                                            bottomTrailingRadius: on ? 0 : 5, topTrailingRadius: on ? 0 : 5)
         return Button { store.editor = .event(event) } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 if event.isOOO { Text("OOO").font(.caption2.bold()).fixedSize() }
                 if event.copies != nil { ColorTabs(event: event) }
+                else if !event.isOOO { Circle().fill(event.tint).frame(width: 6, height: 6) }
                 if event.isHiddenPreview == true { Image(systemName: "eye.slash") }
                 GlyphTitle(title: event.summary ?? "").lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.leading, skip + (from ? 6 : 9)).padding(.trailing, past + 6)
+            .padding(.leading, skip + (from ? 6 : 8)).padding(.trailing, past + 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(event.blockTint.opacity(0.16))
-            .overlay(alignment: .leading) { if !from && event.copies == nil { event.tint.frame(width: 3) } }
             .overlay { if event.isOOO { Hatching() } }
             .clipShape(shape)
-            .overlay(shape.strokeBorder(event.blockTint.opacity(0.4)))
+            .overlay(shape.strokeBorder(event.blockTint.opacity(0.45), lineWidth: 0.75))
             .foregroundStyle(Color.parchment)
             .opacity(event.isHiddenPreview == true ? 0.45 : 1)
         }
@@ -512,6 +540,19 @@ struct CalendarView: View {
             .onChange(of: openHour) { _, newValue in
                 withAnimation(.snappy) {
                     proxy.scrollTo(OpenHour.scrollHour(newValue, first: firstHour, last: lastHour), anchor: .top)
+                }
+            }
+            .overlay(alignment: .top) {
+                if !store.hasLoadedOnce && store.data.calendar == nil {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading schedule…").font(.caption).foregroundStyle(Color.muted)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Color.surface.opacity(0.94), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.hairline, lineWidth: 0.75))
+                    .padding(.top, 12)
+                    .allowsHitTesting(false)
                 }
             }
         }

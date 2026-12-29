@@ -98,7 +98,9 @@ struct TasksView: View {
         .canvasBackground()
         .contentMargins(.bottom, 80, for: .scrollContent)
         .overlay {
-            if (store.undatedOnly ? undated.isEmpty : all.isEmpty) && (store.usingEventKit || store.data.reminders != nil) {
+            if !store.hasLoadedOnce && !store.usingEventKit && store.data.reminders == nil {
+                ProgressView("Loading tasks…")
+            } else if (store.undatedOnly ? undated.isEmpty : all.isEmpty) && (store.usingEventKit || store.data.reminders != nil) {
                 ContentUnavailableView(store.undatedOnly ? "Nothing undated" : "Nothing to do", systemImage: "checkmark.circle")
             }
         }

@@ -102,7 +102,7 @@ components:
 ## Themes (Paper · Brass · Midnight)
 
 Lumetto ships three curated themes sharing the same semantic token contract across light and dark reading environments:
-- **Paper (Light Linen + Verdigris):** calm linen surfaces (`#f6f3ee`) paired with deep verdigris accents (`#1e6f68`) for bright daytime use.
+- **Paper (Light Linen + Warm Ochre):** warm linen surfaces (`#faf7f0`) paired with warm ochre brass accents (`#96620f`) for bright daytime use.
 - **Brass (Warm Dark Evening Study):** walnut-and-espresso dark base (`#171614` / `#1d1b18` / `#211f1c`) paired with parchment ink (`#ede8df`) and warm brass accent (`#e5a83b` / `#d49a3a`).
 - **Midnight (Cool Deep Dark):** slate-charcoal dark base for low-light rooms and OLED displays.
 

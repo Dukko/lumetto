@@ -95,7 +95,19 @@ struct RailView: View {
                 }
             }
             if dated.isEmpty && !store.undatedOnly {
-                Text("No dated items. Drag an undated item onto the calendar to schedule it.").foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("No dated tasks", systemImage: "calendar.badge.clock")
+                        .font(.subheadline.weight(.medium))
+                    Text("Drag an undated item onto the calendar to schedule it.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button("Quick Capture") {
+                        store.editor = .capture(.reminder, title: "", start: nil)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.vertical, 6)
             }
             Section {
                 if store.undatedOpen || store.undatedOnly {

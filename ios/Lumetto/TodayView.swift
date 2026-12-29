@@ -79,19 +79,17 @@ private struct TodayTasksPane: View {
             return cal.isDate(due, inSameDayAs: day)
         }
         let excludedIDs = Set(overdue.map(\.id) + dueOnDay.map(\.id))
-        let upNext = Array(
-            openTasks
-                .filter { !excludedIDs.contains($0.id) }
-                .sorted { lhs, rhs in
-                    switch (lhs.due, rhs.due) {
-                    case (let l?, let r?): return l < r
-                    case (_?, nil): return true
-                    case (nil, _?): return false
-                    case (nil, nil): return lhs.title < rhs.title
-                    }
+        let allUpNext = openTasks
+            .filter { !excludedIDs.contains($0.id) }
+            .sorted { lhs, rhs in
+                switch (lhs.due, rhs.due) {
+                case (let l?, let r?): return l < r
+                case (_?, nil): return true
+                case (nil, _?): return false
+                case (nil, nil): return lhs.title < rhs.title
                 }
-                .prefix(12)
-        )
+            }
+        let upNext = Array(allUpNext.prefix(12))
         let openCount = overdue.count + dueOnDay.filter { !$0.done }.count
 
         VStack(spacing: 0) {
@@ -121,8 +119,8 @@ private struct TodayTasksPane: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .background(Color.surface)
             Divider().overlay(Color.hairline)
 
@@ -150,8 +148,16 @@ private struct TodayTasksPane: View {
                     }
                 }
                 if !upNext.isEmpty {
-                    Section("Up Next · \(upNext.count)") {
+                    Section("Up Next · \(allUpNext.count)") {
                         ForEach(upNext) { TaskCell(task: $0) }
+                        if allUpNext.count > 12 {
+                            Button("See all \(allUpNext.count) in Tasks") {
+                                mobile.page = .tasks
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color.brass)
+                            .listRowBackground(Color.surface)
+                        }
                     }
                 }
             }

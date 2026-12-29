@@ -137,7 +137,7 @@ struct DayGrid: View {
                                 let w = width / CGFloat(block.columns)
                                 let h = CGFloat(block.end - block.start) / 60 * hourHeight - 2
                                 tile(block, height: h)
-                                    .frame(width: w - 3, height: max(18, h), alignment: .topLeading)
+                                    .frame(width: w - 3, height: max(28, h), alignment: .topLeading)
                                     .offset(x: gutter + w * CGFloat(block.column),
                                             y: CGFloat(block.start - first * 60) / 60 * hourHeight)
                             }
@@ -147,6 +147,19 @@ struct DayGrid: View {
                     .padding(.bottom, 90)
                 }
                 .refreshable { await Task { await mobile.forceRefresh(showFeedback: true) }.value }
+                .overlay(alignment: .top) {
+                    if !store.hasLoadedOnce && store.data.calendar == nil {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading schedule…").font(.caption).foregroundStyle(Color.muted)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Color.surface.opacity(0.94), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.hairline, lineWidth: 0.75))
+                        .padding(.top, 12)
+                        .allowsHitTesting(false)
+                    }
+                }
                 .onAppear {
                     proxy.scrollTo(OpenHour.scrollHour(openHour, first: first, last: last), anchor: .top)
                 }
@@ -319,8 +332,12 @@ struct DayGrid: View {
     private func tile(_ event: Event, height: CGFloat) -> some View {
         Button { mobile.route = .event(event) } label: {
             HStack(alignment: .top, spacing: 5) {
-                if event.copies == nil { Capsule().fill(event.tint).frame(width: 3) }
-                else if height <= 34 { ColorTabs(event: event) }
+                if event.copies == nil {
+                    Circle().fill(event.tint).frame(width: 6, height: 6)
+                        .padding(.top, 4)
+                } else if height <= 34 {
+                    ColorTabs(event: event)
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     if event.copies != nil || event.isHiddenPreview == true {
                         // Beside the title there is no width to spare, so they sit on their own line when tall.
@@ -333,14 +350,15 @@ struct DayGrid: View {
                     }
                     GlyphTitle(title: event.summary ?? "Untitled").font(.caption.weight(.semibold)).lineLimit(height > 40 ? 2 : 1)
                     if height > 34, let s = event.startDate {
-                        Text(s.clock).font(.caption2).foregroundStyle(.secondary)
+                        Text(s.clock).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
                 Spacer(minLength: 0)
             }
-            .padding(3)
+            .padding(.horizontal, 6).padding(.vertical, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(event.blockTint.opacity(0.22), in: .rect(cornerRadius: 7))
+            .background(event.blockTint.opacity(0.2), in: .rect(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(event.blockTint.opacity(0.45), lineWidth: 0.75))
             .foregroundStyle(Color.parchment)
             .opacity(event.isHiddenPreview == true ? 0.45 : 1)
         }
@@ -373,10 +391,19 @@ struct DayGrid: View {
             let cal = Calendar.current
             let mins = cal.component(.hour, from: context.date) * 60 + cal.component(.minute, from: context.date)
             if mins >= first * 60 && mins <= last * 60 {
-                Rectangle().fill(Color.brass).frame(height: 2)
-                    .padding(.leading, gutter)
-                    .offset(y: CGFloat(mins - first * 60) / 60 * hourHeight)
-                    .allowsHitTesting(false)
+                HStack(spacing: 0) {
+                    Text(context.date.clock)
+                        .font(.caption2.bold())
+                        .monospacedDigit()
+                        .foregroundStyle(Color.canvas)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Color.brass, in: Capsule())
+                        .frame(width: gutter)
+                    Rectangle().fill(Color.brass).frame(height: 2)
+                }
+                .offset(y: CGFloat(mins - first * 60) / 60 * hourHeight - 7)
+                .allowsHitTesting(false)
             }
         }
     }

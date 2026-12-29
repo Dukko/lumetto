@@ -133,6 +133,7 @@ final class Store: ObservableObject {
     @Published var data = Overview() { didSet { visibleEvents = nil } }
     @Published var error: String?
     @Published var isRefreshing = false
+    @Published var hasLoadedOnce = false
     /// Incremented after every completed force refresh so pull-to-refresh views and haptics can react.
     @Published var refreshCount = 0
     @Published var needsSignIn = false {
@@ -310,6 +311,7 @@ final class Store: ObservableObject {
             applyDemoState()
         } else if let saved = savedOverview() {
             data = withPending(saved)
+            hasLoadedOnce = true
         }
     }
 
@@ -369,6 +371,7 @@ final class Store: ObservableObject {
             errors: nil
         )
         applyColors()
+        hasLoadedOnce = true
         Task { await refresh(force: true) }
     }
 
@@ -676,6 +679,23 @@ final class Store: ObservableObject {
             groups.append(CalendarAccountGroup(slug: SubscribedCalendar.accountSlug, title: "Subscribed", calendars: subscribedCalendars))
         }
         return groups
+    }
+
+    /// Number of known calendars currently excluded from the calendar grid.
+    var hiddenCalendarCount: Int {
+        alertCalendarGroups.flatMap(\.calendars).filter { cal in
+            if isLocalMode {
+                return hiddenAccounts.contains(cal.account) || !isShown(Store.calendarKey(cal.account, cal.id))
+            }
+            if cal.account == SubscribedCalendar.accountSlug {
+                return hiddenAccounts.contains(SubscribedCalendar.accountSlug) || !isShown(Store.calendarKey(cal.account, cal.id))
+            }
+            if cal.account == ICloudCalendars.account {
+                return !useICloud || !isShown(Store.calendarKey(cal.account, cal.id))
+            }
+            let source: Source = cal.account == "work" ? .work : .personal
+            return hidden.contains(source) || !isShown(Store.calendarKey(cal.account, cal.id))
+        }.count
     }
 
     /// Offline, or on a server without this, the list stays as it was.
@@ -1090,6 +1110,7 @@ final class Store: ObservableObject {
                 guard mine == generation else { return }
                 self.error = error.localizedDescription
             }
+            hasLoadedOnce = true
             return
         }
         keepSending()
@@ -1107,6 +1128,7 @@ final class Store: ObservableObject {
             let (raw, tag) = try await API.overview(query: query, etag: force ? nil : overviewETag)
             guard mine == generation else { return }  // a newer request has replaced this one
             guard let raw else {
+                hasLoadedOnce = true
                 if error != nil { error = nil }
                 if !pending.isEmpty { Task { await sendPending() } }
                 return
@@ -1128,13 +1150,16 @@ final class Store: ObservableObject {
             if decoded != data { data = decoded }
             SettingsSync.shared.dataLoaded()
             overviewETag = seenCalendar == calendarGeneration ? tag : nil
+            hasLoadedOnce = true
             if error != nil { error = nil }
             // The server answers, so anything waiting can go.
             if !pending.isEmpty { Task { await sendPending() } }
         } catch is NeedsSignIn {
+            hasLoadedOnce = true
             needsSignIn = true
         } catch {
             guard mine == generation else { return }
+            hasLoadedOnce = true
             self.error = error.localizedDescription
         }
     }
