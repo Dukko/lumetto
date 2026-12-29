@@ -133,6 +133,25 @@ export function safeHref(raw, allowedSchemes = ["https:", "http:"]) {
   }
 }
 
+const LAMP_LEAD_MIN = 15;
+const LAMP_DURATION_MIN = 180;
+
+function computeLampBeamGeometry(now = new Date()) {
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+  const startMin = Math.max(HOUR_START * 60, nowMins - LAMP_LEAD_MIN);
+  const endMin = Math.min(HOUR_END * 60, nowMins + LAMP_DURATION_MIN);
+  const totalPx = gridHeight();
+  const topPx = Math.max(0, ((startMin - HOUR_START * 60) / 60) * HOUR_PX);
+  const bottomPx = Math.min(totalPx, ((endMin - HOUR_START * 60) / 60) * HOUR_PX);
+  return {
+    show: startMin < endMin,
+    topPx,
+    bottomPx,
+    heightPx: Math.max(0, bottomPx - topPx),
+    tailPx: Math.max(0, totalPx - bottomPx),
+  };
+}
+
 export function updateCalendarNowLine(mountEl) {
   if (!mountEl) return { dayChanged: false };
   const now = new Date();
@@ -154,6 +173,23 @@ export function updateCalendarNowLine(mountEl) {
     line.style.top = `${nowTop}px`;
     line.hidden = !showNow;
   });
+  const beam = mountEl.querySelector(".cal-lamp-beam");
+  if (beam) {
+    const geom = computeLampBeamGeometry(now);
+    const topVeil = mountEl.querySelector(".cal-lamp-veil-top");
+    const botVeil = mountEl.querySelector(".cal-lamp-veil-bottom");
+    beam.hidden = !geom.show;
+    beam.style.top = `${geom.topPx}px`;
+    beam.style.height = `${geom.heightPx}px`;
+    if (topVeil) {
+      topVeil.hidden = geom.topPx <= 0;
+      topVeil.style.height = `${geom.topPx}px`;
+    }
+    if (botVeil) {
+      botVeil.hidden = geom.tailPx <= 0;
+      botVeil.style.height = `${geom.tailPx}px`;
+    }
+  }
   return { dayChanged: false };
 }
 
@@ -845,8 +881,12 @@ function buildTimedColumnsHtml({
   getEventColor,
   iconPrefs = {},
   contextMode = "all",
+  lampFocus = false,
 }) {
   let colsHtml = "";
+  const lampStartMs = now.getTime();
+  const lampEndMs = now.getTime() + LAMP_DURATION_MIN * 60000;
+  const lampGeom = lampFocus ? computeLampBeamGeometry(now) : null;
 
   for (const d of days) {
     const key = localDayKey(d);
@@ -933,8 +973,9 @@ function buildTimedColumnsHtml({
           ? `<span class="gi-warn-pill" title="${esc(warnLabels.join(" · "))}">${esc(warnLabels[0])}</span>`
           : "";
         const dimCls = isEventDimmedForMode(ev, contextMode) ? "context-dimmed" : "";
+        const lampDimCls = lampFocus && !(entry.realStart.getTime() < lampEndMs && entry.realEnd.getTime() > lampStartMs) ? "lamp-dimmed" : "";
         itemsHtml += `
-          <div class="grid-item ${cls} ${members ? "is-collapsed" : ""} ${ev._isHiddenPreview ? "is-hidden-preview" : ""} ${dimCls} ${colorCls} ${rsvpCls} ${roCls} ${isPast ? "past" : ""}" style="${posStyle}${colorStyle}" tabindex="0" role="button" aria-label="${esc(ariaLabel)}" data-ev-id="${esc(ev.id)}" data-ev-account="${esc(ev.account)}" data-ev-cal="${esc(ev.calendarId || "")}" data-day-key="${key}" title="${esc(titleAttr)}">
+          <div class="grid-item ${cls} ${members ? "is-collapsed" : ""} ${ev._isHiddenPreview ? "is-hidden-preview" : ""} ${dimCls} ${lampDimCls} ${colorCls} ${rsvpCls} ${roCls} ${isPast ? "past" : ""}" style="${posStyle}${colorStyle}" tabindex="0" role="button" aria-label="${esc(ariaLabel)}" data-ev-id="${esc(ev.id)}" data-ev-account="${esc(ev.account)}" data-ev-cal="${esc(ev.calendarId || "")}" data-day-key="${key}" title="${esc(titleAttr)}">
             <div class="gi-top">
               ${leadHtml}
               ${hiddenHtml}
@@ -948,8 +989,9 @@ function buildTimedColumnsHtml({
         `;
       } else {
         const rem = entry.item;
+        const lampDimCls = lampFocus && (rem.completed || entry.realStart.getTime() > lampEndMs) ? "lamp-dimmed" : "";
         itemsHtml += `
-          <div class="grid-item reminder ${rem.completed ? "done" : ""}" style="${posStyle}" draggable="true" data-drag-kind="reminder" data-drag-id="${esc(rem.id)}" data-drag-title="${esc(rem.title)}" title="${esc(rem.title)}">
+          <div class="grid-item reminder ${rem.completed ? "done" : ""} ${lampDimCls}" style="${posStyle}" draggable="true" data-drag-kind="reminder" data-drag-id="${esc(rem.id)}" data-drag-title="${esc(rem.title)}" title="${esc(rem.title)}">
             <div class="gi-top">
               <button type="button" class="chip-check ${rem.completed ? "checked" : ""}" draggable="false" data-rem-toggle="${esc(rem.id)}" aria-pressed="${Boolean(rem.completed)}" aria-label="Toggle reminder ${esc(rem.title)}"></button>
               ${renderIconHtml(rem.title, iconPrefs)}
@@ -961,7 +1003,16 @@ function buildTimedColumnsHtml({
     }
 
     const nowHtml = isToday && showNow ? `<div class="cal-now-line" style="top:${nowTop}px"></div>` : "";
-    colsHtml += `<div class="cal-day-col ${isToday ? "is-today" : ""}" data-day-col="${key}" style="height:${gridHeight()}px">${nowHtml}${itemsHtml}</div>`;
+    let lampHtml = "";
+    if (lampFocus && isToday && lampGeom) {
+      lampHtml = `
+        <div class="cal-lamp-veil-top" style="height:${lampGeom.topPx}px"${lampGeom.topPx <= 0 ? " hidden" : ""} aria-hidden="true"></div>
+        <div class="cal-lamp-beam" style="top:${lampGeom.topPx}px;height:${lampGeom.heightPx}px"${!lampGeom.show ? " hidden" : ""} aria-hidden="true"><span class="cal-lamp-beam-label tnum">+3h</span></div>
+        <div class="cal-lamp-veil-bottom" style="height:${lampGeom.tailPx}px"${lampGeom.tailPx <= 0 ? " hidden" : ""} aria-hidden="true"></div>
+      `;
+    }
+    const veilColCls = lampFocus && !isToday ? "lamp-veil-col" : "";
+    colsHtml += `<div class="cal-day-col ${isToday ? "is-today" : ""} ${veilColCls}" data-day-col="${key}" style="height:${gridHeight()}px">${itemsHtml}${lampHtml}${nowHtml}</div>`;
   }
   return colsHtml;
 }
@@ -1325,6 +1376,7 @@ export function renderCalendarGrid(mountEl, opts) {
     defaultMinutes = 60,
     iconPrefs = {},
     contextMode = "all",
+    lampFocus = false,
     getEventColor = () => null,
     onSelectEvent,
     onMoveResizeEvent,
@@ -1411,6 +1463,7 @@ export function renderCalendarGrid(mountEl, opts) {
     getEventColor,
     iconPrefs,
     contextMode,
+    lampFocus,
   });
 
   const gridVars = `--day-count:${dayCount};--col-min:${colMin}px;--hour-height:${HOUR_PX}px;`;
@@ -1522,7 +1575,7 @@ export function renderCalendarGrid(mountEl, opts) {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const rem = reminders.find((r) => r.id === btn.getAttribute("data-rem-toggle"));
-      if (rem) onToggleReminder(rem);
+      if (rem) onToggleReminder(rem, btn);
     });
   });
   mountEl.querySelectorAll("[data-rem-id]").forEach((span) => {
@@ -1536,7 +1589,7 @@ export function renderCalendarGrid(mountEl, opts) {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const card = trelloCards.find((c) => c.id === btn.getAttribute("data-card-toggle"));
-      if (card) onToggleCardDone(card);
+      if (card) onToggleCardDone(card, btn);
     });
   });
   mountEl.querySelectorAll("[data-card-id]").forEach((span) => {

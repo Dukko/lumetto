@@ -154,7 +154,7 @@ struct ShortcutsView: View {
         ("Move around", [("T or ⌘T", "Today"), ("[ ] or ⌘[ ⌘]", "Previous or next"), ("J / K", "One day forward or back"),
                          ("1 or D, 3, 5, 7 or W", "Days shown"), ("⌘1, ⌘3, ⌘5, ⌘7", "Days shown")]),
         ("Panels", [("\\", "Sidebar"), (".", "Tasks"), ("A or ⌘J", "Assistant")]),
-        ("Actions", [("F or ⌘K", "Search & jump to date"), ("R, ⌘R, or ⇧⌘R", "Force refresh"), ("S, / or ⇧⌘F", "Search the vault"), ("G or ⇧⌘G", "Got time?"),
+        ("Actions", [("F or ⌘K", "Search & jump to date"), ("L", "Toggle Lamp Focus (next 3 hours)"), ("R, ⌘R, or ⇧⌘R", "Force refresh"), ("S, / or ⇧⌘F", "Search the vault"), ("G or ⇧⌘G", "Got time?"),
                      ("⇧⌘D", "Organize my day"), ("⌘Z", "Undo the last drag"), ("?", "This list")]),
     ]
 

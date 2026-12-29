@@ -154,13 +154,34 @@ struct CheckButton: View {
     let task: TaskItem
     var overdue = false
     @EnvironmentObject var store: Store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var spark = Box(0)
+    @StateObject private var pendingDone = Box(false)
 
     var body: some View {
         let color: Color = overdue ? .danger : task.tint
         let square = { if case .card = task { return true }; return false }()
-        Button { Task { await store.toggle(task) } } label: {
-            Image(systemName: task.checked ? (square ? "checkmark.square.fill" : "checkmark.circle.fill") : (square ? "square" : "circle"))
-                .foregroundStyle(task.checked ? Color.personal : color)
+        let visuallyChecked = task.checked || pendingDone.value
+        Button {
+            if !task.checked && !pendingDone.value {
+                spark.value += 1
+                pendingDone.value = true
+                Task { @MainActor in
+                    if !store.showDone && !reduceMotion {
+                        try? await Task.sleep(for: .milliseconds(210))
+                    }
+                    await store.toggle(task)
+                    pendingDone.value = false
+                }
+            } else if !pendingDone.value {
+                Task { await store.toggle(task) }
+            }
+        } label: {
+            Image(systemName: visuallyChecked ? (square ? "checkmark.square.fill" : "checkmark.circle.fill") : (square ? "square" : "circle"))
+                .foregroundStyle(visuallyChecked ? Color.personal : color)
+                .scaleEffect(pendingDone.value && !reduceMotion ? 1.18 : 1.0)
+                .animation(.spring(response: 0.24, dampingFraction: 0.62), value: pendingDone.value)
+                .overlay { TaskSparkBurst(trigger: spark.value) }
         }
         .buttonStyle(.plain)
         .help(task.checked ? "Reopen" : "Mark complete")

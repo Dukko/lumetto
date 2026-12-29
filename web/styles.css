@@ -1701,6 +1701,185 @@ body.is-dragging .allday-span-bar { pointer-events: none; }
   height: 8px;
   border-radius: 50%;
   background: var(--accent);
+  animation: lumetto-ember-breath 3.6s ease-in-out infinite;
+}
+
+@keyframes lumetto-ember-breath {
+  0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent); }
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 28%, transparent); }
+}
+
+/* Lamp Focus — warm brass study-lamp beam over the next 3 hours */
+#lampFocusBtn.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+}
+
+.cal-day-col.lamp-veil-col::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--bg-canvas) 58%, transparent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.cal-lamp-veil-top,
+.cal-lamp-veil-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 4;
+  transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.cal-lamp-veil-top {
+  top: 0;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--bg-canvas) 62%, transparent) 0%,
+    color-mix(in srgb, var(--bg-canvas) 54%, transparent) 78%,
+    color-mix(in srgb, var(--bg-canvas) 24%, transparent) 100%
+  );
+}
+.cal-lamp-veil-bottom {
+  bottom: 0;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--bg-canvas) 62%, transparent) 0%,
+    color-mix(in srgb, var(--bg-canvas) 54%, transparent) 78%,
+    color-mix(in srgb, var(--bg-canvas) 24%, transparent) 100%
+  );
+}
+
+.cal-lamp-beam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 4;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--accent) 12%, transparent) 0%,
+    color-mix(in srgb, var(--accent) 6%, transparent) 55%,
+    color-mix(in srgb, var(--accent) 2%, transparent) 100%
+  );
+  border-top: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cal-lamp-beam-label {
+  position: absolute;
+  right: 8px;
+  bottom: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+  opacity: 0.85;
+}
+
+.grid-item.lamp-dimmed,
+.task-row.lamp-dimmed,
+.allday-chip.lamp-dimmed {
+  opacity: 0.36;
+  transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.grid-item.lamp-dimmed:hover,
+.grid-item.lamp-dimmed:focus-visible,
+.task-row.lamp-dimmed:hover,
+.task-row.lamp-dimmed:focus-within,
+.allday-chip.lamp-dimmed:hover {
+  opacity: 0.92;
+}
+
+/* Completion brass spark burst & row flash */
+.lumetto-spark-burst {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 9999;
+}
+.lumetto-spark-ring {
+  position: absolute;
+  left: -10px;
+  top: -10px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+  opacity: 0.88;
+  animation: lumetto-spark-ring 380ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.lumetto-spark-ray {
+  position: absolute;
+  left: -1.25px;
+  top: -3px;
+  width: 2.5px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  transform-origin: 50% 50%;
+  animation: lumetto-spark-ray 380ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes lumetto-spark-ring {
+  from { transform: scale(0.45); opacity: 0.9; }
+  to { transform: scale(1.75); opacity: 0; }
+}
+@keyframes lumetto-spark-ray {
+  from { transform: rotate(var(--ray-angle)) translateY(-5px) scaleY(1); opacity: 0.95; }
+  to { transform: rotate(var(--ray-angle)) translateY(-16px) scaleY(0.55); opacity: 0; }
+}
+
+.lumetto-row-flash {
+  animation: lumetto-row-flash 380ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes lumetto-row-flash {
+  0% { background-color: color-mix(in srgb, var(--accent) 18%, transparent); }
+  100% { background-color: transparent; }
+}
+
+/* All-clear warm desk-lamp empty state */
+.all-clear-lamp {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 24px 16px;
+}
+.all-clear-lamp-glow {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 24%, transparent) 0%, transparent 72%);
+}
+.all-clear-lamp strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.all-clear-lamp span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cal-now-line::before { animation: none; }
+  .lumetto-spark-ray { display: none; }
+  .lumetto-spark-ring {
+    animation: lumetto-spark-ring-reduced 240ms ease-out forwards;
+  }
+  @keyframes lumetto-spark-ring-reduced {
+    from { transform: scale(1); opacity: 0.5; }
+    to { transform: scale(1); opacity: 0; }
+  }
 }
 
 .gi-dot {

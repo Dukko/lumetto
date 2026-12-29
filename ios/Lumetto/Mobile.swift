@@ -65,6 +65,7 @@ final class Mobile: ObservableObject {
 
     func toggle(_ task: TaskItem) async {
         let done = !task.checked
+        let beforeOpen = done ? store.openTodayTaskCount() : 0
         if case .reminder(let r) = task, store.usingEventKit {
             ticks += 1
             await store.toggleEventKitReminder(r, to: done)
@@ -81,7 +82,11 @@ final class Mobile: ObservableObject {
             self.mark(task, !done)
             if await !self.store.write("PATCH", path, [key: !done]) { self.mark(task, done) }
         }
-        if !ok { mark(task, !done) }
+        if !ok {
+            mark(task, !done)
+        } else if done && beforeOpen > 0 && store.openTodayTaskCount() == 0 {
+            store.show("All clear for today — desk lamp resting.")
+        }
     }
 
     private func mark(_ task: TaskItem, _ done: Bool) {

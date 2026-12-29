@@ -252,6 +252,8 @@ final class Store: ObservableObject {
     private var subscribedGeneration = 0
     @Published var showSidebar = true
     @Published var showRail = true
+    /// Lamp Focus spotlights only the next 3 hours across the calendar and tasks rail.
+    @Published var lampFocus = false
     /// The Mac's side panel holds the agent in place of the tasks.
     @Published var showAgent = false
     @Published var editor: Editor?
@@ -1654,20 +1656,53 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Toggles Lamp Focus (next 3 hours). Jumps to Today if it isn't currently visible.
+    func toggleLampFocus() {
+        lampFocus.toggle()
+        if lampFocus && !days.contains(where: { Calendar.current.isDateInToday($0) }) {
+            jump(to: .now)
+        }
+    }
+
+    /// Count of open reminders and Trello cards that are overdue or due today.
+    func openTodayTaskCount(now: Date = .now) -> Int {
+        let cal = Calendar.current
+        let endOfToday = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now)) ?? now
+        var count = 0
+        if !hidden.contains(.reminders) {
+            count += reminders.filter { r in
+                r.completed != true && DateParser.parse(r.due).map { $0 < endOfToday } == true
+            }.count
+        }
+        if !hidden.contains(.trello) {
+            count += cards.filter { c in
+                c.dueComplete != true && DateParser.parse(c.due).map { $0 < endOfToday } == true
+            }.count
+        }
+        return count
+    }
+
     @discardableResult
     func toggleEventKitReminder(_ reminder: Reminder, to done: Bool) async -> Bool {
+        let beforeOpen = done ? openTodayTaskCount() : 0
         if isDemoMode {
             demoDataSource.setReminderCompleted(id: reminder.id, completed: done)
             await reloadEventKit()
-            show("\(done ? "Completed" : "Reopened") “\(reminder.title ?? "reminder")”") {
-                await self.toggleEventKitReminder(reminder, to: !done)
+            if done && beforeOpen > 0 && openTodayTaskCount() == 0 {
+                show("All clear for today — desk lamp resting.")
+            } else {
+                show("\(done ? "Completed" : "Reopened") “\(reminder.title ?? "reminder")”") {
+                    await self.toggleEventKitReminder(reminder, to: !done)
+                }
             }
             return true
         }
         do {
             try eventKit.setCompleted(id: reminder.id, completed: done)
             await reloadEventKit()
-            if done && reminder.recurrence != nil {
+            if done && beforeOpen > 0 && openTodayTaskCount() == 0 {
+                show("All clear for today — desk lamp resting.")
+            } else if done && reminder.recurrence != nil {
                 // Completing a recurring reminder spawns the next occurrence in EventKit, so omit Undo.
                 show("Completed “\(reminder.title ?? "reminder")” · next scheduled")
             } else {
@@ -1688,13 +1723,17 @@ final class Store: ObservableObject {
             await toggleEventKitReminder(r, to: done)
             return
         }
+        let beforeOpen = done ? openTodayTaskCount() : 0
         let path: String, key: String
         switch task {
         case .reminder(let r): path = "/reminders/\(API.escape(r.id))"; key = "completed"
         case .card(let c): path = "/trello/cards/\(API.escape(c.id))"; key = "dueComplete"
         }
-        await write("PATCH", path, [key: done], success: "\(done ? "Completed" : "Reopened") “\(task.title)”") {
+        let ok = await write("PATCH", path, [key: done], success: "\(done ? "Completed" : "Reopened") “\(task.title)”") {
             await self.write("PATCH", path, [key: !done])
+        }
+        if ok && done && beforeOpen > 0 && openTodayTaskCount() == 0 {
+            show("All clear for today — desk lamp resting.")
         }
     }
 

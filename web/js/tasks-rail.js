@@ -50,6 +50,7 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
   isTaskListVisible = () => true,
   iconPrefs = {},
   contextMode = "all",
+  lampFocus = false,
   onJumpToDate,
   onToggleUndated,
   onShowMoreUndated,
@@ -200,11 +201,16 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
 
   const visStartKey = anchorDate ? localDayKey(anchorDate) : null;
   const visEndKey = anchorDate && dayCount ? localDayKey(addDays(anchorDate, dayCount - 1)) : null;
+  const lampNow = new Date();
+  const lampEndMs = lampNow.getTime() + 180 * 60000;
+  const lampEndOfTodayMs = addDays(new Date(lampNow.getFullYear(), lampNow.getMonth(), lampNow.getDate()), 1).getTime();
 
   const renderRow = (it) => {
     const dueInfo = it.dueDt ? fmtTaskDue(it.dueDt, it.allDay, !it.done && dateBucket(it.dueDt) === "overdue") : null;
     const dueKey = it.dueDt ? localDayKey(it.dueDt) : null;
     const outsideRange = Boolean(dueKey && visStartKey && visEndKey && (dueKey < visStartKey || dueKey > visEndKey));
+    const inLamp = !it.done && it.dueDt && (it.allDay ? it.dueDt.getTime() < lampEndOfTodayMs : it.dueDt.getTime() <= lampEndMs);
+    const lampDimCls = lampFocus && !inLamp ? "lamp-dimmed" : "";
     const progressHtml = it.kind === "trello" && it.checkTotal
       ? `<div class="task-progress-row"><div class="task-progress"><div class="task-progress-fill" style="width:${Math.round((it.checkDone / it.checkTotal) * 100)}%"></div></div><span class="tnum">${it.checkDone}/${it.checkTotal}</span></div>`
       : "";
@@ -216,7 +222,7 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
       : "";
     const checkCls = `task-check ${it.kind === "trello" ? "trello" : ""} ${dueInfo?.isOverdue ? "overdue" : ""} ${it.done ? "checked" : ""}`;
     return `
-      <div class="task-row ${it.done ? "done" : ""}" draggable="true" data-drag-kind="${it.kind}" data-drag-id="${esc(it.id)}" data-drag-title="${esc(it.title)}">
+      <div class="task-row ${it.done ? "done" : ""} ${lampDimCls}" draggable="true" data-drag-kind="${it.kind}" data-drag-id="${esc(it.id)}" data-drag-title="${esc(it.title)}">
         <button type="button" class="${checkCls}" draggable="false" data-task-toggle="${it.kind}:${esc(it.id)}" aria-pressed="${Boolean(it.done)}" aria-label="Toggle ${esc(it.title)}">${it.done ? checkSvg() : ""}</button>
         <button type="button" class="task-body task-body-btn" data-task-open="${it.kind}:${esc(it.id)}">
           <span class="task-title">${it.kind === "reminder" ? renderIconHtml(it.title, iconPrefs) : ""}${esc(it.title)}</span>
@@ -276,7 +282,18 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
     }
 
     if (!hasDated && !notices.length) {
-      html += `<div class="empty-state"><strong>No dated items</strong><span>Drag an undated item onto the calendar to schedule it.</span></div>`;
+      if (!q) {
+        html += `
+          <div class="all-clear-lamp">
+            <div class="all-clear-lamp-glow" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2h8l4 10H4Z"/><path d="M12 12v8"/><path d="M8 22h8"/></svg>
+            </div>
+            <strong>All clear for today</strong>
+            <span>Nothing left on your desk — enjoy the quiet.</span>
+          </div>`;
+      } else {
+        html += `<div class="empty-state"><strong>No matching dated items</strong><span>Drag an undated item onto the calendar to schedule it.</span></div>`;
+      }
     }
 
     // Bottom Undated section (capped for fast rendering on large Trello boards)
@@ -364,10 +381,10 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
       const id = rest.join(":");
       if (kind === "reminder") {
         const r = (remindersData?.items || []).find((x) => x.id === id);
-        if (r) onToggleReminder(r);
+        if (r) onToggleReminder(r, btn);
       } else {
         const c = (trelloData?.cards || []).find((x) => x.id === id);
-        if (c) onToggleCardDone(c);
+        if (c) onToggleCardDone(c, btn);
       }
     });
   });

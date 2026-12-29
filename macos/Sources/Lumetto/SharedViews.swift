@@ -665,3 +665,226 @@ extension Store {
 extension Date {
     var clock: String { formatted(date: .omitted, time: .shortened) }
 }
+
+#if !WIDGET
+/// Brief warm-brass ember burst rendered over a checkbox when a task is completed.
+struct TaskSparkBurst: View {
+    let trigger: Int
+    var tint: Color = .brass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var phase = Box<CGFloat>(0)
+    @StateObject private var visible = Box(false)
+
+    var body: some View {
+        ZStack {
+            if visible.value {
+                if reduceMotion {
+                    Circle()
+                        .fill(tint.opacity(0.36 * (1 - phase.value)))
+                        .frame(width: 24, height: 24)
+                } else {
+                    Circle()
+                        .strokeBorder(tint.opacity(0.85 * (1 - phase.value)), lineWidth: 1.5)
+                        .scaleEffect(0.45 + 1.3 * phase.value)
+                        .frame(width: 20, height: 20)
+                    ForEach(0..<6, id: \.self) { index in
+                        Capsule()
+                            .fill(tint.opacity(0.95 * (1 - phase.value)))
+                            .frame(width: 2.2, height: 5.5)
+                            .offset(y: -(5.5 + 9.5 * phase.value))
+                            .rotationEffect(.degrees(Double(index) * 60.0))
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onChange(of: trigger) { _, newValue in
+            guard newValue > 0 else { return }
+            phase.value = 0
+            visible.value = true
+            let duration: Double = reduceMotion ? 0.28 : 0.40
+            withAnimation(.easeOut(duration: duration)) {
+                phase.value = 1
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(Int(duration * 1000) + 40))
+                if phase.value >= 1 { visible.value = false }
+            }
+        }
+    }
+}
+
+/// Quiet breathing warm-brass dot anchored at the leading edge of the current-time rule.
+struct NowEmberDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var bright = Box(false)
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(Color.brass.opacity(reduceMotion ? 0.22 : (bright.value ? 0.34 : 0.14)))
+                .frame(width: 14, height: 14)
+            Circle()
+                .fill(Color.brass)
+                .frame(width: 7, height: 7)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 3.6).repeatForever(autoreverses: true)) {
+                bright.value = true
+            }
+        }
+    }
+}
+
+/// Soft study-lamp spotlight dimming everything outside `[now - 15m, now + 3h]` on Today.
+struct LampBeamOverlay: View {
+    let day: Date
+    let firstHour: Int
+    let lastHour: Int
+    let hourHeight: CGFloat
+    let active: Bool
+    var gutter: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if active {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                GeometryReader { geo in
+                    let width = max(0, geo.size.width - gutter)
+                    let height = geo.size.height
+                    Group {
+                        if let range = LampFocusWindow.minuteRange(on: day, now: context.date, firstHour: firstHour, lastHour: lastHour) {
+                            let topY = max(0, CGFloat(range.lowerBound - firstHour * 60) / 60 * hourHeight)
+                            let bottomY = min(height, CGFloat(range.upperBound - firstHour * 60) / 60 * hourHeight)
+                            let beamH = max(0, bottomY - topY)
+                            ZStack(alignment: .topLeading) {
+                                if topY > 0 {
+                                    LinearGradient(
+                                        colors: [Color.canvas.opacity(0.62), Color.canvas.opacity(0.56), Color.canvas.opacity(0.28)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                    .frame(width: width, height: topY)
+                                }
+                                if beamH > 0 {
+                                    ZStack(alignment: .bottomTrailing) {
+                                        LinearGradient(
+                                            colors: [Color.brass.opacity(0.11), Color.brass.opacity(0.055), Color.brass.opacity(0.02)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                        Text("+3h")
+                                            .font(.caption2.weight(.semibold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(Color.brass.opacity(0.86))
+                                            .padding(.trailing, 8)
+                                            .padding(.bottom, 5)
+                                    }
+                                    .frame(width: width, height: beamH)
+                                    .overlay(alignment: .top) {
+                                        Color.brass.opacity(0.32).frame(height: 1)
+                                    }
+                                    .overlay(alignment: .bottom) {
+                                        Color.brass.opacity(0.28).frame(height: 1)
+                                    }
+                                    .offset(y: topY)
+                                }
+                                if bottomY < height {
+                                    LinearGradient(
+                                        colors: [Color.canvas.opacity(0.28), Color.canvas.opacity(0.56), Color.canvas.opacity(0.62)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                    .frame(width: width, height: height - bottomY)
+                                    .offset(y: bottomY)
+                                }
+                            }
+                            .offset(x: gutter)
+                        } else {
+                            Color.canvas.opacity(0.56)
+                                .frame(width: width, height: height)
+                                .offset(x: gutter)
+                        }
+                    }
+                    .transition(reduceMotion ? .opacity : .opacity.animation(.easeOut(duration: 0.25)))
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Inline status strip shown while Lamp Focus is active.
+struct LampFocusBanner: View {
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            HStack(spacing: 8) {
+                Image(systemName: "lamp.desk.fill")
+                    .foregroundStyle(Color.brass)
+                Text("Lamp Focus · Next 3 hours")
+                    .fontWeight(.semibold)
+                Text(LampFocusWindow.windowLabel(now: context.date))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Spacer(minLength: 8)
+                Button("Turn Off") {
+                    withAnimation(.snappy) { store.lampFocus = false }
+                }
+                #if os(macOS)
+                .buttonStyle(.link)
+                #else
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.brass)
+                #endif
+            }
+            .font(.caption)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color.brass.opacity(0.11))
+        }
+    }
+}
+
+/// Quiet warm desk-lamp empty state when nothing remains due today.
+struct AllClearLampView: View {
+    var title: String = "All clear for today"
+    var subtitle: String = "Nothing left on your desk — enjoy the quiet."
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [Color.brass.opacity(0.24), Color.brass.opacity(0)],
+                            center: .center,
+                            startRadius: 2,
+                            endRadius: 34
+                        )
+                    )
+                    .frame(width: 68, height: 68)
+                Image(systemName: "lamp.desk.fill")
+                    .font(.system(size: 26, weight: .regular))
+                    .foregroundStyle(Color.brass)
+            }
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.parchment)
+            Text(subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.vertical, 20)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity)
+    }
+}
+#endif

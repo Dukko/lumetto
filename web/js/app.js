@@ -159,6 +159,7 @@ const state = {
   alertsEnabled: savedAlertsEnabled,
   alertsLead: savedAlertsLead,
   mutedCalendars: savedMutedCalendars,
+  lampFocus: false,
 };
 
 const el = {
@@ -1012,6 +1013,13 @@ function renderAll({ skipTasksRail = false } = {}) {
     el.calendarNoticeBar.hidden = false;
     el.calendarNoticeBar.innerHTML = `<span>Showing read-only events. Connect Google Calendar in Settings to edit or drag events.</span><button type="button" class="pane-action" id="calNoticeConn">Settings</button>`;
     el.calendarNoticeBar.querySelector("#calNoticeConn")?.addEventListener("click", () => handleOpenConnections());
+  } else if (state.lampFocus) {
+    const now = new Date();
+    const end = new Date(now.getTime() + 180 * 60000);
+    const fmt = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    el.calendarNoticeBar.hidden = false;
+    el.calendarNoticeBar.innerHTML = `<span><strong>Lamp Focus</strong> · Next 3 hours (<span class="tnum">${esc(fmt(now))} – ${esc(fmt(end))}</span>)</span><button type="button" class="pane-action" id="calNoticeClearLamp">Turn off (L)</button>`;
+    el.calendarNoticeBar.querySelector("#calNoticeClearLamp")?.addEventListener("click", () => toggleLampFocus(false));
   } else if (state.contextMode !== "all") {
     const modeNames = { work: "Work", focus: "Focus", home: "Personal" };
     el.calendarNoticeBar.hidden = false;
@@ -1036,6 +1044,7 @@ function renderAll({ skipTasksRail = false } = {}) {
     defaultMinutes: state.defaultMinutes,
     iconPrefs: state.localPrefs.icons || {},
     contextMode: state.contextMode,
+    lampFocus: state.lampFocus,
     getEventColor,
     onSelectEvent: (ev) => openEventEditor(ev),
     onMoveResizeEvent: handleMoveResizeEvent,
@@ -1099,6 +1108,7 @@ function renderTasksRailOnly() {
     isTaskListVisible,
     iconPrefs: state.localPrefs.icons || {},
     contextMode: state.contextMode,
+    lampFocus: state.lampFocus,
     onJumpToDate: jumpToDate,
     onToggleUndated: () => {
       state.undatedOpen = !state.undatedOpen;
@@ -2128,23 +2138,110 @@ async function handleSetReminderDueDays(rem, daysFromToday) {
   }
 }
 
-async function handleToggleReminder(item) {
+function spawnTaskSpark(anchorEl) {
+  if (!anchorEl || typeof anchorEl.getBoundingClientRect !== "function") return;
+  const rect = anchorEl.getBoundingClientRect();
+  if (!rect.width && !rect.height) return;
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const burst = document.createElement("div");
+  burst.className = "lumetto-spark-burst";
+  burst.style.left = `${cx}px`;
+  burst.style.top = `${cy}px`;
+  const ring = document.createElement("div");
+  ring.className = "lumetto-spark-ring";
+  burst.appendChild(ring);
+  for (let i = 0; i < 6; i += 1) {
+    const ray = document.createElement("div");
+    ray.className = "lumetto-spark-ray";
+    ray.style.setProperty("--ray-angle", `${i * 60}deg`);
+    burst.appendChild(ray);
+  }
+  document.body.appendChild(burst);
+  window.setTimeout(() => burst.remove(), 460);
+
+  const row = anchorEl.closest(".task-row, .grid-item, .allday-chip");
+  if (row) {
+    row.classList.remove("lumetto-row-flash");
+    void row.offsetWidth;
+    row.classList.add("lumetto-row-flash");
+  }
+}
+
+function openDueTodayCount() {
+  const now = new Date();
+  const endOfToday = addDays(new Date(now.getFullYear(), now.getMonth(), now.getDate()), 1);
+  let count = 0;
+  if (state.visibleSources.reminders) {
+    for (const r of state.data?.reminders?.items || []) {
+      if (r.completed || !r.due || !isTaskListVisible("reminders", r.listTitle || "")) continue;
+      const dt = parseDate(r.due);
+      if (dt && dt < endOfToday) count += 1;
+    }
+  }
+  if (state.visibleSources.trello) {
+    for (const c of state.data?.trello?.cards || []) {
+      if (c.dueComplete || !c.due || !isTaskListVisible("trello", c.listId || "")) continue;
+      const dt = parseDate(c.due);
+      if (dt && dt < endOfToday) count += 1;
+    }
+  }
+  return count;
+}
+
+function syncLampFocusButton() {
+  const btn = document.getElementById("lampFocusBtn");
+  if (!btn) return;
+  btn.classList.toggle("active", state.lampFocus);
+  btn.setAttribute("aria-pressed", String(state.lampFocus));
+  btn.title = state.lampFocus ? "Turn off Lamp Focus (L)" : "Lamp Focus — spotlight next 3 hours (L)";
+}
+
+function toggleLampFocus(forceState = null) {
+  const next = typeof forceState === "boolean" ? forceState : !state.lampFocus;
+  state.lampFocus = next;
+  syncLampFocusButton();
+  if (next) {
+    const todayKey = localDayKey(startOfToday());
+    const days = Array.from({ length: state.dayCount }, (_, i) => localDayKey(addDays(state.anchorDate, i)));
+    if (!days.includes(todayKey)) {
+      navigateCalendar(startOfToday(), { scrollToNow: true });
+      return;
+    }
+    const scroller = el.calendarMount?.querySelector(".cal-body-scroll");
+    if (scroller) {
+      const targetHour = Math.max(state.firstHour, new Date().getHours() - 1);
+      scroller.scrollTo({ top: Math.max(0, (targetHour - state.firstHour) * state.hourHeight), behavior: "smooth" });
+    }
+  }
+  renderAll();
+}
+
+async function handleToggleReminder(item, anchorEl = null) {
   const targetState = !item.completed;
+  const beforeOpen = targetState ? openDueTodayCount() : 0;
+  if (targetState) spawnTaskSpark(anchorEl);
   item.completed = targetState;
+  const clearedAll = targetState && beforeOpen > 0 && openDueTodayCount() === 0;
   renderAll();
   try {
     await api.patchReminder(item.id, { completed: targetState });
-    toast(targetState ? `Completed "${item.title}"` : `Reopened "${item.title}"`, {
-      undoLabel: "Undo",
-      onUndo: async () => {
-        try {
-          await api.patchReminder(item.id, { completed: !targetState });
-          await loadData();
-        } catch (err) {
-          toast(err.message || "Could not undo reminder update.", { type: "error" });
-        }
-      },
-    });
+    toast(
+      clearedAll
+        ? "All clear for today — desk lamp resting."
+        : (targetState ? `Completed "${item.title}"` : `Reopened "${item.title}"`),
+      {
+        undoLabel: "Undo",
+        onUndo: async () => {
+          try {
+            await api.patchReminder(item.id, { completed: !targetState });
+            await loadData();
+          } catch (err) {
+            toast(err.message || "Could not undo reminder update.", { type: "error" });
+          }
+        },
+      }
+    );
     await loadData();
   } catch (err) {
     item.completed = !targetState;
@@ -2153,23 +2250,31 @@ async function handleToggleReminder(item) {
   }
 }
 
-async function handleToggleCardDone(card) {
+async function handleToggleCardDone(card, anchorEl = null) {
   const next = !card.dueComplete;
+  const beforeOpen = next ? openDueTodayCount() : 0;
+  if (next) spawnTaskSpark(anchorEl);
   card.dueComplete = next;
+  const clearedAll = next && beforeOpen > 0 && openDueTodayCount() === 0;
   renderAll();
   try {
     await api.updateCard(card.id, { dueComplete: next });
-    toast(next ? `Completed "${card.name}"` : `Reopened "${card.name}"`, {
-      undoLabel: "Undo",
-      onUndo: async () => {
-        try {
-          await api.updateCard(card.id, { dueComplete: !next });
-          await loadData();
-        } catch (err) {
-          toast(err.message || "Could not undo card update.", { type: "error" });
-        }
-      },
-    });
+    toast(
+      clearedAll
+        ? "All clear for today — desk lamp resting."
+        : (next ? `Completed "${card.name}"` : `Reopened "${card.name}"`),
+      {
+        undoLabel: "Undo",
+        onUndo: async () => {
+          try {
+            await api.updateCard(card.id, { dueComplete: !next });
+            await loadData();
+          } catch (err) {
+            toast(err.message || "Could not undo card update.", { type: "error" });
+          }
+        },
+      }
+    );
     await loadData();
   } catch (err) {
     card.dueComplete = !next;
@@ -2728,6 +2833,7 @@ function openShortcutsDrawer() {
     ["N or C", "New event"],
     ["O", "New Work Out of Office"],
     ["F", "Search events/tasks & jump to date"],
+    ["L", "Toggle Lamp Focus (next 3 hours)"],
     ["G", "Got Time? availability finder"],
     ["S or /", "Search Markdown Vault"],
     ["A", "Toggle Assistant sidebar"],
@@ -2989,6 +3095,7 @@ function bindEvents() {
   });
   el.rangeHeading?.addEventListener("click", (e) => toggleDateJumpPopover(e.currentTarget));
   document.getElementById("searchJumpBtn")?.addEventListener("click", () => handleOpenSearchJump());
+  document.getElementById("lampFocusBtn")?.addEventListener("click", () => toggleLampFocus());
   document.getElementById("topbarMoreBtn")?.addEventListener("click", (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     showContextMenu(r.left, r.bottom + 6, [
@@ -3394,6 +3501,9 @@ function bindEvents() {
     } else if (k === "f") {
       e.preventDefault();
       handleOpenSearchJump();
+    } else if (k === "l") {
+      e.preventDefault();
+      toggleLampFocus();
     } else if (k === "g") {
       e.preventDefault();
       handleOpenGotTime();

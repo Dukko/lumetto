@@ -487,6 +487,50 @@ final class CarPlayCoreTests: XCTestCase {
         XCTAssertFalse(allHidden.isAlertAllowed(mutedCalendarKeys: [], isCalendarVisible: isVisible))
     }
 
+    func testLampFocusWindowContainsEventsTasksAndClampsMinutes() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let baseNow = ISO8601DateFormatter().date(from: "2026-03-10T14:00:00Z")!
+
+        let pastEvent = Event(id: "p", summary: "Past", start: "2026-03-10T12:00:00Z", end: "2026-03-10T14:00:00Z")
+        let activeEvent = Event(id: "a", summary: "Now", start: "2026-03-10T13:30:00Z", end: "2026-03-10T14:30:00Z")
+        let soonEvent = Event(id: "s", summary: "Soon", start: "2026-03-10T16:30:00Z", end: "2026-03-10T17:30:00Z")
+        let farEvent = Event(id: "f", summary: "Later", start: "2026-03-10T17:00:00Z", end: "2026-03-10T18:00:00Z")
+        let allDayToday = Event(id: "d", summary: "All Day", start: "2026-03-10", end: "2026-03-11", allDay: true)
+
+        XCTAssertFalse(LampFocusWindow.contains(event: pastEvent, now: baseNow, calendar: calendar))
+        XCTAssertTrue(LampFocusWindow.contains(event: activeEvent, now: baseNow, calendar: calendar))
+        XCTAssertTrue(LampFocusWindow.contains(event: soonEvent, now: baseNow, calendar: calendar))
+        XCTAssertFalse(LampFocusWindow.contains(event: farEvent, now: baseNow, calendar: calendar))
+        XCTAssertTrue(LampFocusWindow.contains(event: allDayToday, now: baseNow, calendar: calendar))
+
+        let overdue = baseNow.addingTimeInterval(-3600)
+        let inTwoHours = baseNow.addingTimeInterval(2 * 3600)
+        let tomorrow = baseNow.addingTimeInterval(24 * 3600)
+        XCTAssertTrue(LampFocusWindow.contains(taskDue: overdue, allDay: false, done: false, now: baseNow, calendar: calendar))
+        XCTAssertTrue(LampFocusWindow.contains(taskDue: inTwoHours, allDay: false, done: false, now: baseNow, calendar: calendar))
+        XCTAssertFalse(LampFocusWindow.contains(taskDue: inTwoHours, allDay: false, done: true, now: baseNow, calendar: calendar))
+        XCTAssertFalse(LampFocusWindow.contains(taskDue: tomorrow, allDay: false, done: false, now: baseNow, calendar: calendar))
+        XCTAssertFalse(LampFocusWindow.contains(taskDue: nil, allDay: false, done: false, now: baseNow, calendar: calendar))
+
+        let otherDay = calendar.date(byAdding: .day, value: 1, to: baseNow)!
+        XCTAssertNil(LampFocusWindow.minuteRange(on: otherDay, now: baseNow, firstHour: 6, lastHour: 23, calendar: calendar))
+        XCTAssertEqual(
+            LampFocusWindow.minuteRange(on: baseNow, now: baseNow, firstHour: 6, lastHour: 23, calendar: calendar),
+            (13 * 60 + 45)...(17 * 60)
+        )
+        let earlyNow = ISO8601DateFormatter().date(from: "2026-03-10T06:05:00Z")!
+        XCTAssertEqual(
+            LampFocusWindow.minuteRange(on: earlyNow, now: earlyNow, firstHour: 6, lastHour: 23, calendar: calendar),
+            (6 * 60)...(9 * 60 + 5)
+        )
+        let lateNow = ISO8601DateFormatter().date(from: "2026-03-10T22:00:00Z")!
+        XCTAssertEqual(
+            LampFocusWindow.minuteRange(on: lateNow, now: lateNow, firstHour: 6, lastHour: 23, calendar: calendar),
+            (21 * 60 + 45)...(23 * 60)
+        )
+    }
+
     func testCaptureItemRequestIncludesCalendarIDWhenSet() {
         var item = CaptureItem(kind: .event, title: "Planning", start: now, account: "icloud")
         XCTAssertNil(item.request.body["calendarId"])

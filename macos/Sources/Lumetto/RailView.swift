@@ -95,19 +95,18 @@ struct RailView: View {
                 }
             }
             if dated.isEmpty && !store.undatedOnly {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("No dated tasks", systemImage: "calendar.badge.clock")
-                        .font(.subheadline.weight(.medium))
-                    Text("Drag an undated item onto the calendar to schedule it.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Button("Quick Capture") {
-                        store.editor = .capture(.reminder, title: "", start: nil)
+                if search.value.trimmingCharacters(in: .whitespaces).isEmpty {
+                    AllClearLampView()
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("No matching dated tasks", systemImage: "calendar.badge.clock")
+                            .font(.subheadline.weight(.medium))
+                        Text("Drag an undated item onto the calendar to schedule it.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .padding(.vertical, 6)
                 }
-                .padding(.vertical, 6)
             }
             Section {
                 if store.undatedOpen || store.undatedOnly {
@@ -213,6 +212,7 @@ struct TaskRow: View {
             }
         }
         .padding(.vertical, 3)
+        .opacity(store.lampFocus && !LampFocusWindow.contains(taskDue: task.due, allDay: task.allDay, done: task.done) ? 0.42 : 1)
         .draggable(task.id)
         .contextMenu { TaskMenu(task: task) }
     }

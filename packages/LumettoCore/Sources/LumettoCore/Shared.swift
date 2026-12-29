@@ -147,3 +147,70 @@ public extension Bundle {
         return short
     }
 }
+
+/// Pure calculations for Lamp Focus — the warm study-lamp spotlight over the next 3 hours.
+public enum LampFocusWindow: Sendable {
+    public static let leadMinutes = 15
+    public static let durationMinutes = 180
+
+    /// Date interval spanning `[now - 15m, now + 3h]`.
+    public static func interval(now: Date = .now) -> DateInterval {
+        let start = now.addingTimeInterval(TimeInterval(-leadMinutes * 60))
+        let end = now.addingTimeInterval(TimeInterval(durationMinutes * 60))
+        return DateInterval(start: start, end: end)
+    }
+
+    /// True when an event is active during the next 3 hours (or all-day covering today).
+    public static func contains(event: Event, now: Date = .now, calendar: Calendar = .current) -> Bool {
+        guard let start = event.startDate, let end = event.endDate else { return false }
+        if event.allDay == true {
+            let startOfToday = calendar.startOfDay(for: now)
+            let endOfToday = calendar.date(byAdding: .day, value: 1, to: startOfToday) ?? startOfToday.addingTimeInterval(86400)
+            return start <= endOfToday && end >= startOfToday
+        }
+        let windowEnd = now.addingTimeInterval(TimeInterval(durationMinutes * 60))
+        return start < windowEnd && end > now
+    }
+
+    /// True when an open task is overdue or due within the next 3 hours (all-day tasks due today included).
+    public static func contains(
+        taskDue due: Date?,
+        allDay: Bool,
+        done: Bool,
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> Bool {
+        guard !done, let due else { return false }
+        if allDay {
+            let startOfToday = calendar.startOfDay(for: now)
+            let endOfToday = calendar.date(byAdding: .day, value: 1, to: startOfToday) ?? startOfToday.addingTimeInterval(86400)
+            return due < endOfToday
+        }
+        let windowEnd = now.addingTimeInterval(TimeInterval(durationMinutes * 60))
+        return due <= windowEnd
+    }
+
+    /// Clamped minute range within `[firstHour * 60, lastHour * 60]` for `day` if it is today.
+    public static func minuteRange(
+        on day: Date,
+        now: Date = .now,
+        firstHour: Int,
+        lastHour: Int,
+        calendar: Calendar = .current
+    ) -> ClosedRange<Int>? {
+        guard calendar.isDate(day, inSameDayAs: now) else { return nil }
+        let nowMins = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
+        let start = max(firstHour * 60, nowMins - leadMinutes)
+        let end = min(lastHour * 60, nowMins + durationMinutes)
+        return start < end ? start...end : nil
+    }
+
+    /// Human-readable range label for the spotlight bar, e.g. `"2:15 PM – 5:15 PM"`.
+    public static func windowLabel(
+        now: Date = .now,
+        formatter: (Date) -> String = { $0.formatted(date: .omitted, time: .shortened) }
+    ) -> String {
+        let end = now.addingTimeInterval(TimeInterval(durationMinutes * 60))
+        return "\(formatter(now)) – \(formatter(end))"
+    }
+}

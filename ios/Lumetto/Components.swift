@@ -16,15 +16,39 @@ struct TaskCell: View {
     let task: TaskItem
     @EnvironmentObject var store: Store
     @EnvironmentObject var mobile: Mobile
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sparkTick = 0
+    @State private var pendingDone = false
+    @State private var flashRow = false
 
     var body: some View {
         let overdue = !task.done && task.due.map { Bucket.of($0) == .overdue } == true
         let isCard = { if case .card = task { return true }; return false }()
+        let visuallyChecked = task.checked || pendingDone
         HStack(spacing: 4) {
-            Button { Task { await mobile.toggle(task) } } label: {
-                Image(systemName: task.checked ? (isCard ? "checkmark.square.fill" : "checkmark.circle.fill") : (isCard ? "square" : "circle"))
+            Button {
+                if !task.checked && !pendingDone {
+                    sparkTick += 1
+                    pendingDone = true
+                    withAnimation(.easeOut(duration: 0.14)) { flashRow = true }
+                    Task { @MainActor in
+                        if !store.showDone && !reduceMotion {
+                            try? await Task.sleep(for: .milliseconds(210))
+                        }
+                        await mobile.toggle(task)
+                        pendingDone = false
+                        withAnimation(.easeOut(duration: 0.25)) { flashRow = false }
+                    }
+                } else if !pendingDone {
+                    Task { await mobile.toggle(task) }
+                }
+            } label: {
+                Image(systemName: visuallyChecked ? (isCard ? "checkmark.square.fill" : "checkmark.circle.fill") : (isCard ? "square" : "circle"))
                     .font(.title2)
-                    .foregroundStyle(task.checked ? Color.personal : overdue ? Color.danger : task.tint)
+                    .foregroundStyle(visuallyChecked ? Color.personal : overdue ? Color.danger : task.tint)
+                    .scaleEffect(pendingDone && !reduceMotion ? 1.18 : 1.0)
+                    .animation(.spring(response: 0.24, dampingFraction: 0.62), value: pendingDone)
+                    .overlay { TaskSparkBurst(trigger: sparkTick) }
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -32,7 +56,7 @@ struct TaskCell: View {
             .accessibilityLabel(task.checked ? "Reopen \(task.title)" : "Complete \(task.title)")
             Button { mobile.route = Route(task) } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    GlyphTitle(title: task.title).strikethrough(task.done).lineLimit(2).multilineTextAlignment(.leading)
+                    GlyphTitle(title: task.title).strikethrough(task.done || pendingDone).lineLimit(2).multilineTextAlignment(.leading)
                     HStack(spacing: 6) {
                         if let due = task.dueLabel { Text(due).foregroundStyle(overdue ? Color.danger : .secondary).monospacedDigit() }
                         Text(task.context).lineLimit(1)
@@ -52,7 +76,7 @@ struct TaskCell: View {
             .buttonStyle(.borderless)
             .tint(.parchment)
         }
-        .listRowBackground(Color.surface)
+        .listRowBackground(Color.surface.overlay(Color.brass.opacity(flashRow ? 0.14 : 0)))
         // The check box already pads the row, so the list's own insets can be small.
         .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 16))
         .swipeActions(edge: .leading) {

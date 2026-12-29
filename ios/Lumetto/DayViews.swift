@@ -114,6 +114,7 @@ struct DayGrid: View {
                 }
             }
             if !allDay.isEmpty || !above.isEmpty { allDayList(allDay, above) }
+            if store.lampFocus { LampFocusBanner() }
             ScrollViewReader { proxy in
                 ScrollView {
                     ZStack(alignment: .topLeading) {
@@ -149,6 +150,7 @@ struct DayGrid: View {
                                             y: CGFloat(block.start - first * 60) / 60 * hourHeight)
                             }
                         }
+                        LampBeamOverlay(day: day, firstHour: first, lastHour: last, hourHeight: hourHeight, active: store.lampFocus, gutter: gutter)
                         if Calendar.current.isDateInToday(day) { nowLine(first: first, last: last) }
                     }
                     .padding(.bottom, 90)
@@ -173,6 +175,13 @@ struct DayGrid: View {
                 .onChange(of: openHour) { _, newValue in
                     withAnimation(.snappy) {
                         proxy.scrollTo(OpenHour.scrollHour(newValue, first: first, last: last), anchor: .top)
+                    }
+                }
+                .onChange(of: store.lampFocus) { _, active in
+                    if active {
+                        withAnimation(.snappy) {
+                            proxy.scrollTo(OpenHour.scrollHour(OpenHour.currentTime, first: first, last: last), anchor: .top)
+                        }
                     }
                 }
             }
@@ -318,14 +327,7 @@ struct DayGrid: View {
     /// A check box and a title, for a reminder or card.
     private func chip(_ task: TaskItem) -> some View {
         HStack(spacing: 5) {
-            Button { Task { await mobile.toggle(task) } } label: {
-                Image(systemName: { if case .card = task { return task.checked ? "checkmark.square.fill" : "square" }
-                                     return task.checked ? "checkmark.circle.fill" : "circle" }())
-                    .foregroundStyle(task.tint)
-                    .frame(minWidth: 44, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(task.checked ? "Reopen \(task.title)" : "Complete \(task.title)")
+            TimelineCheckButton(task: task)
             Button { mobile.route = Route(task) } label: {
                 GlyphTitle(title: task.title).strikethrough(task.done).lineLimit(1)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -340,17 +342,20 @@ struct DayGrid: View {
         switch block.item {
         case .event(let event): tile(event, height: height)
         case .task(let task):
+            let lampDim = store.lampFocus && !LampFocusWindow.contains(taskDue: task.due, allDay: task.allDay, done: task.done)
             chip(task)
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 4)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .background(task.tint.opacity(0.18), in: .rect(cornerRadius: 7))
                 .clipped()
+                .opacity(lampDim ? 0.36 : 1)
         }
     }
 
     private func tile(_ event: Event, height: CGFloat) -> some View {
-        Button { mobile.route = .event(event) } label: {
+        let lampDim = store.lampFocus && !LampFocusWindow.contains(event: event)
+        return Button { mobile.route = .event(event) } label: {
             HStack(alignment: .top, spacing: 5) {
                 if event.copies == nil {
                     Circle().fill(event.tint).frame(width: 6, height: 6)
@@ -380,7 +385,7 @@ struct DayGrid: View {
             .background(event.blockTint.opacity(0.2), in: .rect(cornerRadius: 7))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(event.blockTint.opacity(0.45), lineWidth: 0.75))
             .foregroundStyle(Color.parchment)
-            .opacity(event.isHiddenPreview == true ? 0.45 : 1)
+            .opacity(event.isHiddenPreview == true ? 0.45 : lampDim ? 0.36 : 1)
         }
         .buttonStyle(.plain)
         .inviteStyle(event)
@@ -424,11 +429,52 @@ struct DayGrid: View {
                         .padding(.vertical, 1)
                         .background(Color.brass, in: Capsule())
                         .frame(width: gutter)
-                    Rectangle().fill(Color.brass).frame(height: 2)
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Color.brass).frame(height: 2)
+                        NowEmberDot().offset(x: -5)
+                    }
                 }
                 .offset(y: CGFloat(mins - first * 60) / 60 * hourHeight - 7)
                 .allowsHitTesting(false)
             }
         }
+    }
+}
+
+private struct TimelineCheckButton: View {
+    let task: TaskItem
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var mobile: Mobile
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sparkTick = 0
+    @State private var pendingDone = false
+
+    var body: some View {
+        let isCard = { if case .card = task { return true }; return false }()
+        let visuallyChecked = task.checked || pendingDone
+        Button {
+            if !task.checked && !pendingDone {
+                sparkTick += 1
+                pendingDone = true
+                Task { @MainActor in
+                    if !store.showDone && !reduceMotion {
+                        try? await Task.sleep(for: .milliseconds(210))
+                    }
+                    await mobile.toggle(task)
+                    pendingDone = false
+                }
+            } else if !pendingDone {
+                Task { await mobile.toggle(task) }
+            }
+        } label: {
+            Image(systemName: visuallyChecked ? (isCard ? "checkmark.square.fill" : "checkmark.circle.fill") : (isCard ? "square" : "circle"))
+                .foregroundStyle(visuallyChecked ? Color.personal : task.tint)
+                .scaleEffect(pendingDone && !reduceMotion ? 1.18 : 1.0)
+                .animation(.spring(response: 0.24, dampingFraction: 0.62), value: pendingDone)
+                .overlay { TaskSparkBurst(trigger: sparkTick) }
+                .frame(minWidth: 44, maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(task.checked ? "Reopen \(task.title)" : "Complete \(task.title)")
     }
 }

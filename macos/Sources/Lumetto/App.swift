@@ -237,6 +237,16 @@ struct ContentView: View {
             }
             .help("Search & jump to date (F or ⌘K)")
         }
+        ToolbarItem {
+            Button {
+                withAnimation(.snappy) { store.toggleLampFocus() }
+            } label: {
+                Label("Lamp Focus", systemImage: store.lampFocus ? "lamp.desk.fill" : "lamp.desk")
+                    .foregroundStyle(store.lampFocus ? Color.brass : .primary)
+            }
+            .help(store.lampFocus ? "Turn off Lamp Focus (L)" : "Lamp Focus — spotlight next 3 hours (L)")
+            .accessibilityValue(store.lampFocus ? "On, next 3 hours" : "Off")
+        }
         ToolbarSpacer(.fixed)
         ToolbarItemGroup {
             Button {
@@ -343,6 +353,7 @@ struct ContentView: View {
             case "s", "/": store.editor = .vault
             case "f": store.editor = .search
             case "g": store.editor = .gotTime
+            case "l": withAnimation(.snappy) { store.toggleLampFocus() }
             case "?": store.editor = .shortcuts
             case "r": Task { await store.forceRefresh(showFeedback: true) }
             case "t": store.jump(to: .now)

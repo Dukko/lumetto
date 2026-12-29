@@ -36,6 +36,21 @@ struct TodayView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        withAnimation(.snappy) {
+                            store.toggleLampFocus()
+                            if store.lampFocus && !Calendar.current.isDateInToday(mobile.day) {
+                                mobile.select(.now)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: store.lampFocus ? "lamp.desk.fill" : "lamp.desk")
+                            .foregroundStyle(store.lampFocus ? Color.brass : .primary)
+                    }
+                    .accessibilityLabel("Lamp Focus")
+                    .accessibilityValue(store.lampFocus ? "On, next 3 hours" : "Off")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Got time?", systemImage: "hourglass") { mobile.route = .gotTime }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -45,6 +60,7 @@ struct TodayView: View {
         }
         .sensoryFeedback(.success, trigger: mobile.ticks)
         .sensoryFeedback(.selection, trigger: mobile.day)
+        .sensoryFeedback(.impact(weight: .light), trigger: store.lampFocus)
     }
 
     private var dayColumn: some View {
@@ -127,7 +143,10 @@ private struct TodayTasksPane: View {
             List {
                 if !overdue.isEmpty {
                     Section {
-                        ForEach(overdue) { TaskCell(task: $0) }
+                        ForEach(overdue) { task in
+                            TaskCell(task: task)
+                                .opacity(store.lampFocus && !LampFocusWindow.contains(taskDue: task.due, allDay: task.allDay, done: task.done) ? 0.45 : 1)
+                        }
                     } header: {
                         HStack {
                             Text("Overdue · \(overdue.count)")
@@ -144,12 +163,18 @@ private struct TodayTasksPane: View {
                 }
                 if !dueOnDay.isEmpty {
                     Section(isToday ? "Due Today · \(dueOnDay.count)" : "\(day.formatted(.dateTime.weekday(.abbreviated).month().day())) · \(dueOnDay.count)") {
-                        ForEach(dueOnDay) { TaskCell(task: $0) }
+                        ForEach(dueOnDay) { task in
+                            TaskCell(task: task)
+                                .opacity(store.lampFocus && !LampFocusWindow.contains(taskDue: task.due, allDay: task.allDay, done: task.done) ? 0.45 : 1)
+                        }
                     }
                 }
                 if !upNext.isEmpty {
                     Section("Up Next · \(allUpNext.count)") {
-                        ForEach(upNext) { TaskCell(task: $0) }
+                        ForEach(upNext) { task in
+                            TaskCell(task: task)
+                                .opacity(store.lampFocus && !LampFocusWindow.contains(taskDue: task.due, allDay: task.allDay, done: task.done) ? 0.45 : 1)
+                        }
                         if allUpNext.count > 12 {
                             Button("See all \(allUpNext.count) in Tasks") {
                                 mobile.page = .tasks
@@ -168,7 +193,7 @@ private struct TodayTasksPane: View {
             }
             .overlay {
                 if overdue.isEmpty && dueOnDay.isEmpty && upNext.isEmpty {
-                    ContentUnavailableView("All clear", systemImage: "checkmark.circle")
+                    AllClearLampView()
                 }
             }
         }

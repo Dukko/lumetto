@@ -338,6 +338,9 @@ struct CalendarView: View {
             .padding(.vertical, 4)
             .background(Color.surface)
         }
+        if store.lampFocus {
+            LampFocusBanner()
+        }
         let problem = store.data.errors?["calendar"]
         let sources = store.data.calendar?.sources.map { Array($0.values) } ?? []
         if let message = store.error ?? problem.map({ "Calendar sync issue: \($0)" })
@@ -349,20 +352,6 @@ struct CalendarView: View {
             }
             .font(.callout).padding(.horizontal, 12).padding(.vertical, 6)
             .background(Color.brass.opacity(0.12))
-        }
-        if !store.showSidebar && store.hiddenCalendarCount > 0 {
-            let count = store.hiddenCalendarCount
-            HStack(spacing: 8) {
-                Label("\(count) calendar\(count == 1 ? "" : "s") hidden", systemImage: "eye.slash")
-                    .foregroundStyle(Color.muted)
-                Spacer()
-                Button("Show Sidebar") { store.showSidebar = true }
-                    .buttonStyle(.link)
-            }
-            .font(.caption)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-            .background(Color.surface)
         }
     }
 
@@ -526,7 +515,7 @@ struct CalendarView: View {
                     }
                     strip(width, stripDays: stripDays, height: gridHeight) { day in
                         // Skips the columns a swipe only moved. Store changes still redraw them.
-                        DayColumn(day: day, width: width, events: eventsByDay[day] ?? [], reminders: remindersByDay[day] ?? [])
+                        DayColumn(day: day, width: width, events: eventsByDay[day] ?? [], reminders: remindersByDay[day] ?? [], lampFocus: store.lampFocus)
                             .equatable()
                     }
                 }
@@ -540,6 +529,13 @@ struct CalendarView: View {
             .onChange(of: openHour) { _, newValue in
                 withAnimation(.snappy) {
                     proxy.scrollTo(OpenHour.scrollHour(newValue, first: firstHour, last: lastHour), anchor: .top)
+                }
+            }
+            .onChange(of: store.lampFocus) { _, active in
+                if active {
+                    withAnimation(.snappy) {
+                        proxy.scrollTo(OpenHour.scrollHour(OpenHour.currentTime, first: firstHour, last: lastHour), anchor: .top)
+                    }
                 }
             }
             .overlay(alignment: .top) {
@@ -663,13 +659,14 @@ private struct DayColumn: View, Equatable {
     let width: CGFloat
     let events: [Event]
     let reminders: [Reminder]
+    let lampFocus: Bool
     @EnvironmentObject var store: Store
     // Local state lives in a Box: see build.sh about the @State macro.
     @StateObject private var draft = Box<ClosedRange<Int>?>(nil)
     @StateObject private var dropping = Box(false)
 
     nonisolated static func == (a: DayColumn, b: DayColumn) -> Bool {
-        a.day == b.day && a.width == b.width && a.events == b.events && a.reminders == b.reminders
+        a.day == b.day && a.width == b.width && a.events == b.events && a.reminders == b.reminders && a.lampFocus == b.lampFocus
     }
 
     var body: some View {
@@ -697,16 +694,29 @@ private struct DayColumn: View, Equatable {
 
             ForEach(layOut(items)) { placed in
                 let w = width / CGFloat(placed.columns)
-                GridBlock(placed: placed, day: day, columnWidth: width, slim: w < 72)
+                let dimmed: Bool = {
+                    guard lampFocus else { return false }
+                    switch placed.kind {
+                    case .event(let e): return !LampFocusWindow.contains(event: e)
+                    case .reminder(let r): return !LampFocusWindow.contains(taskDue: DateParser.parse(r.due), allDay: r.allDay == true, done: r.completed == true)
+                    }
+                }()
+                GridBlock(placed: placed, day: day, columnWidth: width, slim: w < 72, dimmedByLamp: dimmed)
                     .frame(width: max(1, w - 4), height: max(24, yFor(placed.end) - yFor(placed.start) - 2))
                     .offset(x: CGFloat(placed.column) * w + 2, y: yFor(placed.start))
             }
+
+            LampBeamOverlay(day: day, firstHour: firstHour, lastHour: lastHour, hourHeight: hourHeight, active: lampFocus)
 
             if Calendar.current.isDateInToday(day) {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     let mins = minutes(context.date)
                     if mins >= firstHour * 60 && mins <= lastHour * 60 {
-                        Color.brass.frame(height: 2).offset(y: yFor(mins) - 1)
+                        ZStack(alignment: .leading) {
+                            Color.brass.frame(height: 2)
+                            NowEmberDot().offset(x: -5)
+                        }
+                        .offset(y: yFor(mins) - 1)
                     }
                 }
                 .allowsHitTesting(false)
@@ -765,6 +775,7 @@ private struct GridBlock: View {
     let columnWidth: CGFloat
     /// Too little room beside other items for the checkbox as well as the title.
     let slim: Bool
+    let dimmedByLamp: Bool
     @EnvironmentObject var store: Store
     // Gesture state snaps back by itself if a drag is cancelled without ending.
     @GestureState private var moving = CGSize.zero
@@ -793,6 +804,7 @@ private struct GridBlock: View {
             .help(reminder.title ?? "")
             .background(Color.reminderList(reminder.listId).opacity(0.18), in: RoundedRectangle(cornerRadius: 7))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.reminderList(reminder.listId).opacity(0.45)))
+            .opacity(dimmedByLamp ? 0.36 : 1)
             .draggable(TaskItem.reminder(reminder).id)
             .contextMenu { TaskMenu(task: .reminder(reminder)) }
         }
@@ -835,7 +847,7 @@ private struct GridBlock: View {
         }
         .padding(.bottom, -stretching)
         // See-through while dragged, so the landing spot underneath shows.
-        .opacity(moving != .zero ? 0.6 : event.isHiddenPreview == true ? 0.45 : past ? 0.52 : 1)
+        .opacity(moving != .zero ? 0.6 : event.isHiddenPreview == true ? 0.45 : dimmedByLamp ? 0.36 : past ? 0.52 : 1)
         .offset(moving)
         .background(alignment: .topLeading) { if moving != .zero { dropPreview(event) } }
         .zIndex(moving == .zero ? 0 : 1)
