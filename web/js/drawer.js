@@ -1686,10 +1686,11 @@ export function showWhatsNewModal({ release, onTryAction = null, onOpenChangelog
   if (!dlg.open) dlg.showModal();
 }
 
-export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, alertSettings = null, calendars = [], reminderLists = [], vaultUsageSync = true, onUpdateSetting, onUpdateAlerts, onToggleMuteCalendar, onToggleVaultSync, onTogglePrefSync, onOpenShortcuts, onOpenCalendarManager, onOpenChangelog = null, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep }) {
+export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, granolaConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, alertSettings = null, calendars = [], reminderLists = [], vaultUsageSync = true, onUpdateSetting, onUpdateAlerts, onToggleMuteCalendar, onToggleVaultSync, onTogglePrefSync, onOpenShortcuts, onOpenCalendarManager, onOpenChangelog = null, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep, onDisconnectGranola, onSaveGranola, onSyncGranola }) {
   titleEl.textContent = "Settings & Connections";
   const g = status.google || {};
   const t = status.trello || {};
+  const gr = granolaConfig || status.granola || {};
   const work = g.accounts?.work || {};
   const personal = g.accounts?.personal || {};
   const redirectUri = g.redirectUri || "";
@@ -1879,6 +1880,62 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
           <button type="button" class="btn-primary" id="autoPrepRunBtn">Run now</button>
         </div>
       </form>
+      </div>
+    </details>
+
+    <details class="conn-accordion" ${false ? "open" : ""}>
+      <summary><h3>Granola Meetings (Optional)</h3>
+        <span class="status-tag ${gr.running || gr.connected ? "live" : ""}">${gr.running ? "Syncing…" : gr.syncEnabled && gr.connected ? "Auto-sync" : gr.connected ? "Connected" : "Not connected"}</span></summary>
+      <div class="conn-accordion-body">
+        <p class="conn-help">Connect Granola’s read-only free-tier MCP (last 30 days) via OAuth. After meetings finish, Lumetto matches each Granola summary to your Obsidian prep note and condenses both into one note. Before a meeting, use <strong>Copy for Granola</strong> on any prep note.</p>
+        <div class="oauth-row">
+          <div class="oauth-info">
+            <strong>${gr.connected ? esc(gr.email || "Granola") : "Granola account"}</strong>
+            <span>${gr.connected ? esc([gr.workspace, gr.plan ? `${gr.plan} plan` : ""].filter(Boolean).join(" · ") || "OAuth connected") : "Disconnected"}</span>
+          </div>
+          ${gr.connected
+            ? `<div class="oauth-btns">
+                <a class="btn-ghost" href="/api/v1/auth/granola/start" style="text-decoration:none">Reconnect</a>
+                <button type="button" class="btn-ghost" id="granolaDiscBtn">Disconnect</button>
+              </div>`
+            : `<a class="btn-primary" href="/api/v1/auth/granola/start" style="text-decoration:none">Connect Granola</a>`}
+        </div>
+        <form id="granolaForm" class="field" style="gap:9px;margin-top:10px">
+          <div class="field-row">
+            <div class="field">
+              <label for="granolaMode">Sync mode</label>
+              <select id="granolaMode">
+                <option value="condense" ${(gr.syncMode || "condense") === "condense" ? "selected" : ""}>AI condense prep + Granola</option>
+                <option value="merge" ${gr.syncMode === "merge" ? "selected" : ""}>Direct merge (no AI)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="granolaLookback">Lookback window</label>
+              <select id="granolaLookback">
+                ${[3, 7, 14, 30].map((d) => `<option value="${d}" ${Number(gr.lookbackDays || 7) === d ? "selected" : ""}>${d} days</option>`).join("")}
+              </select>
+            </div>
+          </div>
+          <label class="checkbox-line">
+            <input id="granolaEnabled" type="checkbox" ${gr.syncEnabled ? "checked" : ""}>
+            <span>Auto-sync after meetings (every ~10 min)</span>
+          </label>
+          <label class="checkbox-line">
+            <input id="granolaCreateMissing" type="checkbox" ${gr.createIfMissing ? "checked" : ""}>
+            <span>Also create notes for unprepped Granola meetings</span>
+          </label>
+          <div class="field">
+            <label for="granolaRedirectUri">OAuth callback URI override (optional)</label>
+            <input id="granolaRedirectUri" type="url" value="${esc(gr.customRedirectUri || "")}" placeholder="${esc(gr.redirectUri || "https://your-lumetto-host.example/api/v1/auth/granola/callback")}">
+          </div>
+          ${gr.redirectUri ? `<div class="code-box"><span>${esc(gr.redirectUri)}</span><button type="button" class="pane-action" data-copy="${esc(gr.redirectUri)}">Copy</button></div>` : ""}
+          ${gr.lastSyncAt ? `<span class="hint">Last sync: ${esc(gr.lastSummary || "done")}</span>` : ""}
+          <div class="obs-action-btns">
+            <button type="submit" class="btn-ghost">Save settings</button>
+            <button type="button" class="pane-action" id="granolaPreviewBtn" ${!gr.connected ? "disabled" : ""}>Preview (Dry Run)</button>
+            <button type="button" class="btn-primary" id="granolaSyncBtn" ${!gr.connected ? "disabled" : ""}>Sync now</button>
+          </div>
+        </form>
       </div>
     </details>
 
@@ -2224,6 +2281,37 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
       model: bodyEl.querySelector("#autoPrepModel").value.trim() || null,
     });
   });
+  bodyEl.querySelector("#granolaDiscBtn")?.addEventListener("click", async () => {
+    const ok = await confirmDialog({
+      title: "Disconnect Granola?",
+      message: "Stop syncing Granola meeting summaries into Obsidian? Existing notes will not be removed.",
+      confirmLabel: "Disconnect",
+      danger: true,
+    });
+    if (ok) onDisconnectGranola?.();
+  });
+  bodyEl.querySelector("#granolaForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    onSaveGranola?.({
+      syncEnabled: bodyEl.querySelector("#granolaEnabled").checked,
+      syncMode: bodyEl.querySelector("#granolaMode").value,
+      lookbackDays: Number(bodyEl.querySelector("#granolaLookback").value) || 7,
+      createIfMissing: bodyEl.querySelector("#granolaCreateMissing").checked,
+      redirectUri: bodyEl.querySelector("#granolaRedirectUri").value.trim(),
+    });
+  });
+  bodyEl.querySelector("#granolaPreviewBtn")?.addEventListener("click", () => {
+    onSyncGranola?.({
+      dryRun: true,
+      lookbackDays: Number(bodyEl.querySelector("#granolaLookback").value) || 7,
+    });
+  });
+  bodyEl.querySelector("#granolaSyncBtn")?.addEventListener("click", () => {
+    onSyncGranola?.({
+      dryRun: false,
+      lookbackDays: Number(bodyEl.querySelector("#granolaLookback").value) || 7,
+    });
+  });
 
   bodyEl.querySelectorAll("[data-copy]").forEach((btn) => {
     btn.addEventListener("click", () => onCopy(btn.getAttribute("data-copy")));
@@ -2311,7 +2399,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
     onSave(payload);
   });
 
-  const connForms = ["#googleCredsForm", "#trelloCredsForm", "#skykeepCredsForm", "#aiCredsForm", "#mirrorForm", "#autoPrepForm"];
+  const connForms = ["#googleCredsForm", "#trelloCredsForm", "#skykeepCredsForm", "#aiCredsForm", "#mirrorForm", "#autoPrepForm", "#granolaForm"];
   const snapConnForms = () => connForms.map((sel) => captureFormSnapshot(bodyEl.querySelector(sel))).join("\u0002");
   const initConnSnap = snapConnForms();
   bodyEl._lumettoDirtyCheck = () => {

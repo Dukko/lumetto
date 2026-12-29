@@ -1,4 +1,6 @@
+import LumettoCore
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 // iOS Vault views supporting both Local-First (Security-Scoped Bookmarks) and Self-Hosted modes.
@@ -577,6 +579,14 @@ struct NoteReader: View {
         .toolbar {
             Button(pins.contains(path) ? "Unpin" : "Pin", systemImage: pins.contains(path) ? "pin.fill" : "pin") {
                 Task { await pins.toggle(path, store) }
+            }
+            if let loaded = note {
+                Button("Copy for Granola", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = GranolaMarkdown.format(loaded.content ?? "")
+                }
+                if let gRaw = loaded.granolaUrl, let gUrl = URL(string: gRaw), gUrl.scheme == "https" || gUrl.scheme == "http" {
+                    Button("Granola", systemImage: "waveform") { openURL(gUrl) }
+                }
             }
             if let link = note?.obsidianUri, let url = URL(string: link), url.scheme == "obsidian" {
                 Button("Open in Obsidian", systemImage: "arrow.up.right.square") { openURL(url) }

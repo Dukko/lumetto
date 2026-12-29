@@ -693,4 +693,41 @@ final class CarPlayCoreTests: XCTestCase {
         XCTAssertEqual(OrganizeWorkHours.clamped(start: 16, end: 12).start, 16)
         XCTAssertEqual(OrganizeWorkHours.clamped(start: 16, end: 12).end, 17)
     }
+
+    func testGranolaMarkdownFormat() {
+        let raw = """
+        ---
+        title: "Weekly Sync"
+        date: 2026-12-29
+        tags:
+          - meeting-prep
+        ---
+
+        # Weekly Sync
+
+        <!-- lumetto:granola-start -->
+        ### Deep Heading
+        | Owner | Task |
+        | --- | --- |
+        | Alex | Send deck |
+        <!-- lumetto:granola-end -->
+
+        > [!note]- Pre-meeting prep
+        > - Ask about timeline
+
+
+        > - Follow up next week
+        """
+        let formatted = GranolaMarkdown.format(raw)
+        XCTAssertFalse(formatted.contains("meeting-prep"))
+        XCTAssertFalse(formatted.contains("lumetto:granola-start"))
+        XCTAssertFalse(formatted.contains("lumetto:granola-end"))
+        XCTAssertTrue(formatted.contains("## Deep Heading"))
+        XCTAssertTrue(formatted.contains("- Owner — Task"))
+        XCTAssertTrue(formatted.contains("- Alex — Send deck"))
+        XCTAssertTrue(formatted.contains("## Pre-meeting prep"))
+        XCTAssertTrue(formatted.contains("- Ask about timeline"))
+        XCTAssertTrue(formatted.contains("- Follow up next week"))
+        XCTAssertFalse(formatted.contains("\n\n\n"))
+    }
 }

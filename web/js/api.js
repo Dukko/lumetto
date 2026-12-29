@@ -211,6 +211,10 @@ export const api = {
   getAutoPrepConfig: () => request("/ai/autoprep/config"),
   saveAutoPrepConfig: (payload) => request("/ai/autoprep/config", { method: "POST", body: payload }),
   runAutoPrep: (payload = { dryRun: true }) => request("/ai/autoprep/run", { method: "POST", body: payload }),
+  disconnectGranola: () => request("/auth/granola/disconnect", { method: "POST" }),
+  getGranolaConfig: () => request("/granola/config"),
+  saveGranolaConfig: (payload) => request("/granola/config", { method: "POST", body: payload }),
+  syncGranola: (payload = { dryRun: false }) => request("/granola/sync", { method: "POST", body: payload }),
   streamAiChat: async ({ model, messages, context = null, signal = null, onEvent }) => {
     const resp = await fetch(`${API_BASE}/ai/chat`, {
       method: "POST",

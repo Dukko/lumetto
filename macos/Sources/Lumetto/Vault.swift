@@ -1,4 +1,5 @@
 import AppKit
+import LumettoCore
 import SwiftUI
 
 /// The calendar event or Trello card that notes get pinned to.
@@ -339,6 +340,16 @@ private struct NoteReader: View {
                     } else {
                         Button(isPinned ? "Pinned" : "Pin", systemImage: isPinned ? "pin.fill" : "pin", action: togglePin)
                     }
+                    if let gUrl = loaded.granolaUrl, !gUrl.isEmpty {
+                        Button("Granola") { open(gUrl, schemes: ["https", "http"]) }
+                            .help("Open meeting in Granola")
+                    }
+                    Button("Copy for Granola") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(GranolaMarkdown.format(loaded.content ?? ""), forType: .string)
+                        message.value = "Copied for Granola"
+                    }
+                    .help("Copy clean Markdown formatted for pasting into Granola")
                     if let uri = loaded.obsidianUri, !uri.isEmpty {
                         Button("Open in Obsidian") { open(uri, schemes: ["obsidian"]) }
                     }

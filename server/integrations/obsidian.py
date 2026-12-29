@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 import threading
 import time
 from datetime import datetime, timedelta
@@ -14,6 +15,100 @@ from server.config import _json_lock, load_obsidian_links, save_obsidian_links
 MEETING_FOLDERS = {"meetings", "meeting notes", "daily", "journal"}
 MEETING_TAGS = {"meeting", "meeting-prep"}
 EXCLUDED_SEGMENTS = {"node_modules", "templates", "private", "backups"}
+GRANOLA_BLOCK_START = "<!-- lumetto:granola-start -->"
+GRANOLA_BLOCK_END = "<!-- lumetto:granola-end -->"
+PREP_CALLOUT_HEADER = "> [!note]- Pre-meeting prep"
+_CALLOUT_HEADER_RE = re.compile(r"^>\s*\[![a-zA-Z0-9_-]+\][-+]?\s*(.*)$")
+_TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$")
+
+
+def _strip_frontmatter_raw(text: str) -> str:
+    _, body = _parse_frontmatter(text or "")
+    return body
+
+
+def format_for_granola_markdown(content: str) -> str:
+    """Format note Markdown into the subset Granola preserves when pasted into a note."""
+    text = _strip_frontmatter_raw(content or "")
+    out: list[str] = []
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if stripped in (GRANOLA_BLOCK_START, GRANOLA_BLOCK_END):
+            continue
+        if re.match(r"^#{3,6}\s+", stripped):
+            out.append(re.sub(r"^#{3,6}\s+", "## ", stripped))
+            continue
+        cm = _CALLOUT_HEADER_RE.match(stripped)
+        if cm:
+            label = cm.group(1).strip()
+            if label:
+                out.append(f"## {label}")
+            continue
+        if stripped.startswith(">"):
+            unquoted = re.sub(r"^>\s?", "", raw_line)
+            out.append(unquoted)
+            continue
+        if _TABLE_SEP_RE.match(stripped):
+            continue
+        if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
+            cells = [c.strip() for c in stripped.strip("|").split("|") if c.strip()]
+            if cells:
+                out.append("- " + " — ".join(cells))
+            continue
+        out.append(raw_line.rstrip())
+    collapsed = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    return collapsed
+
+
+def _extract_prep_callout(body: str) -> str | None:
+    lines = (body or "").splitlines()
+    for idx, line in enumerate(lines):
+        if line.strip() == PREP_CALLOUT_HEADER:
+            collected: list[str] = []
+            for next_line in lines[idx + 1 :]:
+                if next_line.startswith(">"):
+                    collected.append(re.sub(r"^>\s?", "", next_line))
+                else:
+                    break
+            return "\n".join(collected).strip()
+    return None
+
+
+def extract_original_prep_body(raw_note_content: str) -> str:
+    """Recover original pre-meeting prep from a raw Obsidian note (even after prior Granola sync)."""
+    _, body = _parse_frontmatter(raw_note_content or "")
+    callout = _extract_prep_callout(body)
+    if callout is not None:
+        return callout
+    if GRANOLA_BLOCK_START in body and GRANOLA_BLOCK_END in body:
+        s_idx = body.index(GRANOLA_BLOCK_START)
+        e_idx = body.index(GRANOLA_BLOCK_END) + len(GRANOLA_BLOCK_END)
+        remainder = (body[:s_idx] + "\n" + body[e_idx:]).strip()
+        return re.sub(r"\n{3,}", "\n\n", remainder)
+    return body.strip()
+
+
+def _format_yaml_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    text = str(value)
+    if any(ch in text for ch in (":", "#", '"', "'", "\n", "\r", "[", "]")) or text.startswith((" ", "\t")):
+        escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("\r", " ").replace("\n", " ")
+        return f'"{escaped}"'
+    return text
+
+
+def _serialize_frontmatter(meta: dict[str, Any]) -> str:
+    lines = ["---"]
+    for key, val in meta.items():
+        if isinstance(val, list):
+            lines.append(f"{key}:")
+            for item in val:
+                lines.append(f"  - {_format_yaml_value(item)}")
+        else:
+            lines.append(f"{key}: {_format_yaml_value(val)}")
+    lines.append("---")
+    return "\n".join(lines) + "\n\n"
 SCHEDULING_BOILERPLATE_RE = re.compile(
     r"\b(schedule\s+a\s+meeting\s+with\s+me|meeting\s+with|check[- ]?in\s+with|1:1\s+with)\b",
     re.IGNORECASE,
@@ -580,6 +675,7 @@ class ObsidianClient:
             "title": title,
             "date": _extract_date(rel_posix, meta),
             "tags": tags,
+            "granolaId": str(meta.get("granola_id") or ""),
             "granolaUrl": str(meta.get("granola_url") or ""),
             "obsidianUri": self._obsidian_uri(rel_posix),
             "snippet": _make_snippet(body),
@@ -734,6 +830,91 @@ class ObsidianClient:
         if item_key:
             self.pin_link(item_key, rel_posix)
         return {"created": created, "note": self.read_note(rel_posix)}
+
+    def merge_granola_note(
+        self,
+        rel_path: str,
+        *,
+        granola_id: str,
+        granola_url: str,
+        synced_at: str,
+        merged_markdown: str,
+        mode: str = "merge",
+        item_key: str | None = None,
+    ) -> dict[str, Any]:
+        target, rel_posix = self._resolve_safe(rel_path)
+        if not target.is_file():
+            raise ObsidianError(f"Note not found: {rel_posix}", status_code=404)
+        raw = target.read_text(encoding="utf-8", errors="ignore")
+        meta, body = _parse_frontmatter(raw)
+
+        # Preserve existing keys & tags while recording Granola sync metadata.
+        updated_meta: dict[str, Any] = dict(meta)
+        if "title" not in updated_meta:
+            updated_meta["title"] = target.stem
+        if "granola_id" in updated_meta or granola_id:
+            updated_meta["granola_id"] = str(granola_id)
+        if granola_url:
+            updated_meta["granola_url"] = str(granola_url)
+        updated_meta["granola_synced_at"] = str(synced_at)
+        updated_meta["granola_sync_mode"] = str(mode)
+        raw_tags = updated_meta.get("tags")
+        tags = list(raw_tags) if isinstance(raw_tags, list) else ([str(raw_tags)] if raw_tags else [])
+        if "granola-synced" not in [str(t).strip().lower() for t in tags]:
+            tags.append("granola-synced")
+        updated_meta["tags"] = tags
+
+        clean_merged = (merged_markdown or "").strip()
+        fenced_block = f"{GRANOLA_BLOCK_START}\n{clean_merged}\n{GRANOLA_BLOCK_END}"
+
+        if GRANOLA_BLOCK_START in body and GRANOLA_BLOCK_END in body:
+            s_idx = body.index(GRANOLA_BLOCK_START)
+            e_idx = body.index(GRANOLA_BLOCK_END) + len(GRANOLA_BLOCK_END)
+            if s_idx < e_idx:
+                new_body = body[:s_idx] + fenced_block + body[e_idx:]
+            else:
+                new_body = f"{fenced_block}\n\n{body.strip()}"
+        else:
+            trimmed = body.strip()
+            heading_line = ""
+            prep_rest = trimmed
+            if trimmed.startswith("# "):
+                first_nl = trimmed.find("\n")
+                if first_nl >= 0:
+                    heading_line = trimmed[:first_nl].strip()
+                    prep_rest = trimmed[first_nl + 1 :].strip()
+                else:
+                    heading_line = trimmed
+                    prep_rest = ""
+
+            parts: list[str] = []
+            if heading_line:
+                parts.append(heading_line)
+            parts.append(fenced_block)
+            if prep_rest:
+                quoted = "\n".join(f"> {ln}" if ln else ">" for ln in prep_rest.splitlines())
+                parts.append(f"{PREP_CALLOUT_HEADER}\n{quoted}")
+            new_body = "\n\n".join(parts)
+
+        full_text = _serialize_frontmatter(updated_meta) + new_body.rstrip() + "\n"
+        fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(full_text)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_name, target)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+
+        invalidate_obsidian_cache()
+        if item_key:
+            self.pin_link(item_key, rel_posix)
+        return {"relPath": rel_posix, "note": self.read_note(rel_posix)}
 
     def get_links(self, item_key: str | None = None) -> dict[str, Any]:
         links = load_obsidian_links()

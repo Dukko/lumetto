@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from server import auth, autoprep, entitlements, mirror, obsidian_usage, preferences, timeblocks
+from server import auth, autoprep, entitlements, granola_sync, mirror, obsidian_usage, preferences, timeblocks
 from server.capture import parse_capture
 from server.config import (
     BASE_DIR,
@@ -24,7 +24,7 @@ from server.config import (
     mask_preview,
     save_config_updates,
 )
-from server.integrations import ai_agent, gcal
+from server.integrations import ai_agent, gcal, granola
 from server.http_client import close_http_client
 from server.integrations.obsidian import ObsidianClient, ObsidianError
 from server.integrations.skykeep import (
@@ -87,7 +87,12 @@ async def auth_and_cache_headers(request: Request, call_next):
             request.state.api_token = meta
         else:
             cfg = await asyncio.to_thread(load_config)
-            exempt = path in ("/api/v1/health", "/api/v1/changelog", "/api/v1/auth/google/callback")
+            exempt = path in (
+                "/api/v1/health",
+                "/api/v1/changelog",
+                "/api/v1/auth/google/callback",
+                "/api/v1/auth/granola/callback",
+            )
             has_cf_access = bool(
                 cfg.get("trust_cf_access")
                 and request.headers.get("cf-access-authenticated-user-email")
@@ -116,6 +121,12 @@ def _resolve_redirect_uri(request: Request, cfg: dict[str, Any]) -> str:
     if cfg.get("google_redirect_uri"):
         return str(cfg["google_redirect_uri"])
     return str(request.url_for("google_oauth_callback"))
+
+
+def _resolve_granola_redirect_uri(request: Request, cfg: dict[str, Any]) -> str:
+    if cfg.get("granola_redirect_uri"):
+        return str(cfg["granola_redirect_uri"])
+    return str(request.url_for("granola_oauth_callback"))
 
 
 async def _build_status(
@@ -162,6 +173,13 @@ async def _build_status(
             "accounts": raw_accounts,
         },
         "obsidian": obsidian_health,
+        "granola": {
+            **granola.connection_status(),
+            "syncEnabled": bool(cfg.get("granola_sync_enabled", False)),
+            "syncMode": str(cfg.get("granola_sync_mode") or "condense"),
+            "redirectUri": _resolve_granola_redirect_uri(request, cfg),
+            "customRedirectUri": cfg.get("granola_redirect_uri", ""),
+        },
         "ai": {
             "configured": bool(ai_key or ai_provider == "ollama"),
             "hasApiKey": bool(ai_key),
@@ -293,6 +311,7 @@ class ConnectionsUpdate(BaseModel):
     ai_default_model: str | None = None
     obsidian_vault_path: str | None = None
     obsidian_vault_name: str | None = None
+    granola_redirect_uri: str | None = None
     work_label: str | None = None
     work_email: str | None = None
     personal_label: str | None = None
@@ -426,6 +445,20 @@ class AutoPrepRunPayload(BaseModel):
     dryRun: bool = True
     targetDate: str | None = None
     model: str | None = None
+
+
+class GranolaConfigUpdate(BaseModel):
+    syncEnabled: bool | None = None
+    syncMode: str | None = None
+    createIfMissing: bool | None = None
+    lookbackDays: int | None = None
+    redirectUri: str | None = None
+
+
+class GranolaSyncPayload(BaseModel):
+    dryRun: bool = False
+    lookbackDays: int | None = Field(default=None, ge=1, le=30)
+    force: bool = False
 
 
 class ObsidianPrepNoteCreate(BaseModel):
@@ -623,6 +656,7 @@ async def update_connections(payload: ConnectionsUpdate, request: Request) -> di
             "ai_api_key",
             "ai_default_model",
             "obsidian_vault_path",
+            "granola_redirect_uri",
             "skykeep_bin",
         }:
             clear_config_key(key)
@@ -2452,6 +2486,92 @@ async def run_autoprep_endpoint(payload: AutoPrepRunPayload) -> dict[str, Any]:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ---------- Granola Meetings (Optional Read-Only MCP Sync) ----------
+
+
+@app.get("/api/v1/auth/granola/start", tags=["granola"])
+async def granola_oauth_start(request: Request) -> RedirectResponse:
+    cfg = load_config()
+    redirect_uri = _resolve_granola_redirect_uri(request, cfg)
+    try:
+        url = await granola.build_auth_url(redirect_uri)
+    except granola.GranolaError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return RedirectResponse(url=url, status_code=302)
+
+
+@app.get("/api/v1/auth/granola/callback", name="granola_oauth_callback", tags=["granola"])
+async def granola_oauth_callback(
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+) -> RedirectResponse:
+    if error:
+        return RedirectResponse(url=f"/?auth_error={quote(error[:120], safe='')}", status_code=302)
+    if not code or not state:
+        raise HTTPException(status_code=400, detail="Missing OAuth code or state.")
+    try:
+        await granola.exchange_code(code=code, state=state)
+    except granola.GranolaError as exc:
+        return RedirectResponse(url=f"/?auth_error={quote(str(exc)[:120], safe='')}", status_code=302)
+    sync_hub.broadcast("obsidian", action="granola_auth_updated")
+    return RedirectResponse(url="/?connected=granola", status_code=302)
+
+
+@app.post("/api/v1/auth/granola/disconnect", tags=["granola"])
+async def granola_oauth_disconnect() -> dict[str, Any]:
+    granola.disconnect()
+    sync_hub.broadcast("obsidian", action="granola_auth_updated")
+    return {"ok": True}
+
+
+@app.get("/api/v1/granola/config", tags=["granola"])
+async def get_granola_settings(request: Request) -> dict[str, Any]:
+    cfg = load_config()
+    redirect_uri = _resolve_granola_redirect_uri(request, cfg)
+    return granola_sync.get_granola_config(redirect_uri)
+
+
+@app.post("/api/v1/granola/config", tags=["granola"])
+async def update_granola_settings(payload: GranolaConfigUpdate, request: Request) -> dict[str, Any]:
+    updates: dict[str, Any] = {}
+    if payload.syncEnabled is not None:
+        updates["granola_sync_enabled"] = bool(payload.syncEnabled)
+    if payload.syncMode is not None:
+        mode = payload.syncMode.strip().lower()
+        if mode not in ("condense", "merge"):
+            raise HTTPException(status_code=400, detail="syncMode must be 'condense' or 'merge'.")
+        updates["granola_sync_mode"] = mode
+    if payload.createIfMissing is not None:
+        updates["granola_create_if_missing"] = bool(payload.createIfMissing)
+    if payload.lookbackDays is not None:
+        updates["granola_lookback_days"] = max(1, min(30, int(payload.lookbackDays)))
+    if payload.redirectUri is not None:
+        cleaned_uri = payload.redirectUri.strip()
+        if cleaned_uri:
+            updates["granola_redirect_uri"] = cleaned_uri
+        else:
+            clear_config_key("granola_redirect_uri")
+    cfg = save_config_updates(updates) if updates else load_config()
+    redirect_uri = _resolve_granola_redirect_uri(request, cfg)
+    return granola_sync.get_granola_config(redirect_uri)
+
+
+@app.post("/api/v1/granola/sync", tags=["granola"])
+async def run_granola_sync_endpoint(payload: GranolaSyncPayload) -> dict[str, Any]:
+    cfg = load_config()
+    try:
+        return await granola_sync.run_granola_sync(
+            cfg,
+            sync_hub=sync_hub,
+            dry_run=bool(payload.dryRun),
+            lookback_days=payload.lookbackDays,
+            force=bool(payload.force),
+        )
+    except granola.GranolaError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 # ---------- Frontend Static Bundle (disable with LUMETTO_SERVE_WEB=0) ----------

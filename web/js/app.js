@@ -2367,12 +2367,14 @@ async function handleOpenConnections(newlyCreatedToken = null) {
   let mirrorConfig;
   let autoPrepConfig;
   let aiStatus;
+  let status, tokenResp, mirrorConfig, autoPrepConfig, granolaConfig, aiStatus;
   try {
-    [status, tokenResp, mirrorConfig, autoPrepConfig, aiStatus] = await Promise.all([
+    [status, tokenResp, mirrorConfig, autoPrepConfig, granolaConfig, aiStatus] = await Promise.all([
       state.data?.status ? Promise.resolve(state.data.status) : api.getConnections(),
       api.listTokens().catch(() => ({ tokens: [] })),
       api.getMirrorConfig().catch(() => null),
       api.getAutoPrepConfig().catch(() => null),
+      api.getGranolaConfig().catch(() => null),
       api.getAiStatus().catch(() => null),
     ]);
   } catch (err) {
@@ -2386,6 +2388,7 @@ async function handleOpenConnections(newlyCreatedToken = null) {
     tokens: tokenResp.tokens || [],
     mirrorConfig,
     autoPrepConfig,
+    granolaConfig,
     aiModels: aiStatus?.models || [],
     newlyCreatedToken,
     prefSync: state.prefSync,
@@ -2547,6 +2550,39 @@ async function handleOpenConnections(newlyCreatedToken = null) {
         } else {
           const errPart = res.errors?.length ? `, ${res.errors.length} failed` : "";
           toast(`Auto-prep (${res.targetDate}): ${res.created.length} prepped, ${res.skipped.length} skipped${errPart}`);
+          await handleOpenConnections();
+        }
+      } catch (err) {
+        toast(err.message, { type: "error" });
+      }
+    },
+    onDisconnectGranola: async () => {
+      try {
+        await api.disconnectGranola();
+        toast("Disconnected Granola");
+        await handleOpenConnections();
+      } catch (err) {
+        toast(err.message, { type: "error" });
+      }
+    },
+    onSaveGranola: async (payload) => {
+      try {
+        await api.saveGranolaConfig(payload);
+        toast(payload.syncEnabled ? "Granola auto-sync enabled" : "Granola settings saved");
+        await handleOpenConnections();
+      } catch (err) {
+        toast(err.message, { type: "error" });
+      }
+    },
+    onSyncGranola: async (payload) => {
+      try {
+        toast(payload.dryRun ? "Checking recent Granola meetings…" : "Syncing Granola meetings to Obsidian…");
+        const res = await api.syncGranola(payload);
+        if (res.dryRun) {
+          toast(`Preview: ${res.matched.length} matched, ${res.skipped.length} skipped`);
+        } else {
+          const errPart = res.errors?.length ? `, ${res.errors.length} failed` : "";
+          toast(`Granola sync: ${res.synced.length} synced, ${res.skipped.length} skipped${errPart}`);
           await handleOpenConnections();
         }
       } catch (err) {
@@ -3695,11 +3731,12 @@ function bindEvents() {
 
 const params = new URLSearchParams(window.location.search);
 if (params.get("connected")) {
-  toast(`Connected Google Calendar (${params.get("connected")})`);
+  const conn = params.get("connected");
+  toast(conn === "granola" ? "Connected Granola" : `Connected Google Calendar (${conn})`);
   history.replaceState({}, "", "/");
 }
 if (params.get("auth_error")) {
-  toast(`Google OAuth error: ${params.get("auth_error")}`, { type: "error" });
+  toast(`OAuth error: ${params.get("auth_error")}`, { type: "error" });
   history.replaceState({}, "", "/");
 }
 

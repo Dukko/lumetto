@@ -354,3 +354,65 @@ public struct OrganizeApplyPartition: Equatable, Sendable {
         )
     }
 }
+
+/// Formats Markdown note content into the subset Granola preserves when pasted.
+public enum GranolaMarkdown {
+    public static func format(_ raw: String) -> String {
+        var text = raw.replacingOccurrences(of: "\r\n", with: "\n")
+        if text.hasPrefix("---\n") {
+            let lines = text.components(separatedBy: "\n")
+            if let endIdx = lines.dropFirst().prefix(80).firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) {
+                text = lines[(endIdx + 1)...].joined(separator: "\n")
+            }
+        }
+
+        let calloutRegex = try? NSRegularExpression(pattern: #"^>\s*\[![a-zA-Z0-9_-]+\][-+]?\s*(.*)$"#)
+        let tableSepRegex = try? NSRegularExpression(pattern: #"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$"#)
+        let deepHeadingRegex = try? NSRegularExpression(pattern: #"^#{3,6}\s+"#)
+        var output: [String] = []
+
+        for rawLine in text.components(separatedBy: "\n") {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed == "<!-- lumetto:granola-start -->" || trimmed == "<!-- lumetto:granola-end -->" {
+                continue
+            }
+            let fullRange = NSRange(trimmed.startIndex..., in: trimmed)
+            if let deepHeadingRegex, let match = deepHeadingRegex.firstMatch(in: trimmed, range: fullRange),
+               let r = Range(match.range, in: trimmed) {
+                output.append("## " + String(trimmed[r.upperBound...]))
+                continue
+            }
+            if let calloutRegex, let match = calloutRegex.firstMatch(in: trimmed, range: fullRange),
+               match.numberOfRanges > 1, let r = Range(match.range(at: 1), in: trimmed) {
+                let label = String(trimmed[r]).trimmingCharacters(in: .whitespaces)
+                if !label.isEmpty { output.append("## " + label) }
+                continue
+            }
+            if trimmed.hasPrefix(">") {
+                var stripped = rawLine
+                if let gt = stripped.firstIndex(of: ">") {
+                    stripped.remove(at: gt)
+                    if stripped.first == " " { stripped.removeFirst() }
+                }
+                output.append(stripped)
+                continue
+            }
+            if let tableSepRegex, tableSepRegex.firstMatch(in: trimmed, range: fullRange) != nil {
+                continue
+            }
+            if trimmed.hasPrefix("|") && trimmed.hasSuffix("|") && trimmed.filter({ $0 == "|" }).count >= 2 {
+                let inner = String(trimmed.dropFirst().dropLast())
+                let cells = inner.split(separator: "|", omittingEmptySubsequences: false)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+                if !cells.isEmpty { output.append("- " + cells.joined(separator: " — ")) }
+                continue
+            }
+            output.append(rawLine.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression))
+        }
+
+        return output.joined(separator: "\n")
+            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

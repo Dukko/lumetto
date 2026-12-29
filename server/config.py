@@ -23,6 +23,8 @@ API_TOKENS_PATH = DATA_DIR / "api_tokens.json"
 TIMEBLOCKS_PATH = DATA_DIR / "timeblocks.json"
 MIRROR_STATE_PATH = DATA_DIR / "mirror_state.json"
 AUTOPREP_STATE_PATH = DATA_DIR / "autoprep_state.json"
+GRANOLA_TOKENS_PATH = DATA_DIR / "granola_tokens.json"
+GRANOLA_STATE_PATH = DATA_DIR / "granola_state.json"
 ENV_PATH = BASE_DIR / ".env"
 
 if ENV_PATH.exists():
@@ -118,6 +120,13 @@ def load_config() -> dict[str, Any]:
         autoprep_hour = max(0, min(23, int(autoprep_hour_raw)))
     except (TypeError, ValueError):
         autoprep_hour = 22
+    granola_lookback_raw = file_cfg.get("granola_lookback_days", 7)
+    try:
+        granola_lookback_days = max(1, min(30, int(granola_lookback_raw)))
+    except (TypeError, ValueError):
+        granola_lookback_days = 7
+    raw_granola_mode = str(file_cfg.get("granola_sync_mode") or "condense").strip().lower()
+    granola_sync_mode = raw_granola_mode if raw_granola_mode in ("condense", "merge") else "condense"
     req_tok_default = bool(file_cfg.get("require_api_token", False))
     require_api_token = _env_bool("LUMETTO_REQUIRE_TOKEN", req_tok_default)
     trust_cf_access = _env_bool("LUMETTO_TRUST_CF_ACCESS", bool(file_cfg.get("trust_cf_access", False)))
@@ -169,6 +178,11 @@ def load_config() -> dict[str, Any]:
         "autoprep_enabled": bool(file_cfg.get("autoprep_enabled", False)),
         "autoprep_hour": autoprep_hour,
         "autoprep_model": str(file_cfg.get("autoprep_model") or "").strip(),
+        "granola_sync_enabled": bool(file_cfg.get("granola_sync_enabled", False)),
+        "granola_sync_mode": granola_sync_mode,
+        "granola_create_if_missing": bool(file_cfg.get("granola_create_if_missing", False)),
+        "granola_lookback_days": granola_lookback_days,
+        "granola_redirect_uri": os.environ.get("GRANOLA_REDIRECT_URI") or file_cfg.get("granola_redirect_uri", ""),
         "skykeep_bin": str(os.environ.get("LUMETTO_SKYKEEP_BIN") or file_cfg.get("skykeep_bin") or "").strip(),
     }
 
@@ -213,6 +227,11 @@ def save_config_updates(updates: dict[str, Any]) -> dict[str, Any]:
         "autoprep_enabled",
         "autoprep_hour",
         "autoprep_model",
+        "granola_sync_enabled",
+        "granola_sync_mode",
+        "granola_create_if_missing",
+        "granola_lookback_days",
+        "granola_redirect_uri",
     }
     bool_keys = {
         "require_api_token",
@@ -220,8 +239,10 @@ def save_config_updates(updates: dict[str, Any]) -> dict[str, Any]:
         "mirror_work_to_personal",
         "mirror_personal_to_work",
         "autoprep_enabled",
+        "granola_sync_enabled",
+        "granola_create_if_missing",
     }
-    int_keys = {"poll_interval_seconds", "mirror_days", "mirror_days_ahead", "autoprep_hour"}
+    int_keys = {"poll_interval_seconds", "mirror_days", "mirror_days_ahead", "autoprep_hour", "granola_lookback_days"}
     with _json_lock:
         current = _read_json(CONFIG_PATH)
         for key, value in updates.items():
@@ -240,7 +261,13 @@ def save_config_updates(updates: dict[str, Any]) -> dict[str, Any]:
                     num = max(1, min(60, num))
                 elif key == "autoprep_hour":
                     num = max(0, min(23, num))
+                elif key == "granola_lookback_days":
+                    num = max(1, min(30, num))
                 current[key] = num
+            elif key == "granola_sync_mode":
+                cleaned_mode = str(value).strip().lower()
+                if cleaned_mode in ("condense", "merge"):
+                    current[key] = cleaned_mode
             elif key == "obsidian_roots" and isinstance(value, list):
                 current[key] = [str(r).strip() for r in value if str(r).strip()]
             else:
@@ -361,6 +388,40 @@ def load_autoprep_state() -> dict[str, Any]:
 def save_autoprep_state(state: dict[str, Any]) -> None:
     with _json_lock:
         _write_secure_json(AUTOPREP_STATE_PATH, state)
+
+
+def load_granola_auth() -> dict[str, Any]:
+    raw = _read_json(GRANOLA_TOKENS_PATH)
+    if not isinstance(raw.get("clients"), dict):
+        raw["clients"] = {}
+    return raw
+
+
+def save_granola_auth(data: dict[str, Any]) -> None:
+    with _json_lock:
+        _write_secure_json(GRANOLA_TOKENS_PATH, data)
+
+
+def delete_granola_auth() -> None:
+    with _json_lock:
+        current = _read_json(GRANOLA_TOKENS_PATH)
+        # Preserve DCR client registrations so reconnects don't register duplicates
+        clients = current.get("clients") if isinstance(current.get("clients"), dict) else {}
+        _write_secure_json(GRANOLA_TOKENS_PATH, {"clients": clients})
+
+
+def load_granola_state() -> dict[str, Any]:
+    raw = _read_json(GRANOLA_STATE_PATH)
+    if not isinstance(raw.get("synced"), dict):
+        raw["synced"] = {}
+    if not isinstance(raw.get("recentSynced"), list):
+        raw["recentSynced"] = []
+    return raw
+
+
+def save_granola_state(state: dict[str, Any]) -> None:
+    with _json_lock:
+        _write_secure_json(GRANOLA_STATE_PATH, state)
 
 
 def mask_preview(secret: str, visible: int = 4) -> str:

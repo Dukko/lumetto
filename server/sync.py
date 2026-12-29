@@ -227,6 +227,7 @@ class SyncHub:
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._poller_task: asyncio.Task[None] | None = None
         self._autoprep_task: asyncio.Task[None] | None = None
+        self._granola_task: asyncio.Task[None] | None = None
         self._last_poll_at: float | None = None
         self._poll_errors: dict[str, str] = {}
         self._inflight: dict[str, asyncio.Task[Any]] = {}
@@ -796,6 +797,25 @@ class SyncHub:
             except Exception as exc:
                 self._poll_errors["autoprep"] = str(exc)
 
+        if cfg.get("granola_sync_enabled"):
+            try:
+                from server import granola_sync
+                if granola_sync.should_trigger_scheduled_granola_sync(cfg) and (
+                    not self._granola_task or self._granola_task.done()
+                ):
+                    async def _run_gr() -> None:
+                        try:
+                            await granola_sync.maybe_run_scheduled_granola_sync(cfg, sync_hub=self)
+                            self._poll_errors.pop("granola", None)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:
+                            self._poll_errors["granola"] = str(exc)
+
+                    self._granola_task = asyncio.create_task(_run_gr(), name="lumetto-granola-sync")
+            except Exception as exc:
+                self._poll_errors["granola"] = str(exc)
+
         self.cache.prune_prefix("calendar:range:", 3600.0)
         self.cache.prune_prefix("calendar:all:range:", 3600.0)
         self._last_poll_at = time.time()
@@ -829,6 +849,13 @@ class SyncHub:
             except asyncio.CancelledError:
                 pass
             self._autoprep_task = None
+        if self._granola_task and not self._granola_task.done():
+            self._granola_task.cancel()
+            try:
+                await self._granola_task
+            except asyncio.CancelledError:
+                pass
+            self._granola_task = None
         if not self._poller_task:
             return
         self._poller_task.cancel()

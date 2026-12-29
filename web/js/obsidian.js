@@ -1,6 +1,49 @@
 import { api } from "./api.js";
 import { esc, parseDate, safeHref } from "./calendar.js";
 
+export function formatForGranola(content) {
+  let text = String(content || "");
+  if (text.startsWith("---\n") || text.startsWith("---\r\n")) {
+    const lines = text.split(/\r?\n/);
+    for (let i = 1; i < Math.min(lines.length, 80); i += 1) {
+      if (lines[i].trim() === "---") {
+        text = lines.slice(i + 1).join("\n");
+        break;
+      }
+    }
+  }
+  const out = [];
+  for (const rawLine of text.split(/\r?\n/)) {
+    const stripped = rawLine.trim();
+    if (stripped === "<!-- lumetto:granola-start -->" || stripped === "<!-- lumetto:granola-end -->") {
+      continue;
+    }
+    if (/^#{3,6}\s+/.test(stripped)) {
+      out.push(stripped.replace(/^#{3,6}\s+/, "## "));
+      continue;
+    }
+    const callout = stripped.match(/^>\s*\[![a-zA-Z0-9_-]+\][-+]?\s*(.*)$/);
+    if (callout) {
+      if (callout[1].trim()) out.push(`## ${callout[1].trim()}`);
+      continue;
+    }
+    if (stripped.startsWith(">")) {
+      out.push(rawLine.replace(/^>\s?/, ""));
+      continue;
+    }
+    if (/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(stripped)) {
+      continue;
+    }
+    if (stripped.startsWith("|") && stripped.endsWith("|") && (stripped.match(/\|/g) || []).length >= 2) {
+      const cells = stripped.slice(1, -1).split("|").map((c) => c.trim()).filter(Boolean);
+      if (cells.length) out.push(`- ${cells.join(" — ")}`);
+      continue;
+    }
+    out.push(rawLine.trimEnd());
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 const USAGE_LS_KEY = "lumetto.vaultUsage";
 const USAGE_SNOOZE_MS = 30 * 24 * 3600 * 1000;
 const SUGGEST_STOP_WORDS = new Set([
@@ -483,6 +526,7 @@ export async function openNoteReader({
           ? `<button type="button" class="pane-action" id="obsPinBtn">Pin to item</button>`
           : `<button type="button" class="pane-action ${isVaultPinned ? "is-pinned" : ""}" id="obsVaultPinBtn">${isVaultPinned ? "Pinned" : "Pin"}</button>`}
         ${(() => { const href = safeHref(note.granolaUrl); return href ? `<a class="pane-action" href="${esc(href)}" target="_blank" rel="noreferrer">Granola</a>` : ""; })()}
+        <button type="button" class="pane-action" id="obsCopyGranolaBtn" title="Copy clean Markdown formatted for pasting into Granola">Copy for Granola</button>
         ${(() => { const href = safeHref(note.obsidianUri, ["obsidian:"]); return href ? `<a class="btn-primary obs-open-btn" href="${esc(href)}">Open in Obsidian</a>` : ""; })()}
       </div>
     </div>
@@ -503,6 +547,20 @@ export async function openNoteReader({
   `;
 
   bodyEl.querySelector("#obsBackBtn")?.addEventListener("click", onBack);
+  bodyEl.querySelector("#obsCopyGranolaBtn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const formatted = formatForGranola(note.content);
+    try {
+      await navigator.clipboard.writeText(formatted);
+      btn.textContent = "Copied!";
+    } catch {
+      btn.textContent = "Copy failed";
+    }
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(() => {
+      if (btn.isConnected) btn.textContent = "Copy for Granola";
+    }, 1600);
+  });
   bodyEl.querySelector("#obsPinBtn")?.addEventListener("click", async () => {
     try {
       await api.obsidianPinLink(pinTarget.itemKey, note.relPath);
