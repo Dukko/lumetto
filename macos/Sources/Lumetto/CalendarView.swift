@@ -327,7 +327,7 @@ struct CalendarView: View {
         let problem = store.data.errors?["calendar"]
         let sources = store.data.calendar?.sources.map { Array($0.values) } ?? []
         if let message = store.error ?? problem.map({ "Calendar sync issue: \($0)" })
-            ?? (sources.contains("disconnected") ? "Showing read-only events via disconnected. Sign in with Google to edit them." : nil) {
+            ?? (sources.contains("disconnected") ? "Showing read-only events. Sign in with Google to edit them." : nil) {
             HStack {
                 Text(message).lineLimit(2)
                 Spacer()

@@ -14,7 +14,7 @@ struct RailView: View {
         let undated = all.filter { $0.due == nil }.sorted { ($0.done ? 1 : 0, $0.title) < ($1.done ? 1 : 0, $1.title) }
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Queue").font(.headline)
+                Text("Tasks").font(.headline)
                 Text(store.undatedOnly ? "\(undated.count) undated (filtered)" : "\(dated.count) dated · \(undated.count) undated").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 Spacer()
                 Button { store.editor = .plan(.day(window: nil)) } label: {

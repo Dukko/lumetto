@@ -12,7 +12,7 @@ struct EventMenu: View {
         }
         Button("Open", systemImage: "info.circle") { store.editor = .event(event) }
         if !event.isOOO {
-            Button("Prep with Agent", systemImage: "bubble.left.and.text.bubble.right") {
+            Button("Prep with Assistant", systemImage: "bubble.left.and.text.bubble.right") {
                 store.showPanel(agent: true)
                 AgentModel.shared.prep(event, store: store)
             }

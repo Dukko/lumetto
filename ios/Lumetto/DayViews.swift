@@ -256,10 +256,16 @@ struct DayGrid: View {
         let messages = [store.error, store.data.errors?["calendar"].map { "Calendar: \($0)" },
                         store.data.reminders?.error, store.data.trello?.error,
                         store.data.calendar?.sources?.values.contains("disconnected") == true
-                            ? "Showing read-only events via disconnected. Sign in with Google to edit them." : nil].compactMap { $0 }
+                            ? "Showing read-only events. Sign in with Google to edit them." : nil].compactMap { $0 }
         if !messages.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(messages, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").lineLimit(2) }
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(messages, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").lineLimit(2) }
+                }
+                Spacer(minLength: 4)
+                Button("Settings") { mobile.route = .settings }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.brass)
             }
             .font(.footnote)
             .foregroundStyle(Color.brass)
@@ -342,7 +348,7 @@ struct DayGrid: View {
         .inviteStyle(event)
         .contextMenu {
             if !event.isOOO {
-                Button("Prep with Agent", systemImage: "bubble.left.and.text.bubble.right") {
+                Button("Prep with Assistant", systemImage: "bubble.left.and.text.bubble.right") {
                     mobile.route = .agent
                     AgentModel.shared.day = mobile.day
                     AgentModel.shared.prep(event, store: store)

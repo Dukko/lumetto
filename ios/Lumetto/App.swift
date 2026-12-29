@@ -312,7 +312,7 @@ struct AgentSheet: View {
         NavigationStack {
             AgentView()
                 .background(Color.canvas)
-                .navigationTitle("Agent")
+                .navigationTitle("Assistant")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {

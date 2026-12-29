@@ -28,7 +28,7 @@ struct TodayView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Agent", systemImage: "bubble.left.and.text.bubble.right") { mobile.route = .agent }
+                    Button("Assistant", systemImage: "bubble.left.and.text.bubble.right") { mobile.route = .agent }
                 }
                 if !Calendar.current.isDateInToday(mobile.day) {
                     ToolbarItem(placement: .topBarLeading) {

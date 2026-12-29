@@ -212,10 +212,16 @@ struct WeekView: View {
                 .background(Color.brass.opacity(0.12))
         }
         if !messages.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(messages, id: \.self) {
-                    Label($0, systemImage: "exclamationmark.triangle").lineLimit(2)
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(messages, id: \.self) {
+                        Label($0, systemImage: "exclamationmark.triangle").lineLimit(2)
+                    }
                 }
+                Spacer(minLength: 4)
+                Button("Settings") { mobile.route = .settings }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.brass)
             }
             .font(.footnote)
             .foregroundStyle(Color.brass)
@@ -896,7 +902,7 @@ struct WeekView: View {
     @ViewBuilder
     private func eventContextMenu(_ event: Event) -> some View {
         if !event.isOOO {
-            Button("Prep with Agent", systemImage: "bubble.left.and.text.bubble.right") {
+            Button("Prep with Assistant", systemImage: "bubble.left.and.text.bubble.right") {
                 mobile.route = .agent
                 AgentModel.shared.day = mobile.day
                 AgentModel.shared.prep(event, store: store)

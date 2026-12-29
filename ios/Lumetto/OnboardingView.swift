@@ -91,7 +91,14 @@ struct OnboardingView: View {
             .background(Color.canvas)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !isInitialSetup {
+                if isInitialSetup {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Skip") {
+                            store.dataMode = selectedMode
+                            finish()
+                        }
+                    }
+                } else {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(role: .close) { onComplete() }
                     }
@@ -205,7 +212,7 @@ struct OnboardingView: View {
                     icon: "iphone.and.arrow.forward",
                     title: "On-Device (Local-First)",
                     badge: "Recommended",
-                    detail: "Reads Apple Calendar and Reminders directly from your iPhone via EventKit. Syncs preferences privately through your own iCloud. No server or account required."
+                    detail: "Reads Apple Calendar and Reminders directly from this device via EventKit. Syncs preferences privately through your own iCloud. No server or account required."
                 )
                 modeCard(
                     mode: .selfHosted,

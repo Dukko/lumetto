@@ -82,12 +82,13 @@ struct TaskCell: View {
 /// Anything wrong with loading, in the words the server used.
 struct Notices: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var mobile: Mobile
 
     var body: some View {
         let messages = [store.error, store.data.errors?["calendar"].map { "Calendar: \($0)" },
                         store.data.reminders?.error, store.data.trello?.error,
                         store.data.calendar?.sources?.values.contains("disconnected") == true
-                            ? "Showing read-only events via disconnected. Sign in with Google to edit them." : nil].compactMap { $0 }
+                            ? "Showing read-only events. Sign in with Google to edit them." : nil].compactMap { $0 }
         if !store.pending.isEmpty {
             Section { OutboxStatus().font(.footnote) }
                 .listRowBackground(Color.brass.opacity(0.12))
@@ -95,6 +96,8 @@ struct Notices: View {
         if !messages.isEmpty {
             Section {
                 ForEach(messages, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").font(.footnote) }
+                Button("Open Settings") { mobile.route = .settings }
+                    .font(.footnote.weight(.semibold))
             }
             .foregroundStyle(Color.brass)
             .listRowBackground(Color.brass.opacity(0.12))

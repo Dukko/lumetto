@@ -414,7 +414,7 @@ struct ConnectionsForm: View {
     private let device = "this Mac"
     #else
     private let returned = UIApplication.didBecomeActiveNotification
-    private let device = "this iPhone"
+    private let device = "this device"
     #endif
 
     var body: some View {

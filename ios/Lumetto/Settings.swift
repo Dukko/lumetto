@@ -92,7 +92,7 @@ struct SettingsSheet: View {
                 } header: {
                     Text("CarPlay & Lock Screen")
                 } footer: {
-                    Text("Displays meeting titles on CarPlay and Lock Screen widgets and Live Activities without unlocking your iPhone.")
+                    Text("Displays meeting titles on CarPlay and Lock Screen widgets and Live Activities without unlocking your device.")
                 }
                 Section {
                     NavigationLink("Sync") { SyncChoices() }
@@ -172,8 +172,8 @@ private struct SyncChoices: View {
                 Text("Keep the same on every device")
             } footer: {
                 Text(store.isLocalMode
-                     ? "Synced privately through your iCloud account. Switched off, this iPhone keeps its own."
-                     : "Switched off, this iPhone keeps its own. The switches apply to this iPhone only.")
+                     ? "Synced privately through your iCloud account. Switched off, this device keeps its own."
+                     : "Switched off, this device keeps its own. The switches apply to this device only.")
             }
         }
         .navigationTitle("Sync")
@@ -473,7 +473,7 @@ private struct CalendarChoices: View {
         } footer: {
             Text(store.useICloud && store.iCloudCalendars.isEmpty
                  ? "No iCloud calendars found. Check Calendar access for Lumetto in the Settings app."
-                 : "Read from this iPhone. Each calendar starts off.")
+                 : "Read from this device. Each calendar starts off.")
         }
     }
 
