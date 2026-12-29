@@ -68,9 +68,26 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 19
+    public static let currentBuild: Int = 20
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.0-b20",
+            displayVersion: "1.0 (20)",
+            build: 20,
+            tag: "v1.0-b20",
+            date: "2026-12-29",
+            headline: nil,
+            subtitle: nil,
+            highlights: [],
+            added: [
+                "Add optional free-tier Granola MCP sync and Copy for Granola",
+            ],
+            fixed: [
+                "Import localDayKey for Lamp Focus and center What's New dialog",
+            ],
+            changed: []
+        ),
         ReleaseEntry(
             id: "v1.0-b19",
             displayVersion: "1.0 (19)",
