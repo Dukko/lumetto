@@ -490,7 +490,7 @@ struct DayGrid: View {
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(Color.brass)
                                 .padding(.leading, 8)
-                                .frame(maxWidth: .infinity, height: 18, alignment: .leading)
+                                .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
                         }
                         .buttonStyle(.plain)
                     }
