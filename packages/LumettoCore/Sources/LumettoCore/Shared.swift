@@ -136,3 +136,14 @@ public enum OpenHour: Sendable {
         return max(first, min(upper, target))
     }
 }
+
+public extension Bundle {
+    /// Human-readable version and build string, e.g. `"1.0 (13)"`.
+    var lumettoVersionDisplay: String {
+        let short = infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        if let build = infoDictionary?["CFBundleVersion"] as? String, !build.isEmpty {
+            return "\(short) (\(build))"
+        }
+        return short
+    }
+}

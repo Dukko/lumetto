@@ -117,6 +117,9 @@ private struct CalendarSettings: View {
             }
             Toggle("Hide working locations", isOn: $store.hideWorkLocations)
             Toggle("Show completed tasks", isOn: $store.showDone)
+            Section("About") {
+                LabeledContent("Version", value: Bundle.main.lumettoVersionDisplay)
+            }
             #if DEBUG
             Section {
                 Toggle("Screenshot Demo Mode", isOn: Binding(

@@ -34,6 +34,7 @@ from server.integrations.skykeep import (
 )
 from server.integrations.trello import TrelloClient, TrelloError
 from server.sync import sync_hub
+from server.version import APP_BUILD, APP_VERSION, DISPLAY_VERSION
 
 WEB_DIR = BASE_DIR / "web"
 SERVE_WEB = os.environ.get("LUMETTO_SERVE_WEB", "1").strip().lower() not in ("0", "false", "no")
@@ -66,7 +67,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="Lumetto API",
-    version="1.0.0",
+    version=APP_VERSION,
     description="Unified personal productivity backend for Google Calendar (Work + Personal), Trello, and Markdown/Obsidian vaults — Free self-hosted edition.",
     openapi_tags=OPENAPI_TAGS,
     lifespan=lifespan,
@@ -138,6 +139,7 @@ async def _build_status(
         _skykeep(cfg).quick_health() if quick_eventkit else await asyncio.to_thread(_skykeep(cfg).health)
     )
     return {
+        "appVersion": DISPLAY_VERSION,
         "edition": entitlements.get_entitlements(cfg),
         "accounts": acct_meta,
         "trello": {
@@ -525,7 +527,9 @@ async def health() -> dict[str, Any]:
     return {
         "ok": True,
         "service": "lumetto",
-        "version": app.version,
+        "version": APP_VERSION,
+        "build": APP_BUILD,
+        "displayVersion": DISPLAY_VERSION,
         "webUiEnabled": SERVE_WEB,
         "sync": sync_hub.status(include_entries=False),
         "timestamp": datetime.now(timezone.utc).isoformat(),

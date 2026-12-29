@@ -126,7 +126,7 @@ struct SettingsSheet: View {
                     Link("Support", destination: EntitlementStore.supportURL)
                     Link("Privacy Policy", destination: EntitlementStore.privacyPolicyURL)
                     Link("Terms of Use", destination: EntitlementStore.termsOfUseURL)
-                    LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
+                    LabeledContent("Version", value: Bundle.main.lumettoVersionDisplay)
                 }
             }
             // An open sheet doesn't pick up the new accent from the view under it.

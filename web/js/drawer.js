@@ -1996,6 +1996,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
       </div>
     </div>`;
     })() : ""}
+    ${status?.appVersion ? `<div class="hint" style="margin-top:4px">Lumetto ${esc(status.appVersion)}</div>` : ""}
     </div>
   `;
 

@@ -1,0 +1,16 @@
+# Changelog
+
+All notable changes to Lumetto are documented in this file.
+
+Pre-launch TestFlight builds stay on marketing version `1.0` (`1.0.0`) with an explicit, incrementing build number tracked in `VERSION` (tagged `v1.0-b<build>`). Post-launch releases follow Semantic Versioning (`1.0.x`, `1.1.0`, … tagged `vX.Y.Z`).
+
+## [1.0 (13)] - 2026-12-28 (`v1.0-b13`)
+
+### Added
+- Unified versioning via `VERSION`, `server/version.py`, and `scripts/bump_version.py` across iOS, macOS, extensions, Python server, and web.
+- Version and build number display in iOS Settings, macOS Settings, server `/api/v1/health` & `/api/v1/settings/connections`, and web Settings footer.
+- `CHANGELOG.md` and annotated git release tags (`v1.0-b<build>` pre-launch, `vX.Y.Z` post-launch).
+
+### Changed
+- Synced all targets to `1.0` (`1.0.0`) build `13` to match and overtake prior TestFlight builds (iOS `12`, macOS `10`).
+- Recent pre-tag highlights included calendar management & iCal subscriptions, per-calendar alert muting synced with hidden calendars, macOS sidebar bottom bar, iPad resizable split column, force refresh shortcuts/pull-to-refresh, and cross-platform UX/accessibility polish.
