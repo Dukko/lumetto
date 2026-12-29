@@ -160,14 +160,9 @@ public enum LampFocusWindow: Sendable {
         return DateInterval(start: start, end: end)
     }
 
-    /// True when an event is active during the next 3 hours (or all-day covering today).
+    /// True when a timed event overlaps the next 3 hours. All-day events are dimmed during Lamp Focus.
     public static func contains(event: Event, now: Date = .now, calendar: Calendar = .current) -> Bool {
-        guard let start = event.startDate, let end = event.endDate else { return false }
-        if event.allDay == true {
-            let startOfToday = calendar.startOfDay(for: now)
-            let endOfToday = calendar.date(byAdding: .day, value: 1, to: startOfToday) ?? startOfToday.addingTimeInterval(86400)
-            return start <= endOfToday && end >= startOfToday
-        }
+        guard event.allDay != true, let start = event.startDate, let end = event.endDate else { return false }
         let windowEnd = now.addingTimeInterval(TimeInterval(durationMinutes * 60))
         return start < windowEnd && end > now
     }

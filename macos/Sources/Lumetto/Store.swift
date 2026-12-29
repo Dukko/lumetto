@@ -258,6 +258,10 @@ final class Store: ObservableObject {
     @Published var showRail = true
     /// Lamp Focus spotlights only the next 3 hours across the calendar and tasks rail.
     @Published var lampFocus = false
+    /// Active drag metadata used to draw a grounded landing shadow underneath the cursor/finger.
+    var draggingTask: TaskItem? = nil
+    var draggingEvent: Event? = nil
+    @Published var dropHoverDay: Date? = nil
     /// The Mac's side panel holds the agent in place of the tasks.
     @Published var showAgent = false
     @Published var editor: Editor?

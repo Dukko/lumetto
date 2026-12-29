@@ -454,14 +454,25 @@ function repositionActiveDragGhost() {
   drag.targetEndMins = startMins + drag.durMins;
   if (!drag.ghost) {
     drag.ghost = document.createElement("div");
-    drag.ghost.className = "drop-preview";
+  }
+  const ev = drag.ev || {};
+  const isOoo = ev.eventType === "outOfOffice";
+  const semCls = isOoo ? "ooo" : ev.account === "work" ? "work" : ev.account === "icloud" ? "icloud" : "personal";
+  const colorCls = !isOoo && drag.evColor ? " has-custom-color" : "";
+  const flipCls = startMins <= HOUR_START * 60 + 15 ? " flip-pill" : "";
+  drag.ghost.className = `drop-preview ${semCls}${colorCls}${flipCls}`;
+  if (!isOoo && drag.evColor) {
+    drag.ghost.style.setProperty("--ev-color", drag.evColor);
+  } else {
+    drag.ghost.style.removeProperty("--ev-color");
   }
   if (drag.ghost.parentElement !== hitCol) hitCol.appendChild(drag.ghost);
   drag.ghost.style.top = `${((startMins - HOUR_START * 60) / 60) * HOUR_PX}px`;
-  drag.ghost.style.height = `${Math.max(24, (drag.durMins / 60) * HOUR_PX - 2)}px`;
+  drag.ghost.style.height = `${Math.max(26, (drag.durMins / 60) * HOUR_PX - 2)}px`;
   const dObj = parseDate(drag.targetDayKey);
-  const titleBit = drag.ev?.summary ? `${drag.ev.summary.slice(0, 22)}${drag.ev.summary.length > 22 ? "…" : ""} · ` : "";
-  drag.ghost.textContent = dObj ? `${titleBit}${dObj.toLocaleDateString([], { weekday: "short", day: "numeric" })} ${fmtRange(minsToDate(dObj, startMins), minsToDate(dObj, startMins + drag.durMins))}` : "";
+  const rangeText = dObj ? fmtRange(minsToDate(dObj, startMins), minsToDate(dObj, startMins + drag.durMins)) : "";
+  const titleText = ev.summary || "Event";
+  drag.ghost.innerHTML = `<span class="drop-preview-pill tnum">${esc(rangeText)}</span><span class="drop-preview-title"><span class="drop-preview-dot" aria-hidden="true"></span>${esc(titleText)}</span>`;
 }
 
 export function localDayKey(dt) {
@@ -763,6 +774,7 @@ function buildAllDayTrayHtml({
   getEventColor,
   iconPrefs = {},
   contextMode = "all",
+  lampFocus = false,
 }) {
   // Compute spanning lanes for all-day events so multi-day events stay on one row
   const rangeStart = days[0];
@@ -819,8 +831,9 @@ function buildAllDayTrayHtml({
         if (rem.completed && !showDone) continue;
         const rd = parseDate(rem.due);
         if (!rd || localDayKey(rd) !== key) continue;
+        const isLampDim = lampFocus && (rem.completed || key !== todayKey);
         chips.push(`
-          <div class="allday-chip reminder ${rem.completed ? "done" : ""}" draggable="true" data-drag-kind="reminder" data-drag-id="${esc(rem.id)}" data-drag-title="${esc(rem.title)}">
+          <div class="allday-chip reminder ${rem.completed ? "done" : ""} ${isLampDim ? "lamp-dimmed" : ""}" draggable="true" data-drag-kind="reminder" data-drag-id="${esc(rem.id)}" data-drag-title="${esc(rem.title)}">
             <button type="button" class="chip-check ${rem.completed ? "checked" : ""}" draggable="false" data-rem-toggle="${esc(rem.id)}" aria-pressed="${Boolean(rem.completed)}" aria-label="Toggle reminder ${esc(rem.title)}"></button>
             ${renderIconHtml(rem.title, iconPrefs)}
             <button type="button" class="chip-text chip-text-btn" data-rem-id="${esc(rem.id)}" title="${esc(rem.title)}">${esc(rem.title)}</button>
@@ -859,6 +872,7 @@ function buildAllDayTrayHtml({
       rsvpClasses(ev),
       ev.readOnly ? "read-only" : "",
       isEventDimmedForMode(ev, contextMode) ? "context-dimmed" : "",
+      lampFocus ? "lamp-dimmed" : "",
       seg.span > 1 ? "is-multi" : "",
       seg.continuesLeft ? "continues-left" : "",
       seg.continuesRight ? "continues-right" : "",
@@ -1084,13 +1098,17 @@ function bindExternalDropTargets(mountEl, { onDropExternalItem, onEdgeShift }) {
         title: el.getAttribute("data-drag-title") || "",
       };
       setExternalDrag(payload);
+      el.classList.add("dragging-source");
       e.dataTransfer.setData("application/x-lumetto", JSON.stringify(payload));
       e.dataTransfer.setData("text/plain", payload.title);
       e.dataTransfer.effectAllowed = "move";
       // Drags started inside the calendar already start in the interior.
       edgeScrollState.h5EnteredInterior = true;
     });
-    el.addEventListener("dragend", () => clearExternalDrag());
+    el.addEventListener("dragend", () => {
+      el.classList.remove("dragging-source");
+      clearExternalDrag();
+    });
   });
 
   // Global dragover edge-panning listener (bound cleanly once per render via ondragover property)
@@ -1150,16 +1168,17 @@ function bindExternalDropTargets(mountEl, { onDropExternalItem, onEdgeShift }) {
       const top = ((mins - HOUR_START * 60) / 60) * HOUR_PX;
       if (!previewEl) {
         previewEl = document.createElement("div");
-        previewEl.className = "drop-preview";
         col.appendChild(previewEl);
       }
+      const kind = activeExternalDrag?.kind === "reminder" ? "reminder" : "trello";
+      const flipCls = mins <= HOUR_START * 60 + 15 ? " flip-pill" : "";
+      previewEl.className = `drop-preview ${kind}${flipCls}`;
       previewEl.style.top = `${top}px`;
       previewEl.style.height = "28px";
       const dObj = parseDate(key);
       const timeLabel = dObj ? fmtShortTime(minsToDate(dObj, mins)) : "";
-      const dragTitle = activeExternalDrag?.title || "";
-      const shortTitle = dragTitle ? `${dragTitle.slice(0, 22)}${dragTitle.length > 22 ? "…" : ""} · ` : "";
-      previewEl.textContent = `${shortTitle}${timeLabel}`;
+      const dragTitle = activeExternalDrag?.title || (kind === "trello" ? "Trello task" : "Reminder");
+      previewEl.innerHTML = `<span class="drop-preview-pill tnum">${esc(timeLabel)}</span><span class="drop-preview-title"><span class="drop-preview-mark${kind === "trello" ? " sq" : ""}" aria-hidden="true"></span>${esc(dragTitle)}</span>`;
     });
     col.addEventListener("dragleave", (e) => {
       if (!col.contains(e.relatedTarget)) {
@@ -1186,6 +1205,7 @@ function bindExternalDropTargets(mountEl, { onDropExternalItem, onEdgeShift }) {
 
 function bindPointerInteractions(mountEl, {
   events,
+  getEventColor = null,
   onSelectEvent,
   onMoveResizeEvent,
   onDragCreate,
@@ -1245,6 +1265,7 @@ function bindPointerInteractions(mountEl, {
       e.stopPropagation();
       const drag = {
         ev,
+        evColor: getEventColor?.(ev) || null,
         isResize,
         durMins,
         startOffsetY,
@@ -1472,7 +1493,7 @@ export function renderCalendarGrid(mountEl, opts) {
     const isToday = key === todayKey;
     const dow = d.toLocaleDateString([], { weekday: "short" });
     headHtml += `
-      <div class="cal-day-head ${isToday ? "is-today" : ""}" data-day-head="${key}">
+      <div class="cal-day-head ${isToday ? "is-today" : ""}${lampFocus && !isToday ? " lamp-dimmed" : ""}" data-day-head="${key}">
         <span class="dow">${esc(dow)}</span>
         <span class="dom">${d.getDate()}</span>
       </div>
@@ -1491,6 +1512,7 @@ export function renderCalendarGrid(mountEl, opts) {
     getEventColor,
     iconPrefs,
     contextMode,
+    lampFocus,
   });
 
   let gutterHtml = "";
@@ -1657,5 +1679,5 @@ export function renderCalendarGrid(mountEl, opts) {
   });
 
   bindExternalDropTargets(mountEl, { onDropExternalItem, onEdgeShift });
-  bindPointerInteractions(mountEl, { events, onSelectEvent, onMoveResizeEvent, onDragCreate, onEdgeShift });
+  bindPointerInteractions(mountEl, { events, getEventColor, onSelectEvent, onMoveResizeEvent, onDragCreate, onEdgeShift });
 }

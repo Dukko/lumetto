@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct RailView: View {
     @EnvironmentObject var store: Store
@@ -213,7 +214,11 @@ struct TaskRow: View {
         }
         .padding(.vertical, 3)
         .opacity(store.lampFocus && !LampFocusWindow.contains(taskDue: task.due, allDay: task.allDay, done: task.done) ? 0.42 : 1)
-        .draggable(task.id)
+        .onDrag {
+            store.draggingEvent = nil
+            store.draggingTask = task
+            return NSItemProvider(object: task.id as NSString)
+        }
         .contextMenu { TaskMenu(task: task) }
     }
 

@@ -497,12 +497,14 @@ final class CarPlayCoreTests: XCTestCase {
         let soonEvent = Event(id: "s", summary: "Soon", start: "2026-03-10T16:30:00Z", end: "2026-03-10T17:30:00Z")
         let farEvent = Event(id: "f", summary: "Later", start: "2026-03-10T17:00:00Z", end: "2026-03-10T18:00:00Z")
         let allDayToday = Event(id: "d", summary: "All Day", start: "2026-03-10", end: "2026-03-11", allDay: true)
+        let allDayTomorrow = Event(id: "dt", summary: "All Day Tomorrow", start: "2026-03-11", end: "2026-03-12", allDay: true)
 
         XCTAssertFalse(LampFocusWindow.contains(event: pastEvent, now: baseNow, calendar: calendar))
         XCTAssertTrue(LampFocusWindow.contains(event: activeEvent, now: baseNow, calendar: calendar))
         XCTAssertTrue(LampFocusWindow.contains(event: soonEvent, now: baseNow, calendar: calendar))
         XCTAssertFalse(LampFocusWindow.contains(event: farEvent, now: baseNow, calendar: calendar))
-        XCTAssertTrue(LampFocusWindow.contains(event: allDayToday, now: baseNow, calendar: calendar))
+        XCTAssertFalse(LampFocusWindow.contains(event: allDayToday, now: baseNow, calendar: calendar))
+        XCTAssertFalse(LampFocusWindow.contains(event: allDayTomorrow, now: baseNow, calendar: calendar))
 
         let overdue = baseNow.addingTimeInterval(-3600)
         let inTwoHours = baseNow.addingTimeInterval(2 * 3600)

@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct Block: Identifiable {
     enum Item { case event(Event), task(TaskItem) }
@@ -130,7 +131,10 @@ struct DayGrid: View {
     @State private var overdueOpen = false
     @State private var expandedSlot: DayTaskCluster?
     @State private var pinchScale: CGFloat = 1
+    @State private var hoverMinutes: Int? = nil
+    @State private var snapHapticTick = 0
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // Both grow with the text size; pinch-to-zoom adjusts hourHeight cleanly.
     @ScaledMetric(relativeTo: .caption) private var typeScaleRef: CGFloat = 10
@@ -215,10 +219,57 @@ struct DayGrid: View {
                                     .offset(x: gutter + w * CGFloat(block.column),
                                             y: CGFloat(block.start - first * 60) / 60 * hourHeight)
                             }
+                            if let mins = hoverMinutes {
+                                let cal = Calendar.current
+                                let slotStart = cal.date(bySettingHour: mins / 60 % 24, minute: mins % 60, second: 0, of: day) ?? day
+                                if let ev = store.draggingEvent {
+                                    let dur = (ev.startDate != nil && ev.endDate != nil) ? max(20, Int((ev.endDate!.timeIntervalSince(ev.startDate!) / 60).rounded())) : 60
+                                    let slotEnd = slotStart.addingTimeInterval(Double(dur * 60))
+                                    DropLandingShadow(
+                                        tint: ev.tint,
+                                        timeLabel: "\(slotStart.clock) – \(slotEnd.clock)",
+                                        title: ev.summary,
+                                        isTask: false,
+                                        flipPillBelow: mins <= first * 60 + 15
+                                    )
+                                    .frame(width: max(1, width - 4), height: max(28, CGFloat(dur) / 60 * hourHeight - 2))
+                                    .offset(x: gutter + 2, y: CGFloat(mins - first * 60) / 60 * hourHeight)
+                                    .animation(reduceMotion ? nil : .snappy(duration: 0.11), value: mins)
+                                } else {
+                                    let task = store.draggingTask
+                                    let isCard: Bool = {
+                                        if case .card = task { return true }
+                                        return task == nil
+                                    }()
+                                    DropLandingShadow(
+                                        tint: task?.tint ?? .brass,
+                                        timeLabel: slotStart.clock,
+                                        title: task?.title,
+                                        isTask: true,
+                                        isCard: isCard,
+                                        flipPillBelow: mins <= first * 60 + 15
+                                    )
+                                    .frame(width: max(1, width - 4), height: max(28, 30.0 / 60 * hourHeight - 2))
+                                    .offset(x: gutter + 2, y: CGFloat(mins - first * 60) / 60 * hourHeight)
+                                    .animation(reduceMotion ? nil : .snappy(duration: 0.11), value: mins)
+                                }
+                            }
                         }
                         LampBeamOverlay(day: day, firstHour: first, lastHour: last, hourHeight: hourHeight, active: store.lampFocus, gutter: gutter)
                         if Calendar.current.isDateInToday(day) { nowLine(first: first, last: last) }
                     }
+                    .onDrop(
+                        of: [.utf8PlainText],
+                        delegate: DayGridDropDelegate(
+                            day: day,
+                            firstHour: first,
+                            lastHour: last,
+                            hourHeight: hourHeight,
+                            store: store,
+                            hoverMinutes: $hoverMinutes,
+                            snapHapticTick: $snapHapticTick
+                        )
+                    )
                     .padding(.bottom, 90)
                 }
                 .refreshable { await Task { await mobile.forceRefresh(showFeedback: true) }.value }
@@ -266,6 +317,7 @@ struct DayGrid: View {
                     pinchScale = 1
                 }
         )
+        .sensoryFeedback(.selection, trigger: snapHapticTick)
         .sidewaysSwipe { mobile.step(days: $0) }
         .sheet(item: $expandedSlot) { cluster in
             NavigationStack {
@@ -291,7 +343,7 @@ struct DayGrid: View {
 
     /// One line until tapped, then a list.
     private func fold<Rows: View>(_ title: String, _ summary: String, color: Color, rows: Int, open: Binding<Bool>,
-                                  @ViewBuilder content: () -> Rows) -> some View {
+                                  dimHeader: Bool = false, @ViewBuilder content: () -> Rows) -> some View {
         VStack(spacing: 0) {
             Button { withAnimation(.snappy) { open.wrappedValue.toggle() } } label: {
                 HStack(spacing: 8) {
@@ -302,6 +354,7 @@ struct DayGrid: View {
                         .rotationEffect(.degrees(open.wrappedValue ? 180 : 0))
                         .foregroundStyle(.secondary)
                 }
+                .opacity(dimHeader ? 0.5 : 1)
                 .padding(.horizontal)
                 .frame(height: 44)
                 .contentShape(Rectangle())
@@ -329,7 +382,8 @@ struct DayGrid: View {
         let summary = [events.isEmpty ? nil : count(events.count, "event"),
                        tasks.isEmpty ? nil : count(tasks.count, "task")]
             .compactMap { $0 }.joined(separator: ", ")
-        return fold("All day", summary, color: .parchment, rows: events.count + tasks.count, open: $allDayOpen) {
+        let hasLitTask = tasks.contains { LampFocusWindow.contains(taskDue: $0.due, allDay: $0.allDay, done: $0.done) }
+        return fold("All day", summary, color: .parchment, rows: events.count + tasks.count, open: $allDayOpen, dimHeader: store.lampFocus && !hasLitTask) {
             ForEach(events, id: \.key) { event in
                 Button { mobile.route = .event(event) } label: {
                     HStack(spacing: 8) {
@@ -345,7 +399,7 @@ struct DayGrid: View {
                     .frame(height: 44)
                     .contentShape(Rectangle())
                     .inviteStyle(event)
-                    .opacity(event.isHiddenPreview == true ? 0.45 : 1)
+                    .opacity(store.lampFocus ? 0.36 : (event.isHiddenPreview == true ? 0.45 : 1))
                 }
                 .buttonStyle(.plain)
                 .contextMenu { CopyButtons(event: event); HideButtons(event: event) }
@@ -441,7 +495,12 @@ struct DayGrid: View {
                         }
                     }
                     .clipped()
-                    .opacity(lampDim ? 0.36 : 1)
+                    .opacity(hoverMinutes != nil && store.draggingTask?.id == task.id ? 0.32 : (lampDim ? 0.36 : 1))
+                    .onDrag {
+                        store.draggingEvent = nil
+                        store.draggingTask = task
+                        return NSItemProvider(object: task.id as NSString)
+                    }
                     .contextMenu {
                         Button(task.checked ? "Reopen" : "Mark complete", systemImage: task.checked ? "arrow.uturn.backward" : "checkmark") {
                             Task { await mobile.toggle(task) }
@@ -542,10 +601,11 @@ struct DayGrid: View {
             .background(event.blockTint.opacity(0.2), in: .rect(cornerRadius: 7))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(event.blockTint.opacity(0.45), lineWidth: 0.75))
             .foregroundStyle(Color.parchment)
-            .opacity(event.isHiddenPreview == true ? 0.45 : lampDim ? 0.36 : 1)
+            .opacity(hoverMinutes != nil && store.draggingEvent?.key == event.key ? 0.32 : (event.isHiddenPreview == true ? 0.45 : lampDim ? 0.36 : 1))
         }
         .buttonStyle(.plain)
         .inviteStyle(event)
+        .modifier(DraggableEventModifier(event: event, store: store))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(event.accessibilitySummary(timeFormatter: { $0.clock }))
         .accessibilityAddTraits(.isButton)
@@ -633,5 +693,94 @@ private struct TimelineCheckButton: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(task.checked ? "Reopen \(task.title)" : "Complete \(task.title)")
+    }
+}
+
+private struct DraggableEventModifier: ViewModifier {
+    let event: Event
+    let store: Store
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if event.isReadOnly {
+            content
+        } else {
+            content.onDrag {
+                store.draggingTask = nil
+                store.draggingEvent = event
+                let payload = "event:\(event.account ?? "personal"):\(event.id)"
+                return NSItemProvider(object: payload as NSString)
+            }
+        }
+    }
+}
+
+/// Live 15-minute-snapped drop target delegate for iOS/iPadOS DayGrid.
+private struct DayGridDropDelegate: DropDelegate {
+    let day: Date
+    let firstHour: Int
+    let lastHour: Int
+    let hourHeight: CGFloat
+    let store: Store
+    @Binding var hoverMinutes: Int?
+    @Binding var snapHapticTick: Int
+
+    private func snappedMinutes(_ y: CGFloat) -> Int {
+        let raw = Double(firstHour * 60) + Double(y / max(1, hourHeight)) * 60
+        let rounded = Int((raw / 15).rounded()) * 15
+        return max(firstHour * 60, min(max(firstHour * 60, lastHour * 60 - 15), rounded))
+    }
+
+    func validateDrop(info: DropInfo) -> Bool {
+        info.hasItemsConforming(to: [.utf8PlainText])
+    }
+
+    func dropEntered(info: DropInfo) {
+        updateHover(info.location.y)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        updateHover(info.location.y)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        hoverMinutes = nil
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let mins = snappedMinutes(info.location.y)
+        hoverMinutes = nil
+        let draggedEvent = store.draggingEvent
+        store.draggingEvent = nil
+        store.draggingTask = nil
+        guard let provider = info.itemProviders(for: [.utf8PlainText]).first else { return false }
+        let targetStore = store
+        let targetDay = day
+        let cal = Calendar.current
+        let targetDate = cal.date(bySettingHour: mins / 60 % 24, minute: mins % 60, second: 0, of: targetDay) ?? targetDay
+        provider.loadDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier) { data, _ in
+            guard let data, let id = String(data: data, encoding: .utf8), !id.isEmpty else { return }
+            Task { @MainActor in
+                if id.hasPrefix("event:") {
+                    let ev = draggedEvent ?? targetStore.events.first {
+                        "event:\($0.account ?? "personal"):\($0.id)" == id
+                    }
+                    guard let ev, !ev.isReadOnly, let oldStart = ev.startDate, let oldEnd = ev.endDate else { return }
+                    let dur = max(15 * 60, oldEnd.timeIntervalSince(oldStart))
+                    await targetStore.move(ev, start: targetDate, end: targetDate.addingTimeInterval(dur))
+                } else {
+                    targetStore.drop(id, at: targetDate, timed: true)
+                }
+            }
+        }
+        return true
+    }
+
+    private func updateHover(_ y: CGFloat) {
+        let mins = snappedMinutes(y)
+        if hoverMinutes != mins {
+            hoverMinutes = mins
+            snapHapticTick += 1
+        }
     }
 }

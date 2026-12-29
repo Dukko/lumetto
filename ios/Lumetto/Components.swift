@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 extension TaskItem {
@@ -79,6 +80,11 @@ struct TaskCell: View {
         .listRowBackground(Color.surface.overlay(Color.brass.opacity(flashRow ? 0.14 : 0)))
         // The check box already pads the row, so the list's own insets can be small.
         .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 16))
+        .onDrag {
+            store.draggingEvent = nil
+            store.draggingTask = task
+            return NSItemProvider(object: task.id as NSString)
+        }
         .swipeActions(edge: .leading) {
             Button(task.checked ? "Reopen" : "Done", systemImage: "checkmark") { Task { await mobile.toggle(task) } }
                 .tint(.personal)

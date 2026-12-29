@@ -586,7 +586,7 @@ struct WeekView: View {
                     .strokeBorder(tint.opacity(0.42), lineWidth: 0.5)
             }
             .foregroundStyle(Color.parchment)
-            .opacity(event.isHiddenPreview == true ? 0.45 : 1)
+            .opacity(store.lampFocus ? 0.36 : (event.isHiddenPreview == true ? 0.45 : 1))
         }
         .buttonStyle(.plain)
         .inviteStyle(event, radius: 5)

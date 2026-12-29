@@ -1632,22 +1632,86 @@ body.is-dragging .allday-span-bar { pointer-events: none; }
 }
 .cal-day-col:last-child { border-right: none; }
 .cal-day-col.is-today { background-color: var(--bg-today-col); }
-.cal-day-col.drop-over { background-color: var(--accent-soft); }
+.cal-day-col.drop-over { background-color: color-mix(in srgb, var(--accent) 5%, transparent); }
 
 .drop-preview {
+  --dp-color: var(--accent);
   position: absolute;
   left: 4px;
   right: 4px;
-  border-radius: var(--radius-sm);
-  border: 1.5px dashed var(--accent);
-  background: var(--accent-soft);
+  border-radius: var(--radius-md);
+  border: 1.5px dashed color-mix(in srgb, var(--dp-color) 86%, transparent);
+  background: color-mix(in srgb, var(--bg-canvas) 62%, color-mix(in srgb, var(--dp-color) 18%, transparent));
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.14), 0 4px 14px rgba(0, 0, 0, 0.16);
   pointer-events: none;
   z-index: 8;
-  padding: 2px 6px;
+  padding: 3px 6px;
+  display: flex;
+  align-items: flex-start;
+  color: var(--text-primary);
+  transition: top 100ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.drop-preview.trello { --dp-color: var(--trello-border); }
+.drop-preview.reminder { --dp-color: var(--rem-border); }
+.drop-preview.work, .drop-preview.ooo { --dp-color: var(--work); }
+.drop-preview.personal { --dp-color: var(--personal); }
+.drop-preview.icloud { --dp-color: var(--icloud); }
+.drop-preview.has-custom-color { --dp-color: var(--ev-color, var(--accent)); }
+
+.drop-preview-pill {
+  position: absolute;
+  top: -11px;
+  left: 4px;
+  background: var(--dp-color);
+  color: var(--bg-canvas);
   font-size: 11px;
-  font-weight: 600;
-  color: var(--accent-text);
-  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1.25;
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+.drop-preview.flip-pill .drop-preview-pill {
+  top: auto;
+  bottom: -11px;
+}
+
+.drop-preview-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--text-primary) 72%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drop-preview-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dp-color);
+  flex-shrink: 0;
+}
+.drop-preview-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.3px solid var(--dp-color);
+  flex-shrink: 0;
+}
+.drop-preview-mark.sq { border-radius: 2px; }
+
+.grid-item.dragging,
+.grid-item.dragging-source,
+.allday-chip.dragging-source {
+  opacity: 0.35;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drop-preview { transition: none; }
 }
 
 .drag-create-box {
@@ -1781,6 +1845,10 @@ body.is-dragging .allday-span-bar { pointer-events: none; }
   opacity: 0.85;
 }
 
+.cal-day-head.lamp-dimmed {
+  opacity: 0.45;
+  transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
 .grid-item.lamp-dimmed,
 .task-row.lamp-dimmed,
 .allday-chip.lamp-dimmed {

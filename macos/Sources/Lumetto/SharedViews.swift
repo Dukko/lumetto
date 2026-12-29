@@ -814,6 +814,68 @@ struct LampBeamOverlay: View {
     }
 }
 
+/// Grounded landing shadow rendered underneath a dragged task, Trello card, or calendar event.
+struct DropLandingShadow: View {
+    let tint: Color
+    let timeLabel: String
+    var title: String? = nil
+    var isTask: Bool = false
+    var isCard: Bool = false
+    var flipPillBelow: Bool = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 7)
+        shape
+            .fill(Color.canvas.opacity(0.62))
+            .overlay(shape.fill(tint.opacity(0.16)))
+            .shadow(color: Color.black.opacity(0.16), radius: 6, x: 0, y: 3)
+            .overlay {
+                shape.strokeBorder(
+                    tint.opacity(0.85),
+                    style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])
+                )
+            }
+            .overlay(alignment: .topLeading) {
+                if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    HStack(spacing: 4) {
+                        if isTask && isCard {
+                            RoundedRectangle(cornerRadius: 2)
+                                .strokeBorder(tint.opacity(0.85), lineWidth: 1.25)
+                                .frame(width: 8, height: 8)
+                        } else if isTask {
+                            Circle()
+                                .strokeBorder(tint.opacity(0.85), lineWidth: 1.25)
+                                .frame(width: 8, height: 8)
+                        } else {
+                            Circle()
+                                .fill(tint.opacity(0.85))
+                                .frame(width: 6, height: 6)
+                        }
+                        Text(title)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.parchment.opacity(0.68))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                }
+            }
+            .overlay(alignment: flipPillBelow ? .bottomLeading : .topLeading) {
+                Text(timeLabel)
+                    .font(.caption2.weight(.bold))
+                    .monospacedDigit()
+                    .fixedSize()
+                    .foregroundStyle(Color.canvas)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(tint, in: Capsule())
+                    .shadow(color: Color.black.opacity(0.18), radius: 3, x: 0, y: 1)
+                    .offset(x: 4, y: flipPillBelow ? 11 : -11)
+            }
+            .allowsHitTesting(false)
+    }
+}
+
 /// Inline status strip shown while Lamp Focus is active.
 struct LampFocusBanner: View {
     @EnvironmentObject var store: Store

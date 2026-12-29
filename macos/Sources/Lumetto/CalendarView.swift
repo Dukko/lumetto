@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 // Read from the settings. The window is rebuilt when they change.
 private var firstHour: Int { Prefs.int(Prefs.firstHour) }
@@ -393,6 +394,7 @@ struct CalendarView: View {
                 .frame(width: width)
                 .overlay(alignment: .bottom) { workLocation(day, from: workLocations) }
                 .padding(.bottom, hasWorkLocations ? 12 : 0)
+                .opacity(store.lampFocus && !today ? 0.45 : 1)
                 .taskDrop(on: day, store: store)
             }
         }
@@ -436,6 +438,8 @@ struct CalendarView: View {
                 .dropDestination(for: String.self) { ids, location in
                     guard let id = ids.first else { return false }
                     store.drop(id, at: shown[max(0, min(shown.count - 1, Int(location.x / width)))], timed: false)
+                    store.draggingTask = nil
+                    store.dropHoverDay = nil
                     return true
                 }
             }
@@ -471,7 +475,12 @@ struct CalendarView: View {
                     }
                 }
                 .chip(task.tint)
-                .draggable(task.id)
+                .opacity(store.lampFocus && !LampFocusWindow.contains(taskDue: task.due, allDay: task.allDay, done: task.done) ? 0.34 : 1)
+                .onDrag {
+                    store.draggingEvent = nil
+                    store.draggingTask = task
+                    return NSItemProvider(object: task.id as NSString)
+                }
                 .contextMenu { TaskMenu(task: task) }
             }
         }
@@ -507,7 +516,7 @@ struct CalendarView: View {
             .clipShape(shape)
             .overlay(shape.strokeBorder(event.blockTint.opacity(0.45), lineWidth: 0.75))
             .foregroundStyle(Color.parchment)
-            .opacity(event.isHiddenPreview == true ? 0.45 : 1)
+            .opacity(store.lampFocus ? 0.34 : (event.isHiddenPreview == true ? 0.45 : 1))
         }
         .buttonStyle(.plain)
         .inviteStyle(event)
@@ -629,6 +638,8 @@ extension View {
         contentShape(Rectangle()).dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first else { return false }
             store.drop(id, at: day, timed: false)
+            store.draggingTask = nil
+            store.dropHoverDay = nil
             return true
         }
     }
@@ -674,9 +685,10 @@ private struct DayColumn: View, Equatable {
     let tasks: [TaskItem]
     let lampFocus: Bool
     @EnvironmentObject var store: Store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     // Local state lives in a Box: see build.sh about the @State macro.
     @StateObject private var draft = Box<ClosedRange<Int>?>(nil)
-    @StateObject private var dropping = Box(false)
+    @StateObject private var hoverMinutes = Box<Int?>(nil)
 
     nonisolated static func == (a: DayColumn, b: DayColumn) -> Bool {
         a.day == b.day && a.width == b.width && a.events == b.events && a.tasks == b.tasks && a.lampFocus == b.lampFocus
@@ -693,7 +705,7 @@ private struct DayColumn: View, Equatable {
             }
             .frame(height: gridHeight)
             .background(Calendar.current.isDateInToday(day) ? Color.brass.opacity(0.04) : .clear)
-            .background(dropping.value ? Color.brass.opacity(0.1) : .clear)
+            .background(hoverMinutes.value != nil ? Color.brass.opacity(0.05) : .clear)
             .contentShape(Rectangle())
             .gesture(create)
 
@@ -719,6 +731,25 @@ private struct DayColumn: View, Equatable {
                     .offset(x: CGFloat(placed.column) * w + 2, y: yFor(placed.start))
             }
 
+            if let mins = hoverMinutes.value {
+                let dragTask = store.draggingTask
+                let isCard: Bool = {
+                    if case .card = dragTask { return true }
+                    return dragTask == nil
+                }()
+                DropLandingShadow(
+                    tint: dragTask?.tint ?? .brass,
+                    timeLabel: time(date(day, mins)),
+                    title: dragTask?.title,
+                    isTask: true,
+                    isCard: isCard,
+                    flipPillBelow: mins <= firstHour * 60 + 15
+                )
+                .frame(width: max(1, width - 4), height: max(26, yFor(mins + 30) - yFor(mins) - 2))
+                .offset(x: 2, y: yFor(mins))
+                .animation(reduceMotion ? nil : .snappy(duration: 0.11), value: mins)
+            }
+
             LampBeamOverlay(day: day, firstHour: firstHour, lastHour: lastHour, hourHeight: hourHeight, active: lampFocus)
 
             if Calendar.current.isDateInToday(day) {
@@ -737,11 +768,7 @@ private struct DayColumn: View, Equatable {
         }
         .frame(width: width, height: gridHeight, alignment: .topLeading)
         .overlay(alignment: .leading) { Color.hairline.frame(width: 1) }
-        .dropDestination(for: String.self) { ids, location in
-            guard let id = ids.first else { return false }
-            store.drop(id, at: date(day, snapped(location.y)), timed: true)
-            return true
-        } isTargeted: { dropping.value = $0 }
+        .onDrop(of: [.utf8PlainText], delegate: DayColumnDropDelegate(day: day, store: store, hoverMinutes: hoverMinutes))
     }
 
     private var create: some Gesture {
@@ -779,6 +806,54 @@ private struct DayColumn: View, Equatable {
     }
 }
 
+/// Live 15-minute-snapped drop target delegate for macOS timeline columns.
+private struct DayColumnDropDelegate: DropDelegate {
+    let day: Date
+    let store: Store
+    let hoverMinutes: Box<Int?>
+
+    func validateDrop(info: DropInfo) -> Bool {
+        info.hasItemsConforming(to: [.utf8PlainText])
+    }
+
+    func dropEntered(info: DropInfo) {
+        updateHover(info.location.y)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        updateHover(info.location.y)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        hoverMinutes.value = nil
+        if store.dropHoverDay == day { store.dropHoverDay = nil }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let mins = snapped(info.location.y)
+        hoverMinutes.value = nil
+        store.dropHoverDay = nil
+        store.draggingTask = nil
+        guard let provider = info.itemProviders(for: [.utf8PlainText]).first else { return false }
+        let targetStore = store
+        let targetDate = date(day, mins)
+        provider.loadDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier) { data, _ in
+            guard let data, let id = String(data: data, encoding: .utf8), !id.isEmpty else { return }
+            Task { @MainActor in
+                targetStore.drop(id, at: targetDate, timed: true)
+            }
+        }
+        return true
+    }
+
+    private func updateHover(_ y: CGFloat) {
+        let mins = snapped(y)
+        if hoverMinutes.value != mins { hoverMinutes.value = mins }
+        if store.dropHoverDay != day { store.dropHoverDay = day }
+    }
+}
+
 /// End time picked by drag-to-create, read by the quick capture sheet.
 @MainActor enum CaptureDefaults { static var end: Date? }
 
@@ -790,6 +865,7 @@ private struct GridBlock: View {
     let slim: Bool
     let dimmedByLamp: Bool
     @EnvironmentObject var store: Store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     // Gesture state snaps back by itself if a drag is cancelled without ending.
     @GestureState private var moving = CGSize.zero
     @GestureState private var stretching = CGFloat.zero
@@ -837,8 +913,12 @@ private struct GridBlock: View {
                         .strokeBorder(task.tint.opacity(0.45))
                 }
             }
-            .opacity(dimmedByLamp ? 0.36 : 1)
-            .draggable(task.id)
+            .opacity(store.dropHoverDay != nil && store.draggingTask?.id == task.id ? 0.32 : (dimmedByLamp ? 0.36 : 1))
+            .onDrag {
+                store.draggingEvent = nil
+                store.draggingTask = task
+                return NSItemProvider(object: task.id as NSString)
+            }
             .contextMenu { TaskMenu(task: task) }
         }
     }
@@ -879,8 +959,9 @@ private struct GridBlock: View {
             }
         }
         .padding(.bottom, -stretching)
-        // See-through while dragged, so the landing spot underneath shows.
-        .opacity(moving != .zero ? 0.6 : event.isHiddenPreview == true ? 0.45 : dimmedByLamp ? 0.36 : past ? 0.52 : 1)
+        // Lifted softly while dragged, casting a grounded shadow over its landing outline underneath.
+        .opacity(moving != .zero ? 0.72 : event.isHiddenPreview == true ? 0.45 : dimmedByLamp ? 0.36 : past ? 0.52 : 1)
+        .shadow(color: moving != .zero ? Color.black.opacity(0.28) : .clear, radius: moving != .zero ? 10 : 0, x: 0, y: moving != .zero ? 6 : 0)
         .offset(moving)
         .background(alignment: .topLeading) { if moving != .zero { dropPreview(event) } }
         .zIndex(moving == .zero ? 0 : 1)
@@ -921,21 +1002,20 @@ private struct GridBlock: View {
         return (days, shift, moved.addingTimeInterval(Double(shift * 60)))
     }
 
-    /// An outline with the new start time, where the dragged event will drop.
+    /// Grounded landing shadow with the new time range, underneath the dragged event.
     @ViewBuilder private func dropPreview(_ event: Event) -> some View {
         if let target = landing(event, after: moving) {
-            RoundedRectangle(cornerRadius: 7)
-                .fill(event.tint.opacity(0.12))
-                .strokeBorder(event.tint, style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
-                .overlay(alignment: .topLeading) {
-                    Text(time(target.start)).font(.caption2.bold()).monospacedDigit().fixedSize()
-                        .padding(.horizontal, 4)
-                        .foregroundStyle(Color.canvas)
-                        .background(event.tint, in: Capsule())
-                        .offset(y: -15)
-                }
-                .offset(x: CGFloat(target.days) * columnWidth, y: CGFloat(target.minutes) / 60 * hourHeight)
-                .allowsHitTesting(false)
+            let duration = (event.startDate != nil && event.endDate != nil) ? max(15 * 60, event.endDate!.timeIntervalSince(event.startDate!)) : 3600
+            let targetEnd = target.start.addingTimeInterval(duration)
+            DropLandingShadow(
+                tint: event.tint,
+                timeLabel: "\(time(target.start)) – \(time(targetEnd))",
+                title: event.summary,
+                isTask: false,
+                flipPillBelow: minutes(target.start) <= firstHour * 60 + 15
+            )
+            .offset(x: CGFloat(target.days) * columnWidth, y: CGFloat(target.minutes) / 60 * hourHeight)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.11), value: target.start)
         }
     }
 
