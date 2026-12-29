@@ -6,6 +6,7 @@ import SwiftUI
 @main
 struct LumettoApp: App {
     @StateObject private var store: Store
+    @StateObject private var mobile: Mobile
     @Environment(\.scenePhase) private var scenePhase
     private let shared: Store
     /// Also listed in support/App-Info.plist.
@@ -14,6 +15,7 @@ struct LumettoApp: App {
     init() {
         let store = Store()
         _store = StateObject(wrappedValue: store)
+        _mobile = StateObject(wrappedValue: Mobile(store: store))
         shared = store
         Alerts.shared.openLink = { UIApplication.shared.open($0) }
         Alerts.shared.attach(store, requestAuthorization: false)
@@ -23,10 +25,36 @@ struct LumettoApp: App {
 
     var body: some Scene {
         WindowGroup {
-            SceneRoot(store: store)
+            RootView()
+                .environmentObject(store)
+                .environmentObject(mobile)
         }
         .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Quick Capture…") {
+                    mobile.route = .capture(.quick, day: mobile.day)
+                }
+                .keyboardShortcut("n", modifiers: [.command])
+            }
             CommandMenu("Calendar") {
+                Button("Today") {
+                    mobile.select(.now)
+                }
+                .keyboardShortcut("t", modifiers: [.command])
+                Button("Previous Day") {
+                    mobile.step(days: -1)
+                }
+                .keyboardShortcut("[", modifiers: [.command])
+                Button("Next Day") {
+                    mobile.step(days: 1)
+                }
+                .keyboardShortcut("]", modifiers: [.command])
+                Divider()
+                Button("Today Tab") { mobile.page = .today }.keyboardShortcut("1", modifiers: [.command])
+                Button("Week Tab") { mobile.page = .week }.keyboardShortcut("2", modifiers: [.command])
+                Button("Tasks Tab") { mobile.page = .tasks }.keyboardShortcut("3", modifiers: [.command])
+                Button("Vault Tab") { mobile.page = .vault }.keyboardShortcut("4", modifiers: [.command])
+                Divider()
                 Button("Refresh") {
                     Task { await store.forceRefresh(showFeedback: true) }
                 }
@@ -103,22 +131,6 @@ enum Route: Identifiable {
         case .reminder(let r): self = .reminder(r)
         case .card(let c): self = .card(c)
         }
-    }
-}
-
-private struct SceneRoot: View {
-    let store: Store
-    @StateObject private var mobile: Mobile
-
-    init(store: Store) {
-        self.store = store
-        _mobile = StateObject(wrappedValue: Mobile(store: store))
-    }
-
-    var body: some View {
-        RootView()
-            .environmentObject(store)
-            .environmentObject(mobile)
     }
 }
 

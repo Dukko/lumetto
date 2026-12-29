@@ -61,12 +61,19 @@ struct DayGrid: View {
     @AppStorage("lastHour") private var lastHour = 23
     @AppStorage("openHour") private var openHour = 7
     @AppStorage("allDayOpen") private var allDayOpen = false
+    @AppStorage("dayHourHeight") private var storedHourHeight: Double = 56
     @State private var overdueOpen = false
+    @State private var pinchScale: CGFloat = 1
     @Environment(\.openURL) private var openURL
 
-    // Both grow with the text size.
-    @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 56
+    // Both grow with the text size; pinch-to-zoom adjusts hourHeight cleanly.
+    @ScaledMetric(relativeTo: .caption) private var typeScaleRef: CGFloat = 10
     @ScaledMetric(relativeTo: .caption2) private var gutter: CGFloat = 52
+
+    private var hourHeight: CGFloat {
+        let base = min(120, max(36, CGFloat(storedHourHeight) * pinchScale))
+        return base * max(0.85, min(1.35, typeScaleRef / 10))
+    }
 
     var body: some View {
         let day = mobile.day
@@ -171,6 +178,19 @@ struct DayGrid: View {
             }
         }
         .contentShape(Rectangle())
+        .simultaneousGesture(
+            MagnifyGesture()
+                .onChanged { value in
+                    let candidate = CGFloat(storedHourHeight) * value.magnification
+                    let clamped = min(120, max(36, candidate))
+                    pinchScale = clamped / max(1, CGFloat(storedHourHeight))
+                }
+                .onEnded { value in
+                    let raw = CGFloat(storedHourHeight) * value.magnification
+                    storedHourHeight = Double(min(120, max(36, raw)))
+                    pinchScale = 1
+                }
+        )
         .sidewaysSwipe { mobile.step(days: $0) }
     }
 

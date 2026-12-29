@@ -17,6 +17,7 @@ struct WeekView: View {
     @State private var zoomBoundTick = 0
     @State private var pinchScale: CGFloat = 1
     @State private var expandedSlot: ReminderCluster?
+    @State private var showingDatePicker = false
 
     private enum WeekMode: Int {
         case threeDay = 3
@@ -157,10 +158,40 @@ struct WeekView: View {
 
     private func dateRangeBar(showsToday: Bool) -> some View {
         HStack(spacing: 4) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.parchment)
-                .contentTransition(.numericText())
+            Button {
+                showingDatePicker = true
+            } label: {
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.parchment)
+                        .contentTransition(.numericText())
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.muted)
+                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens date picker")
+            .popover(isPresented: $showingDatePicker) {
+                DatePicker(
+                    "Jump to date",
+                    selection: Binding(
+                        get: { mobile.day },
+                        set: {
+                            mobile.select($0)
+                            showingDatePicker = false
+                        }
+                    ),
+                    displayedComponents: .date
+                )
+                .datePickerStyle(.graphical)
+                .padding()
+                .frame(minWidth: 320)
+                .presentationCompactAdaptation(.popover)
+            }
             Spacer(minLength: 8)
             Button {
                 withAnimation(.snappy) { mobile.step(days: -spanDays) }

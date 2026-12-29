@@ -46,6 +46,7 @@ struct LumettoApp: App {
                 Button("Assistant") { store.togglePanel(agent: true) }.keyboardShortcut("j")
                 Button("Organize My Day…") { store.editor = .plan(.day(window: nil)) }.keyboardShortcut("d", modifiers: [.command, .shift])
                 Button("Search Markdown Vault…") { store.editor = .vault }.keyboardShortcut("f", modifiers: [.command, .shift])
+                Button("Search & Jump to Date…") { store.editor = .search }.keyboardShortcut("k", modifiers: [.command])
                 Button("Got Time?…") { store.editor = .gotTime }.keyboardShortcut("g", modifiers: [.command, .shift])
                 Divider()
                 Button("Subscribe to iCal Calendar…") { store.editor = .subscribeCalendar }
@@ -229,9 +230,12 @@ struct ContentView: View {
             .pickerStyle(.segmented)
         }
         ToolbarItem {
-            Menu {
-                ForEach([2, 4, 10, 14], id: \.self) { n in Button("\(n) days") { store.setDayCount(n) } }
-            } label: { Label("More day counts", systemImage: "calendar.day.timeline.left") }
+            Button {
+                store.editor = .search
+            } label: {
+                Label("Search", systemImage: "magnifyingglass")
+            }
+            .help("Search & jump to date (F or ⌘K)")
         }
         ToolbarSpacer(.fixed)
         ToolbarItemGroup {
@@ -248,6 +252,12 @@ struct ContentView: View {
             .disabled(store.isRefreshing)
             .help("Force refresh (R, ⌘R, or ⇧⌘R)")
             Menu {
+                Menu("More Day Counts", systemImage: "calendar.day.timeline.left") {
+                    ForEach([2, 4, 10, 14], id: \.self) { n in
+                        Button("\(n) days") { store.setDayCount(n) }
+                    }
+                }
+                Divider()
                 Button("Out of Office…", systemImage: "airplane") { store.editor = .capture(.ooo, title: "", start: nil) }
                 Button(entitlements.has(.vaultIntegration) ? "Search Markdown Vault…" : "Search Markdown Vault… (Pro)", systemImage: "book.closed") {
                     store.editor = .vault
@@ -331,6 +341,7 @@ struct ContentView: View {
             case "c": store.editor = .capture(.event, title: "", start: nil)
             case "o": store.editor = .capture(.ooo, title: "", start: nil)
             case "s", "/": store.editor = .vault
+            case "f": store.editor = .search
             case "g": store.editor = .gotTime
             case "?": store.editor = .shortcuts
             case "r": Task { await store.forceRefresh(showFeedback: true) }

@@ -154,7 +154,7 @@ struct ShortcutsView: View {
         ("Move around", [("T or ⌘T", "Today"), ("[ ] or ⌘[ ⌘]", "Previous or next"), ("J / K", "One day forward or back"),
                          ("1 or D, 3, 5, 7 or W", "Days shown"), ("⌘1, ⌘3, ⌘5, ⌘7", "Days shown")]),
         ("Panels", [("\\", "Sidebar"), (".", "Tasks"), ("A or ⌘J", "Assistant")]),
-        ("Actions", [("R, ⌘R, or ⇧⌘R", "Force refresh"), ("S, / or ⇧⌘F", "Search the vault"), ("G or ⇧⌘G", "Got time?"),
+        ("Actions", [("F or ⌘K", "Search & jump to date"), ("R, ⌘R, or ⇧⌘R", "Force refresh"), ("S, / or ⇧⌘F", "Search the vault"), ("G or ⇧⌘G", "Got time?"),
                      ("⇧⌘D", "Organize my day"), ("⌘Z", "Undo the last drag"), ("?", "This list")]),
     ]
 
@@ -171,5 +171,121 @@ struct ShortcutsView: View {
             Spacer()
             Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
         }
+    }
+}
+
+/// Quick search across loaded events/tasks plus jump-to-date on macOS (F or ⌘K).
+struct CalendarSearchView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var query = Box("")
+    @StateObject private var jumpDate = Box(Date.now)
+    @SwiftUI.FocusState private var searchFocused: Bool
+
+    private var trimmed: String { query.value.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var matchedEvents: [Event] {
+        guard !trimmed.isEmpty else { return [] }
+        let q = trimmed.lowercased()
+        return store.events
+            .filter {
+                ($0.summary ?? "").lowercased().contains(q)
+                    || ($0.location ?? "").lowercased().contains(q)
+                    || ($0.calendarName ?? "").lowercased().contains(q)
+            }
+            .sorted { ($0.startDate ?? .distantFuture) < ($1.startDate ?? .distantFuture) }
+            .prefix(20)
+            .map { $0 }
+    }
+
+    private var matchedTasks: [TaskItem] {
+        guard !trimmed.isEmpty else { return [] }
+        let q = trimmed.lowercased()
+        let all = store.allReminders.map(TaskItem.reminder) + store.allCards.map(TaskItem.card)
+        return all
+            .filter { $0.title.lowercased().contains(q) || $0.context.lowercased().contains(q) }
+            .prefix(15)
+            .map { $0 }
+    }
+
+    var body: some View {
+        SheetShell(title: "Search & Jump to Date") {
+            Section {
+                SheetField(label: "Search", text: $query.value, prompt: Text("Events, reminders, or cards…"))
+                    .focused($searchFocused)
+                HStack {
+                    DatePicker("Jump to date", selection: $jumpDate.value, displayedComponents: .date)
+                    Button("Go") {
+                        store.jump(to: jumpDate.value)
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            if !trimmed.isEmpty {
+                let events = matchedEvents
+                let tasks = matchedTasks
+                if events.isEmpty && tasks.isEmpty {
+                    Text("No matches for “\(trimmed)” in the loaded range.")
+                        .foregroundStyle(.secondary)
+                }
+                if !events.isEmpty {
+                    Section("Events") {
+                        ForEach(events, id: \.key) { event in
+                            Button {
+                                if let start = event.startDate { store.jump(to: start) }
+                                store.editor = .event(event)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Circle().fill(event.tint).frame(width: 8, height: 8)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(event.summary ?? "Untitled").lineLimit(1)
+                                        if let start = event.startDate {
+                                            Text(event.allDay == true
+                                                 ? start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+                                                 : start.formatted(date: .abbreviated, time: .shortened))
+                                                .font(.caption)
+                                                .monospacedDigit()
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                if !tasks.isEmpty {
+                    Section("Tasks") {
+                        ForEach(tasks) { task in
+                            Button {
+                                switch task {
+                                case .reminder(let r): store.editor = .reminder(r)
+                                case .card(let c): store.editor = .card(c)
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Circle().fill(task.tint).frame(width: 8, height: 8)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(task.title).lineLimit(1)
+                                        Text(task.context).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        } actions: {
+            Spacer()
+            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+        }
+        .defaultFocus($searchFocused, true)
+        .task { searchFocused = true }
     }
 }

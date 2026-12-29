@@ -19,6 +19,7 @@ enum Editor: Identifiable {
     case gotTime
     case findTime(TaskItem)
     case shortcuts
+    case search
     case paywall(ProFeature?)
     case manageCalendars
     case subscribeCalendar
@@ -38,6 +39,7 @@ enum Editor: Identifiable {
         case .gotTime: "gotTime"
         case .findTime(let task): "time" + task.id
         case .shortcuts: "shortcuts"
+        case .search: "search"
         case .paywall(let feature): "paywall:" + (feature?.rawValue ?? "all")
         case .manageCalendars: "manageCalendars"
         case .subscribeCalendar: "subscribeCalendar"

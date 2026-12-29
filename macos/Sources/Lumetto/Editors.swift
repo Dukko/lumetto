@@ -14,6 +14,7 @@ struct EditorSheet: View {
         case .gotTime: GotTimeView()
         case .findTime(let task): FindTimeView(task: task)
         case .shortcuts: ShortcutsView()
+        case .search: CalendarSearchView()
         case .mirror: MirrorView()
         case .icon(let title): IconPicker(title: title, inSheet: true)
         case .paywall(let feature): PaywallSheet(highlightedFeature: feature)

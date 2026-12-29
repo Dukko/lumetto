@@ -46,9 +46,16 @@ struct CaptureSheet: View {
                             .task(id: model.line) { if !model.smart { await model.readBack() } }
                     } footer: {
                         if model.review.isEmpty {
-                            Text(!model.preview.isEmpty ? model.preview
-                                 : model.smart ? "Type or dictate several things at once. You can check them before anything is saved."
-                                 : "Tags: @work, #rem, #trello, #ooo. Dates like tomorrow 9am or Dec 28-30.")
+                            VStack(alignment: .leading, spacing: 3) {
+                                if !model.preview.isEmpty {
+                                    Text(model.preview)
+                                } else if model.smart {
+                                    Text("Type or dictate several things at once. You can check them before anything is saved.")
+                                }
+                                if !model.smart {
+                                    Text("Tags: @work, #rem, #trello, #ooo. Dates like tomorrow 9am or Dec 28-30.")
+                                }
+                            }
                         }
                     }
                     ForEach(model.review) { item in
