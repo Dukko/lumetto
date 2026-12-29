@@ -68,9 +68,49 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 14
+    public static let currentBuild: Int = 15
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.0-b15",
+            displayVersion: "1.0 (15)",
+            build: 15,
+            tag: "v1.0-b15",
+            date: "2026-12-28",
+            headline: "Meet Lamp Focus & What's New",
+            subtitle: "Warm, calm micro-experiences built for your evening study desk.",
+            highlights: [
+                ReleaseHighlight(
+                    id: "15-0",
+                    icon: "lamp.desk.fill",
+                    title: "Lamp Focus (Next 3 Hours)",
+                    summary: "Shine a soft brass beam over the next 3 hours and gently dim the rest of your day. Press L or tap the lamp button.",
+                    action: "lampFocus",
+                    actionLabel: "Try Lamp Focus"
+                ),
+                ReleaseHighlight(
+                    id: "15-1",
+                    icon: "sparkles",
+                    title: "Brass Spark on Completion",
+                    summary: "Checking off a reminder or Trello card flashes a brief warm-brass spark — and rests the desk lamp when your day is clear.",
+                    action: nil,
+                    actionLabel: nil
+                ),
+                ReleaseHighlight(
+                    id: "15-2",
+                    icon: "list.bullet.rectangle",
+                    title: "In-App Changelog & Unified Builds",
+                    summary: "Tap the Version number in Settings anytime to browse release notes or replay What's New after updates.",
+                    action: nil,
+                    actionLabel: nil
+                ),
+            ],
+            added: [
+                "Add in-app Changelog viewer, What's New splash, and save micro-experiences roadmap",
+            ],
+            fixed: [],
+            changed: []
+        ),
         ReleaseEntry(
             id: "v1.0-b14",
             displayVersion: "1.0 (14)",
