@@ -85,6 +85,17 @@ export const api = {
     const q = qs.toString();
     return request(`/calendar/calendars${q ? `?${q}` : ""}`);
   },
+  createCalendar: (payload) => request("/calendar/calendars", { method: "POST", body: payload }),
+  subscribeCalendar: (payload) => request("/calendar/calendars/subscribe", { method: "POST", body: payload }),
+  updateCalendar: (account, calendarId, payload) =>
+    request(`/calendar/calendars/${encodeURIComponent(account)}/${encodeURIComponent(calendarId)}`, {
+      method: "PATCH",
+      body: payload,
+    }),
+  deleteCalendar: (account, calendarId, permanent = false) =>
+    request(`/calendar/calendars/${encodeURIComponent(account)}/${encodeURIComponent(calendarId)}?permanent=${permanent ? "1" : "0"}`, {
+      method: "DELETE",
+    }),
   getPreferences: ({ groups = null, since = null } = {}) => {
     const qs = new URLSearchParams();
     if (Array.isArray(groups) && groups.length) qs.set("groups", groups.join(","));
@@ -168,8 +179,8 @@ export const api = {
 
   parseCapture: (text, defaultAccount = "personal") =>
     request("/capture/parse", { method: "POST", body: { text, defaultAccount } }),
-  runCapture: (text, defaultAccount = "personal", listId = null) =>
-    request("/capture", { method: "POST", body: { text, defaultAccount, listId } }),
+  runCapture: (text, defaultAccount = "personal", listId = null, calendarId = null) =>
+    request("/capture", { method: "POST", body: { text, defaultAccount, listId, calendarId } }),
 
   getFreeSlots: ({ days = 5, duration = 60, workStart = 9, workEnd = 16, buffer = 15 } = {}) => {
     const qs = new URLSearchParams({

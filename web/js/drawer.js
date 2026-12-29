@@ -381,26 +381,27 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
         </div>
         <div class="field-row">
           <div class="field">
-            <label for="evAccount">Account</label>
+            <label for="evAccount">Calendar</label>
             <select id="evAccount" ${!isNew || readOnly || isOoo ? "disabled" : ""}>
               ${baseAccount === "icloud"
-                ? `<option value="icloud" selected>iCloud (${esc(curEvent?.calendarName || "Calendar")})</option>`
-                : `<option value="work" ${baseAccount === "work" || isOoo ? "selected" : ""}>Work</option>
-                   <option value="personal" ${baseAccount === "personal" && !isOoo ? "selected" : ""}>Personal</option>`}
+                ? `<option value="icloud::${esc(curEvent?.calendarId || "icloud")}" selected>iCloud (${esc(curEvent?.calendarName || "Calendar")})</option>`
+                : isOoo
+                  ? `<option value="work::primary" selected>Work</option>`
+                  : renderWritableCalendarOptions(writableCalendars, baseAccount, { selectedCalendarId: curEvent?.calendarId || "primary" })}
             </select>
           </div>
-          ${isOoo ? `
           <div class="field" style="justify-content:flex-end;padding-bottom:6px">
             <label class="checkbox-line">
               <input id="evAllDay" type="checkbox" ${isAllDay ? "checked" : ""} ${readOnly ? "disabled" : ""}>
-              <span>Full day(s)</span>
+              <span>${isOoo ? "Full day(s)" : "All-day"}</span>
             </label>
-          </div>` : `
-          <div class="field">
-            <label for="evLocation">Location</label>
-            <input id="evLocation" type="text" value="${esc(defaultLocation)}" ${readOnly ? "disabled" : ""}>
-          </div>`}
+          </div>
         </div>
+        ${!isOoo ? `
+        <div class="field">
+          <label for="evLocation">Location</label>
+          <input id="evLocation" type="text" value="${esc(defaultLocation)}" ${readOnly ? "disabled" : ""}>
+        </div>` : ""}
         <div class="field-row">
           <div class="field">
             <label for="evStart">${isAllDay ? "Start date" : "Start"}</label>
@@ -713,8 +714,13 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
       const submitBtn = bodyEl.querySelector('#evForm button[type="submit"]');
       if (submitBtn?.disabled) return;
       if (submitBtn) submitBtn.disabled = true;
+      const acctRaw = isOoo ? "work::primary" : (bodyEl.querySelector("#evAccount")?.value || "personal::primary");
+      const sepIdx = acctRaw.indexOf("::");
+      const chosenAcct = sepIdx >= 0 ? acctRaw.slice(0, sepIdx) : acctRaw;
+      const chosenCalId = sepIdx >= 0 ? acctRaw.slice(sepIdx + 2) : "primary";
       const payload = {
-        account: isOoo ? "work" : bodyEl.querySelector("#evAccount").value,
+        account: chosenAcct,
+        calendarId: chosenCalId || "primary",
         summary: bodyEl.querySelector("#evSummary").value.trim() || (isOoo ? "Out of Office" : "Untitled"),
         start: isAllDay ? sVal : new Date(sVal).toISOString(),
         end: isAllDay ? (isOoo ? eVal : inclusiveToExclusiveDate(sVal, eVal)) : new Date(eVal).toISOString(),
@@ -755,7 +761,7 @@ function toDateOnlyInput(iso) {
   return toLocalDateInput(iso);
 }
 
-function renderWritableCalendarOptions(writableCalendars, defaultAccount = "work", { showHours = false } = {}) {
+function renderWritableCalendarOptions(writableCalendars, defaultAccount = "work", { showHours = false, selectedCalendarId = null } = {}) {
   const list = Array.isArray(writableCalendars) ? writableCalendars : [];
   if (!list.length) {
     const workLbl = showHours ? "Work (9–4)" : "Work";
@@ -766,7 +772,10 @@ function renderWritableCalendarOptions(writableCalendars, defaultAccount = "work
   const work = list.filter((c) => c.account === "work");
   const per = list.filter((c) => c.account === "personal");
   const preferredPool = defaultAccount === "personal" ? per : work;
-  const preferred = preferredPool.find((c) => c.primary || c.id === "primary") || preferredPool[0] || list[0];
+  const exactMatch = selectedCalendarId
+    ? list.find((c) => c.account === defaultAccount && (c.id || "primary") === selectedCalendarId)
+    : null;
+  const preferred = exactMatch || preferredPool.find((c) => c.primary || c.id === "primary") || preferredPool[0] || list[0];
   const selKey = `${preferred.account}::${preferred.id || "primary"}`;
   const optHtml = (items) =>
     items.map((c) => {
@@ -1332,7 +1341,224 @@ function formatHourOption(h) {
   return h < 12 ? `${h} AM` : `${h - 12} PM`;
 }
 
-export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, reminderLists = [], vaultUsageSync = true, onUpdateSetting, onToggleVaultSync, onTogglePrefSync, onOpenShortcuts, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep }) {
+export function openCalendarManagerDrawer({
+  titleEl,
+  bodyEl,
+  calendars = [],
+  mutedCalendars = {},
+  onToggleMute = null,
+  onCreateCalendar,
+  onSubscribeCalendar,
+  onUpdateCalendar,
+  onDeleteCalendar,
+  onClose,
+}) {
+  titleEl.textContent = "Manage Calendars";
+  const render = () => {
+    const groups = [
+      ["work", "Work (Google)"],
+      ["personal", "Personal (Google)"],
+      ["icloud", "iCloud (EventKit · read-only)"],
+    ];
+    const listHtml = groups.map(([acct, heading]) => {
+      const items = (calendars || []).filter((c) => c.account === acct);
+      if (!items.length) return "";
+      const rows = items.map((c) => {
+        const cid = c.id || "primary";
+        const key = `${acct}/${cid}`;
+        const isPrimary = Boolean(c.primary) || cid === "primary";
+        const isOwner = acct !== "icloud" && (isPrimary || c.accessRole === "owner");
+        const canEdit = acct !== "icloud" && !c.readOnly;
+        const canDelete = acct !== "icloud" && !isPrimary;
+        const muted = Boolean(mutedCalendars?.[key]);
+        const roleBadge = acct === "icloud"
+          ? "Read-only"
+          : isPrimary
+            ? "Primary"
+            : isOwner
+              ? "Owner"
+              : canEdit
+                ? "Editor"
+                : "Subscribed";
+        const safeColor = /^#[0-9a-fA-F]{6}$/.test(c.color || "") ? c.color : (acct === "work" ? "#c76565" : acct === "personal" ? "#6ba07d" : "#8d9be0");
+        const muteBtn = onToggleMute
+          ? `<button type="button" class="pane-action" data-cm-mute="${esc(key)}" title="${muted ? "Unmute alerts for this calendar" : "Mute alerts for this calendar"}" aria-pressed="${muted}">${muted ? "Muted" : "Alerts on"}</button>`
+          : "";
+        return `
+          <div class="cal-mgr-row" data-cm-row="${esc(key)}">
+            <div class="cal-mgr-top">
+              <span class="source-dot" style="background:${esc(safeColor)}" aria-hidden="true"></span>
+              <span class="cal-mgr-name">${esc(c.name || cid)}</span>
+              <span class="status-tag">${esc(roleBadge)}</span>
+              ${muteBtn}
+            </div>
+            ${acct !== "icloud" ? `
+            <div class="cal-mgr-edit">
+              <input type="text" data-cm-name="${esc(key)}" value="${esc(c.name || "")}" aria-label="Calendar name for ${esc(c.name || cid)}" maxlength="120">
+              <input type="color" data-cm-color="${esc(key)}" value="${esc(safeColor)}" aria-label="Calendar color for ${esc(c.name || cid)}">
+              <button type="button" class="pane-action" data-cm-save="${esc(key)}" data-cm-acct="${esc(acct)}" data-cm-id="${esc(cid)}">Save</button>
+              ${canDelete
+                ? `<button type="button" class="pane-action danger" data-cm-del="${esc(key)}" data-cm-acct="${esc(acct)}" data-cm-id="${esc(cid)}" data-cm-perm="${isOwner ? "1" : "0"}" data-cm-label="${esc(c.name || cid)}">${isOwner ? "Delete" : "Unsubscribe"}</button>`
+                : ""}
+            </div>` : ""}
+          </div>`;
+      }).join("");
+      return `<div class="conn-section"><div class="conn-head"><h3>${esc(heading)}</h3><span class="status-tag tnum">${items.length}</span></div><div class="cal-mgr-group">${rows}</div></div>`;
+    }).join("");
+
+    bodyEl.innerHTML = `
+      <div class="field" style="gap:14px">
+        ${listHtml || `<div class="empty-state"><strong>No calendars found</strong><span>Connect Google Calendar in Settings to create or subscribe to calendars.</span></div>`}
+
+        <div class="conn-section">
+          <div class="conn-head"><h3>Create Google calendar</h3></div>
+          <form id="cmCreateForm" class="field" style="gap:9px">
+            <div class="field-row">
+              <div class="field">
+                <label for="cmCreateAcct">Account</label>
+                <select id="cmCreateAcct">
+                  <option value="work">Work</option>
+                  <option value="personal">Personal</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="cmCreateColor">Color</label>
+                <input id="cmCreateColor" type="color" value="#6ba07d">
+              </div>
+            </div>
+            <div class="field">
+              <label for="cmCreateName">Calendar name</label>
+              <input id="cmCreateName" type="text" required maxlength="120" placeholder="e.g., Focus Blocks">
+            </div>
+            <div class="field">
+              <label for="cmCreateDesc">Description (optional)</label>
+              <input id="cmCreateDesc" type="text" placeholder="Optional description">
+            </div>
+            <button type="submit" class="btn-primary" style="align-self:flex-start">Create calendar</button>
+          </form>
+        </div>
+
+        <div class="conn-section">
+          <div class="conn-head"><h3>Subscribe to Google calendar</h3></div>
+          <p class="conn-help">Add a public or shared Google Calendar by its Calendar ID (usually an email address or <code>…@group.calendar.google.com</code>).</p>
+          <form id="cmSubForm" class="field" style="gap:9px">
+            <div class="field-row">
+              <div class="field">
+                <label for="cmSubAcct">Account</label>
+                <select id="cmSubAcct">
+                  <option value="work">Work</option>
+                  <option value="personal">Personal</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="cmSubColor">Color</label>
+                <input id="cmSubColor" type="color" value="#6f9fcf">
+              </div>
+            </div>
+            <div class="field">
+              <label for="cmSubId">Google Calendar ID</label>
+              <input id="cmSubId" type="text" required maxlength="256" placeholder="team@group.calendar.google.com">
+            </div>
+            <div class="field">
+              <label for="cmSubName">Display name (optional)</label>
+              <input id="cmSubName" type="text" maxlength="120" placeholder="Override display name">
+            </div>
+            <button type="submit" class="btn-ghost" style="align-self:flex-start">Subscribe</button>
+          </form>
+        </div>
+
+        <div class="drawer-actions">
+          <div></div>
+          <button type="button" class="btn-ghost" id="cmCloseBtn">Done</button>
+        </div>
+      </div>
+    `;
+
+    bodyEl.querySelector("#cmCloseBtn")?.addEventListener("click", () => onClose?.());
+    bodyEl.querySelectorAll("[data-cm-mute]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.getAttribute("data-cm-mute");
+        const nextMuted = !mutedCalendars[key];
+        mutedCalendars[key] = nextMuted;
+        onToggleMute?.(key, nextMuted);
+        btn.setAttribute("aria-pressed", String(nextMuted));
+        btn.textContent = nextMuted ? "Muted" : "Alerts on";
+        btn.title = nextMuted ? "Unmute alerts for this calendar" : "Mute alerts for this calendar";
+      });
+    });
+    bodyEl.querySelectorAll("[data-cm-save]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const key = btn.getAttribute("data-cm-save");
+        const acct = btn.getAttribute("data-cm-acct");
+        const cid = btn.getAttribute("data-cm-id");
+        const name = bodyEl.querySelector(`[data-cm-name="${CSS.escape(key)}"]`)?.value.trim();
+        const color = bodyEl.querySelector(`[data-cm-color="${CSS.escape(key)}"]`)?.value;
+        btn.disabled = true;
+        try {
+          await onUpdateCalendar?.(acct, cid, { name: name || null, color: color || null });
+        } finally {
+          if (btn.isConnected) btn.disabled = false;
+        }
+      });
+    });
+    bodyEl.querySelectorAll("[data-cm-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const acct = btn.getAttribute("data-cm-acct");
+        const cid = btn.getAttribute("data-cm-id");
+        const perm = btn.getAttribute("data-cm-perm") === "1";
+        const label = btn.getAttribute("data-cm-label") || cid;
+        const ok = await confirmDialog({
+          title: perm ? "Delete calendar?" : "Unsubscribe from calendar?",
+          message: perm
+            ? `Permanently delete "${label}" and all its events from Google Calendar?`
+            : `Remove "${label}" from your calendar list?`,
+          confirmLabel: perm ? "Delete calendar" : "Unsubscribe",
+          danger: true,
+        });
+        if (!ok) return;
+        btn.disabled = true;
+        try {
+          await onDeleteCalendar?.(acct, cid, perm);
+        } finally {
+          if (btn.isConnected) btn.disabled = false;
+        }
+      });
+    });
+    bodyEl.querySelector("#cmCreateForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const submitBtn = e.currentTarget.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        await onCreateCalendar?.({
+          account: bodyEl.querySelector("#cmCreateAcct").value,
+          name: bodyEl.querySelector("#cmCreateName").value.trim(),
+          description: bodyEl.querySelector("#cmCreateDesc").value.trim() || null,
+          color: bodyEl.querySelector("#cmCreateColor").value,
+        });
+      } finally {
+        if (submitBtn?.isConnected) submitBtn.disabled = false;
+      }
+    });
+    bodyEl.querySelector("#cmSubForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const submitBtn = e.currentTarget.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        await onSubscribeCalendar?.({
+          account: bodyEl.querySelector("#cmSubAcct").value,
+          calendarId: bodyEl.querySelector("#cmSubId").value.trim(),
+          name: bodyEl.querySelector("#cmSubName").value.trim() || null,
+          color: bodyEl.querySelector("#cmSubColor").value,
+        });
+      } finally {
+        if (submitBtn?.isConnected) submitBtn.disabled = false;
+      }
+    });
+  };
+  render();
+}
+
+export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, reminderLists = [], vaultUsageSync = true, onUpdateSetting, onToggleVaultSync, onTogglePrefSync, onOpenShortcuts, onOpenCalendarManager, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep }) {
   titleEl.textContent = "Settings & Connections";
   const g = status.google || {};
   const t = status.trello || {};
@@ -1581,6 +1807,18 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
             </label>
           </div>
         </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="mirrorDays">Look ahead</label>
+            <select id="mirrorDays">
+              ${[7, 14, 30, 60].map((d) => `<option value="${d}" ${Number(mirrorConfig?.daysAhead || 30) === d ? "selected" : ""}>${d} days</option>`).join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label for="mirrorLabel">Block label</label>
+            <input id="mirrorLabel" type="text" maxlength="60" value="${esc(mirrorConfig?.label || "Busy")}" placeholder="Busy">
+          </div>
+        </div>
         <div class="obs-action-btns">
           <button type="submit" class="btn-ghost">Save settings</button>
           <button type="button" class="pane-action" id="mirrorPreviewBtn">Preview (Dry Run)</button>
@@ -1658,7 +1896,10 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
             ${(reminderLists || []).filter((l) => l.title).map((l) => `<option value="${esc(l.title)}" ${displaySettings.defaultReminderList === l.title ? "selected" : ""}>${esc(l.title)}</option>`).join("")}
           </select>
         </div>
-        <button type="button" class="btn-ghost" id="dsOpenShortcutsBtn" style="align-self:flex-start">Keyboard shortcuts (?)</button>
+        <div class="obs-action-btns">
+          <button type="button" class="btn-ghost" id="dsOpenCalMgrBtn">Manage calendars…</button>
+          <button type="button" class="btn-ghost" id="dsOpenShortcutsBtn">Keyboard shortcuts (?)</button>
+        </div>
       </div>
     </div>` : ""}
 
@@ -1694,7 +1935,10 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
           </span>
           <input type="checkbox" data-vault-sync ${vaultUsageSync ? "checked" : ""}>
         </label>
-        <button type="button" class="btn-ghost" id="dsOpenShortcutsBtn" style="align-self:flex-start">Keyboard shortcuts (?)</button>
+        <div class="obs-action-btns">
+          <button type="button" class="btn-ghost" id="dsOpenCalMgrBtn">Manage calendars…</button>
+          <button type="button" class="btn-ghost" id="dsOpenShortcutsBtn">Keyboard shortcuts (?)</button>
+        </div>
       </div>
     </div>` : ""}
     </div>
@@ -1715,6 +1959,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
     });
   });
 
+  bodyEl.querySelector("#dsOpenCalMgrBtn")?.addEventListener("click", () => onOpenCalendarManager?.());
   bodyEl.querySelector("#dsOpenShortcutsBtn")?.addEventListener("click", () => onOpenShortcuts?.());
   bodyEl.querySelector("#dsTheme")?.addEventListener("change", (e) => onUpdateSetting?.("appearance", "theme", e.target.value));
   bodyEl.querySelector("#dsHourHeight")?.addEventListener("change", (e) => onUpdateSetting?.("layout", "hourHeight", Number(e.target.value)));
@@ -1737,13 +1982,23 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
     onSaveMirror?.({
       direction: bodyEl.querySelector("#mirrorDir").value,
       enabled: bodyEl.querySelector("#mirrorEnabled").checked,
+      daysAhead: Number(bodyEl.querySelector("#mirrorDays")?.value) || 30,
+      label: bodyEl.querySelector("#mirrorLabel")?.value.trim() || "Busy",
     });
   });
   bodyEl.querySelector("#mirrorPreviewBtn")?.addEventListener("click", () => {
-    onSyncMirror?.({ dryRun: true, direction: bodyEl.querySelector("#mirrorDir").value });
+    onSyncMirror?.({
+      dryRun: true,
+      direction: bodyEl.querySelector("#mirrorDir").value,
+      days: Number(bodyEl.querySelector("#mirrorDays")?.value) || 30,
+    });
   });
   bodyEl.querySelector("#mirrorSyncBtn")?.addEventListener("click", () => {
-    onSyncMirror?.({ dryRun: false, direction: bodyEl.querySelector("#mirrorDir").value });
+    onSyncMirror?.({
+      dryRun: false,
+      direction: bodyEl.querySelector("#mirrorDir").value,
+      days: Number(bodyEl.querySelector("#mirrorDays")?.value) || 30,
+    });
   });
   bodyEl.querySelector("#autoPrepForm")?.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -1861,14 +2116,15 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
   };
 }
 
-export function renderOmnibarFields(container, type, { reminderLists, boards, defaultAccount = "personal", defaultMinutes = 60, defaultReminderList = "" }) {
+export function renderOmnibarFields(container, type, { reminderLists, boards, writableCalendars = [], defaultAccount = "personal", defaultMinutes = 60, defaultReminderList = "" }) {
   if (type === "quick") {
     container.innerHTML = `
       <div class="field">
         <label for="obTitle">Natural-language capture</label>
         <input id="obTitle" type="text" required placeholder="Callie sync Thu 2pm 45m @work · Buy milk tomorrow 9am #rem" autofocus>
       </div>
-      <div class="quick-preview" id="obQuickPreview">Try tags like <code>@work</code>, <code>#rem</code>, <code>#trello</code>, <code>#ooo</code>, or <code>Dec 28-30</code>.</div>
+      <div class="quick-preview" id="obQuickPreview" aria-live="polite">Start typing to review the parsed item before saving.</div>
+      <div class="quick-hints">Tags: <code>@work</code>, <code>@personal</code>, <code>#rem</code>, <code>#trello</code>, <code>#ooo</code>, <code>Dec 28-30</code></div>
     `;
   } else if (type === "ooo") {
     const d = todayDateStr();
@@ -1915,15 +2171,42 @@ export function renderOmnibarFields(container, type, { reminderLists, boards, de
     container.innerHTML = `
       <div class="field"><label for="obTitle">Event title</label><input id="obTitle" type="text" required placeholder="e.g., Coffee with advisor" autofocus></div>
       <div class="field-row">
-        <div class="field"><label for="obAcct">Account</label><select id="obAcct"><option value="work" ${defaultAccount === "work" ? "selected" : ""}>Work</option><option value="personal" ${defaultAccount !== "work" ? "selected" : ""}>Personal</option></select></div>
-        <div class="field"><label for="obLoc">Location</label><input id="obLoc" type="text" placeholder="Optional"></div>
+        <div class="field"><label for="obAcct">Calendar</label><select id="obAcct">${renderWritableCalendarOptions(writableCalendars, defaultAccount)}</select></div>
+        <div class="field" style="justify-content:flex-end;padding-bottom:6px">
+          <label class="checkbox-line">
+            <input id="obAllDay" type="checkbox">
+            <span>All-day</span>
+          </label>
+        </div>
       </div>
+      <div class="field"><label for="obLoc">Location</label><input id="obLoc" type="text" placeholder="Optional"></div>
       <div class="field-row">
-        <div class="field"><label for="obStart">Start</label><input id="obStart" type="datetime-local" required value="${esc(s)}"></div>
-        <div class="field"><label for="obEnd">End</label><input id="obEnd" type="datetime-local" required value="${esc(e)}"></div>
+        <div class="field"><label for="obStart" id="obStartLabel">Start</label><input id="obStart" type="datetime-local" required value="${esc(s)}"></div>
+        <div class="field"><label for="obEnd" id="obEndLabel">End</label><input id="obEnd" type="datetime-local" required value="${esc(e)}"></div>
       </div>
     `;
-    bindLinkedStartEnd(container.querySelector("#obStart"), container.querySelector("#obEnd"), { isAllDay: false });
+    const allDayCb = container.querySelector("#obAllDay");
+    const sInp = container.querySelector("#obStart");
+    const eInp = container.querySelector("#obEnd");
+    bindLinkedStartEnd(sInp, eInp, { isAllDay: false });
+    allDayCb?.addEventListener("change", () => {
+      const ad = allDayCb.checked;
+      const curS = sInp.value;
+      const curE = eInp.value;
+      sInp.type = ad ? "date" : "datetime-local";
+      eInp.type = ad ? "date" : "datetime-local";
+      container.querySelector("#obStartLabel").textContent = ad ? "Start date" : "Start";
+      container.querySelector("#obEndLabel").textContent = ad ? "End date (inclusive)" : "End";
+      if (ad) {
+        sInp.value = curS ? curS.slice(0, 10) : todayDateStr();
+        eInp.value = curE ? curE.slice(0, 10) : sInp.value;
+      } else {
+        const [ds, de] = defaultStartEnd(defaultMinutes);
+        sInp.value = curS ? `${curS.slice(0, 10)}T09:00` : ds;
+        eInp.value = curE ? `${curE.slice(0, 10)}T10:00` : de;
+      }
+      bindLinkedStartEnd(sInp, eInp, { isAllDay: ad });
+    });
   }
 }
 

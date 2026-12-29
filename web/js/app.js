@@ -15,6 +15,7 @@ import {
 import { closeContextMenu, showContextMenu } from "./context-menu.js";
 import {
   confirmDialog,
+  openCalendarManagerDrawer,
   openCardDrawer,
   openConnectionsDrawer,
   openEventDrawer,
@@ -2205,6 +2206,7 @@ async function handleOpenConnections(newlyCreatedToken = null) {
       }
     },
     onOpenShortcuts: () => openShortcutsDrawer(),
+    onOpenCalendarManager: () => handleOpenCalendarManager(),
     onToggleVaultSync: (on) => {
       state.vaultUsageSync = Boolean(on);
       saveLayoutAndDefaultsLS();
@@ -2308,25 +2310,136 @@ async function handleOpenConnections(newlyCreatedToken = null) {
 }
 
 let quickPreviewTimer = null;
+let lastQuickCaptureTarget = { account: null, calendarId: null, listId: null };
+
 function wireQuickCapturePreview() {
   const input = el.omnibarFields.querySelector("#obTitle");
   const preview = el.omnibarFields.querySelector("#obQuickPreview");
+  lastQuickCaptureTarget = { account: null, calendarId: null, listId: null };
   if (!input || !preview || state.captureType !== "quick") return;
   input.addEventListener("input", () => {
     clearTimeout(quickPreviewTimer);
     const val = input.value.trim();
     if (!val) {
-      preview.innerHTML = 'Try tags like <code>@work</code>, <code>#rem</code>, <code>#trello</code>, <code>#ooo</code>, or <code>Dec 28-30</code>.';
+      lastQuickCaptureTarget = { account: null, calendarId: null, listId: null };
+      preview.textContent = "Start typing to review the parsed item before saving.";
       return;
     }
     quickPreviewTimer = setTimeout(async () => {
       try {
         const p = await api.parseCapture(val, state.defaultAccount);
-        preview.textContent = `${p.title} — ${p.summary}`;
+        const kindLabel = p.kind === "ooo" ? "Out of Office" : p.kind === "reminder" ? "Reminder" : p.kind === "card" ? "Trello" : "Event";
+        const kindCls = p.kind === "reminder" ? "rem" : p.kind === "card" ? "trello" : p.account === "work" ? "work" : "personal";
+        let targetRow = "";
+        if (p.kind === "event" || p.kind === "ooo") {
+          const cals = getWritableGoogleCalendars().filter((c) => (p.kind === "ooo" ? c.account === "work" : true));
+          const selKey = lastQuickCaptureTarget.calendarId
+            ? `${lastQuickCaptureTarget.account || p.account}::${lastQuickCaptureTarget.calendarId}`
+            : `${p.account || state.defaultAccount}::primary`;
+          const opts = cals.length
+            ? cals.map((c) => {
+                const k = `${c.account}::${c.id || "primary"}`;
+                return `<option value="${esc(k)}" ${k === selKey ? "selected" : ""}>${esc(c.name || c.id)} (${c.account === "work" ? "Work" : "Personal"})</option>`;
+              }).join("")
+            : `<option value="work::primary" ${p.account === "work" ? "selected" : ""}>Work</option><option value="personal::primary" ${p.account !== "work" ? "selected" : ""}>Personal</option>`;
+          targetRow = `<div class="quick-review-target"><label for="obQuickTarget">Calendar</label><select id="obQuickTarget" class="compact-select">${opts}</select></div>`;
+        } else if (p.kind === "reminder") {
+          const lists = state.data?.reminders?.lists || [];
+          if (lists.length) {
+            const opts = lists.map((l) => `<option value="${esc(l.id)}">${esc(l.title)}</option>`).join("");
+            targetRow = `<div class="quick-review-target"><label for="obQuickList">List</label><select id="obQuickList" class="compact-select">${opts}</select></div>`;
+          }
+        } else if (p.kind === "card") {
+          const boards = state.data?.trello?.boards || [];
+          const opts = boards.flatMap((b) => (b.lists || []).map((l) => `<option value="${esc(l.id)}">${esc(b.name)} — ${esc(l.name)}</option>`)).join("");
+          if (opts) {
+            targetRow = `<div class="quick-review-target"><label for="obQuickList">List</label><select id="obQuickList" class="compact-select">${opts}</select></div>`;
+          }
+        }
+        preview.innerHTML = `
+          <div class="quick-review-card">
+            <div class="quick-review-top">
+              <span class="kind-pill ${kindCls}">${esc(kindLabel)}</span>
+              <strong>${esc(p.title || val)}</strong>
+            </div>
+            <div class="quick-review-meta">${esc(p.summary || "")}</div>
+            ${targetRow}
+          </div>`;
+        const calSel = preview.querySelector("#obQuickTarget");
+        if (calSel) {
+          const syncCal = () => {
+            const v = calSel.value;
+            const sep = v.indexOf("::");
+            lastQuickCaptureTarget.account = sep >= 0 ? v.slice(0, sep) : p.account;
+            lastQuickCaptureTarget.calendarId = sep >= 0 ? v.slice(sep + 2) : "primary";
+            lastQuickCaptureTarget.listId = null;
+          };
+          syncCal();
+          calSel.addEventListener("change", syncCal);
+        }
+        const listSel = preview.querySelector("#obQuickList");
+        if (listSel) {
+          lastQuickCaptureTarget.listId = listSel.value || null;
+          lastQuickCaptureTarget.calendarId = null;
+          listSel.addEventListener("change", () => { lastQuickCaptureTarget.listId = listSel.value || null; });
+        }
       } catch {
         preview.textContent = "Ready to capture";
       }
     }, 180);
+  });
+}
+
+async function handleOpenCalendarManager() {
+  if (!state.calendars.length) {
+    try { await loadCalendarsList(true); } catch { /* ignore */ }
+  }
+  showDrawer();
+  openCalendarManagerDrawer({
+    titleEl: el.drawerTitle,
+    bodyEl: el.drawerBody,
+    calendars: state.calendars,
+    onCreateCalendar: async (payload) => {
+      try {
+        await api.createCalendar(payload);
+        toast(`Created calendar "${payload.name}"`);
+        await Promise.all([loadCalendarsList(true), loadData(true)]);
+        handleOpenCalendarManager();
+      } catch (err) {
+        toast(humanizeError(err.message), { type: "error" });
+      }
+    },
+    onSubscribeCalendar: async (payload) => {
+      try {
+        await api.subscribeCalendar(payload);
+        toast("Subscribed to calendar");
+        await Promise.all([loadCalendarsList(true), loadData(true)]);
+        handleOpenCalendarManager();
+      } catch (err) {
+        toast(humanizeError(err.message), { type: "error" });
+      }
+    },
+    onUpdateCalendar: async (account, calId, payload) => {
+      try {
+        await api.updateCalendar(account, calId, payload);
+        toast("Calendar updated");
+        await Promise.all([loadCalendarsList(true), loadData(true)]);
+        handleOpenCalendarManager();
+      } catch (err) {
+        toast(humanizeError(err.message), { type: "error" });
+      }
+    },
+    onDeleteCalendar: async (account, calId, permanent) => {
+      try {
+        await api.deleteCalendar(account, calId, permanent);
+        toast(permanent ? "Calendar deleted" : "Unsubscribed from calendar");
+        await Promise.all([loadCalendarsList(true), loadData(true)]);
+        handleOpenCalendarManager();
+      } catch (err) {
+        toast(humanizeError(err.message), { type: "error" });
+      }
+    },
+    onClose: requestCloseDrawer,
   });
 }
 
@@ -2372,6 +2485,7 @@ function openOmnibar(defaultType = "quick") {
   renderOmnibarFields(el.omnibarFields, defaultType, {
     reminderLists: state.data?.reminders?.lists || [],
     boards: state.data?.trello?.boards || [],
+    writableCalendars: getWritableGoogleCalendars(),
     defaultAccount: state.defaultAccount,
     defaultMinutes: state.defaultMinutes,
     defaultReminderList: state.defaultReminderList,
@@ -2771,6 +2885,7 @@ function bindEvents() {
     localStorage.setItem("lumetto.rightOpen", state.rightOpen ? "1" : "0");
     renderTopControls();
   });
+  document.getElementById("manageCalendarsBtn")?.addEventListener("click", () => handleOpenCalendarManager());
   document.getElementById("openShortcutsBtn")?.addEventListener("click", () => openShortcutsDrawer());
   el.refreshBtn.addEventListener("click", () => forceRefresh({ showFeedback: true }));
   document.getElementById("openConnectionsBtn").addEventListener("click", () => handleOpenConnections());
@@ -2803,6 +2918,7 @@ function bindEvents() {
       renderOmnibarFields(el.omnibarFields, state.captureType, {
         reminderLists: state.data?.reminders?.lists || [],
         boards: state.data?.trello?.boards || [],
+        writableCalendars: getWritableGoogleCalendars(),
         defaultAccount: state.defaultAccount,
         defaultMinutes: state.defaultMinutes,
         defaultReminderList: state.defaultReminderList,
@@ -2829,7 +2945,12 @@ function bindEvents() {
     if (submitBtn) submitBtn.disabled = true;
     try {
       if (state.captureType === "quick") {
-        const res = await api.runCapture(title, state.defaultAccount);
+        const res = await api.runCapture(
+          title,
+          lastQuickCaptureTarget.account || state.defaultAccount,
+          lastQuickCaptureTarget.listId || null,
+          lastQuickCaptureTarget.calendarId || null
+        );
         toast(`Captured: ${res.parsed?.title || title} (${res.parsed?.summary || res.parsed?.kind})`);
       } else if (state.captureType === "ooo") {
         const sVal = el.omnibarFields.querySelector("#obStart").value;
@@ -2879,21 +3000,42 @@ function bindEvents() {
         );
         toast("Trello card created");
       } else {
+        const ad = Boolean(el.omnibarFields.querySelector("#obAllDay")?.checked);
         const sVal = el.omnibarFields.querySelector("#obStart").value;
         const eVal = el.omnibarFields.querySelector("#obEnd").value;
-        const sMs = new Date(sVal).getTime();
-        const eMs = new Date(eVal).getTime();
-        if (Number.isNaN(sMs) || Number.isNaN(eMs) || eMs <= sMs) {
-          setOmnibarError("End time must be after start time.");
-          return;
+        if (ad) {
+          if (!sVal || !eVal || eVal < sVal) {
+            setOmnibarError("End date must be on or after start date.");
+            return;
+          }
+        } else {
+          const sMs = new Date(sVal).getTime();
+          const eMs = new Date(eVal).getTime();
+          if (Number.isNaN(sMs) || Number.isNaN(eMs) || eMs <= sMs) {
+            setOmnibarError("End time must be after start time.");
+            return;
+          }
         }
+        const acctRaw = el.omnibarFields.querySelector("#obAcct").value || "personal::primary";
+        const sep = acctRaw.indexOf("::");
+        const acct = sep >= 0 ? acctRaw.slice(0, sep) : acctRaw;
+        const calId = sep >= 0 ? acctRaw.slice(sep + 2) : "primary";
+        const endDateExcl = ad
+          ? (() => {
+              const [y, m, d] = eVal.split("-").map(Number);
+              const next = new Date(y, m - 1, d + 1);
+              return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}-${String(next.getDate()).padStart(2, "0")}`;
+            })()
+          : new Date(eVal).toISOString();
         await api.createEvent(
           {
-            account: el.omnibarFields.querySelector("#obAcct").value,
+            account: acct,
+            calendarId: calId || "primary",
             summary: title,
             location: el.omnibarFields.querySelector("#obLoc").value.trim(),
-            start: new Date(sVal).toISOString(),
-            end: new Date(eVal).toISOString(),
+            start: ad ? sVal : new Date(sVal).toISOString(),
+            end: endDateExcl,
+            allDay: ad,
             eventType: "default",
           }
         );

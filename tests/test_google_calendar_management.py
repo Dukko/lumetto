@@ -205,3 +205,22 @@ def test_delete_google_calendar_guards_and_modes(tmp_path: Path, monkeypatch: py
     r_del = client.delete("/api/v1/calendar/calendars/work/owned-cal?permanent=1")
     assert r_del.status_code == 200
     assert r_del.json()["permanent"] is True
+
+
+def test_capture_forwards_calendar_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    async def fake_create_event(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {"id": "evt-1", "calendarId": kwargs.get("calendar_id", "primary"), "summary": kwargs["summary"]}
+
+    monkeypatch.setattr(gcal, "create_event", fake_create_event)
+    client = _setup_client(tmp_path, monkeypatch)
+
+    resp = client.post(
+        "/api/v1/capture",
+        json={"text": "Design review tomorrow 2pm @work", "defaultAccount": "work", "calendarId": "secondary-cal-id"},
+    )
+    assert resp.status_code == 201
+    assert captured["calendar_id"] == "secondary-cal-id"
+    assert resp.json()["created"]["calendarId"] == "secondary-cal-id"

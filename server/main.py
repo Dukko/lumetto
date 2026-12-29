@@ -310,6 +310,7 @@ class CapturePayload(BaseModel):
     text: str = Field(..., min_length=1, max_length=500)
     defaultAccount: str = "personal"
     listId: str | None = None
+    calendarId: str | None = None
 
 
 class TimeblockCreatePayload(BaseModel):
@@ -709,6 +710,7 @@ async def capture_create(payload: CapturePayload) -> dict[str, Any]:
                 tz_name=cfg["timezone"],
                 client_id=cfg["google_client_id"],
                 client_secret=cfg["google_client_secret"],
+                calendar_id=payload.calendarId or "primary",
                 event_type="outOfOffice" if kind == "ooo" else "default",
                 out_of_office_properties=(
                     {

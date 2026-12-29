@@ -4070,6 +4070,101 @@ dialog.confirm-dialog::backdrop { background: var(--scrim-bg); backdrop-filter: 
   font-size: 11.5px;
 }
 .active-mode-chip strong { font-weight: 600; color: var(--text-primary); }
+
+/* Sources header & Calendar Manager */
+.sidebar-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.cal-mgr-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cal-mgr-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 2px;
+  border-top: 1px solid var(--border-subtle);
+}
+.cal-mgr-row:first-child { border-top: none; }
+.cal-mgr-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cal-mgr-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cal-mgr-edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cal-mgr-edit input[type="text"] {
+  flex: 1;
+  min-width: 120px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.cal-mgr-edit input[type="color"] {
+  width: 28px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  cursor: pointer;
+}
+.cal-mgr-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Quick capture review strip */
+.quick-hints {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+.quick-review-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.quick-review-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.quick-review-top strong { font-size: 12.5px; color: var(--text-primary); }
+.quick-review-meta { font-size: 12px; color: var(--text-secondary); }
+.quick-review-target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.quick-review-target label { color: var(--text-muted); white-space: nowrap; }
+.quick-review-target select { flex: 1; min-width: 0; }
 .context-mode-wrap {
   padding: 0;
 }
