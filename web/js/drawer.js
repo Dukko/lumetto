@@ -1558,7 +1558,7 @@ export function openCalendarManagerDrawer({
   render();
 }
 
-export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, reminderLists = [], vaultUsageSync = true, onUpdateSetting, onToggleVaultSync, onTogglePrefSync, onOpenShortcuts, onOpenCalendarManager, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep }) {
+export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, alertSettings = null, calendars = [], reminderLists = [], vaultUsageSync = true, onUpdateSetting, onUpdateAlerts, onToggleMuteCalendar, onToggleVaultSync, onTogglePrefSync, onOpenShortcuts, onOpenCalendarManager, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep }) {
   titleEl.textContent = "Settings & Connections";
   const g = status.google || {};
   const t = status.trello || {};
@@ -1941,6 +1941,52 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
         </div>
       </div>
     </div>` : ""}
+    ${alertSettings ? (() => {
+      const supported = typeof window !== "undefined" && "Notification" in window;
+      const perm = supported ? Notification.permission : "unsupported";
+      const statusNote = !supported
+        ? "Browser notifications are not supported in this browser."
+        : perm === "denied"
+          ? "Notifications are blocked in your browser site settings."
+          : perm === "granted"
+            ? "Permission granted."
+            : "You'll be asked for notification permission when enabled.";
+      const muted = alertSettings.mutedCalendars || {};
+      const calRows = (calendars || []).map((c) => {
+        const cid = c.id || "primary";
+        const key = `${c.account}/${cid}`;
+        const acctLabel = c.account === "work" ? "Work" : c.account === "icloud" ? "iCloud" : "Personal";
+        return `
+          <label class="sync-switch-row">
+            <span class="sync-switch-meta">
+              <strong>${esc(c.name || cid)}</strong>
+              <span>${esc(acctLabel)}</span>
+            </span>
+            <input type="checkbox" data-alert-cal="${esc(key)}" ${muted[key] ? "" : "checked"}>
+          </label>`;
+      }).join("");
+      return `
+    <div class="conn-section">
+      <div class="conn-head">
+        <h3>Meeting Alerts (this browser)</h3>
+        <span class="status-tag ${alertSettings.enabled && perm === "granted" ? "live" : ""}" id="alertsStatusBadge">${alertSettings.enabled ? (perm === "granted" ? "On" : "Blocked") : "Off"}</span>
+      </div>
+      <p class="conn-help" id="alertsPermNote">${esc(statusNote)}</p>
+      <div class="field" style="gap:9px">
+        <label class="checkbox-line">
+          <input type="checkbox" id="alertsEnabledToggle" ${alertSettings.enabled ? "checked" : ""} ${!supported ? "disabled" : ""}>
+          <span>Notify before upcoming meetings</span>
+        </label>
+        <div class="field">
+          <label for="alertsLeadSelect">Alert timing</label>
+          <select id="alertsLeadSelect">
+            ${[0, 5, 10, 15, 30, 60].map((m) => `<option value="${m}" ${Number(alertSettings.leadMinutes) === m ? "selected" : ""}>${m === 0 ? "At start time" : `${m} minutes before`}</option>`).join("")}
+          </select>
+        </div>
+        ${calRows ? `<div class="sync-switch-list">${calRows}</div>` : `<span class="hint">No calendars loaded yet.</span>`}
+      </div>
+    </div>`;
+    })() : ""}
     </div>
   `;
 
@@ -1969,6 +2015,25 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
   bodyEl.querySelector("#dsDefAccount")?.addEventListener("change", (e) => onUpdateSetting?.("newItems", "defaultAccount", e.target.value));
   bodyEl.querySelector("#dsDefMins")?.addEventListener("change", (e) => onUpdateSetting?.("newItems", "defaultMinutes", Number(e.target.value)));
   bodyEl.querySelector("#dsDefRemList")?.addEventListener("change", (e) => onUpdateSetting?.("newItems", "defaultReminderList", e.target.value));
+  bodyEl.querySelector("#alertsEnabledToggle")?.addEventListener("change", async (e) => {
+    const res = await onUpdateAlerts?.({ enabled: e.target.checked });
+    if (res && typeof res.enabled === "boolean") e.target.checked = res.enabled;
+    const badge = bodyEl.querySelector("#alertsStatusBadge");
+    const note = bodyEl.querySelector("#alertsPermNote");
+    if (badge && res?.badge) {
+      badge.textContent = res.badge;
+      badge.classList.toggle("live", Boolean(res.live));
+    }
+    if (note && res?.note) note.textContent = res.note;
+  });
+  bodyEl.querySelector("#alertsLeadSelect")?.addEventListener("change", (e) => {
+    onUpdateAlerts?.({ leadMinutes: Number(e.target.value) });
+  });
+  bodyEl.querySelectorAll("[data-alert-cal]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      onToggleMuteCalendar?.(cb.getAttribute("data-alert-cal"), !cb.checked);
+    });
+  });
   bodyEl.querySelector("[data-vault-sync]")?.addEventListener("change", (e) => onToggleVaultSync?.(e.target.checked));
 
   bodyEl.querySelectorAll("[data-pref-sync]").forEach((cb) => {

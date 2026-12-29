@@ -106,6 +106,10 @@ const savedVaultUsageSync = localStorage.getItem("lumetto.vaultUsageSync") !== "
 const savedContextMode = ["all", "work", "focus", "home"].includes(localStorage.getItem("lumetto.contextMode"))
   ? localStorage.getItem("lumetto.contextMode")
   : "all";
+const savedAlertsEnabled = localStorage.getItem("lumetto.alertsEnabled") === "1";
+const savedAlertsLeadRaw = Number(localStorage.getItem("lumetto.alertsLead"));
+const savedAlertsLead = [0, 5, 10, 15, 30, 60].includes(savedAlertsLeadRaw) ? savedAlertsLeadRaw : 10;
+const savedMutedCalendars = loadJsonLS("lumetto.mutedCalendars", {});
 
 const state = {
   theme: savedThemePref === "Midnight" ? "midnight" : savedThemePref === "Brass" ? "dark" : "light",
@@ -152,6 +156,9 @@ const state = {
   calendarBusy: false,
   lastCapacityLabel: "",
   lastSyncedAt: null,
+  alertsEnabled: savedAlertsEnabled,
+  alertsLead: savedAlertsLead,
+  mutedCalendars: savedMutedCalendars,
 };
 
 const el = {
@@ -2159,6 +2166,51 @@ async function handleOpenConnections(newlyCreatedToken = null) {
       defaultMinutes: state.defaultMinutes,
       defaultReminderList: state.defaultReminderList,
     },
+    alertSettings: {
+      enabled: state.alertsEnabled,
+      leadMinutes: state.alertsLead,
+      mutedCalendars: state.mutedCalendars,
+    },
+    calendars: state.calendars,
+    onUpdateAlerts: async ({ enabled, leadMinutes }) => {
+      if (typeof leadMinutes === "number" && [0, 5, 10, 15, 30, 60].includes(leadMinutes)) {
+        state.alertsLead = leadMinutes;
+        try { localStorage.setItem("lumetto.alertsLead", String(leadMinutes)); } catch { /* ignore */ }
+      }
+      if (typeof enabled === "boolean") {
+        if (!("Notification" in window)) {
+          state.alertsEnabled = false;
+          return { enabled: false, badge: "Off", live: false, note: "Browser notifications are not supported in this browser." };
+        }
+        if (enabled && Notification.permission === "default") {
+          const perm = await Notification.requestPermission().catch(() => "denied");
+          if (perm !== "granted") {
+            state.alertsEnabled = false;
+            try { localStorage.setItem("lumetto.alertsEnabled", "0"); } catch { /* ignore */ }
+            return { enabled: false, badge: "Blocked", live: false, note: "Notifications were blocked in your browser settings." };
+          }
+        }
+        if (enabled && Notification.permission === "denied") {
+          state.alertsEnabled = false;
+          try { localStorage.setItem("lumetto.alertsEnabled", "0"); } catch { /* ignore */ }
+          return { enabled: false, badge: "Blocked", live: false, note: "Notifications are blocked in your browser site settings." };
+        }
+        state.alertsEnabled = enabled;
+        try { localStorage.setItem("lumetto.alertsEnabled", enabled ? "1" : "0"); } catch { /* ignore */ }
+        return {
+          enabled,
+          badge: enabled ? "On" : "Off",
+          live: enabled && Notification.permission === "granted",
+          note: enabled ? "Permission granted." : "Meeting alerts turned off in this browser.",
+        };
+      }
+      return null;
+    },
+    onToggleMuteCalendar: (calKey, muted) => {
+      if (muted) state.mutedCalendars[calKey] = true;
+      else delete state.mutedCalendars[calKey];
+      try { localStorage.setItem("lumetto.mutedCalendars", JSON.stringify(state.mutedCalendars)); } catch { /* ignore */ }
+    },
     onUpdateSetting: async (grp, key, value) => {
       const batch = [{ group: grp, key, value }];
       if (grp === "appearance" && key === "theme") {
@@ -2404,6 +2456,12 @@ async function handleOpenCalendarManager() {
     titleEl: el.drawerTitle,
     bodyEl: el.drawerBody,
     calendars: state.calendars,
+    mutedCalendars: state.mutedCalendars,
+    onToggleMute: (calKey, muted) => {
+      if (muted) state.mutedCalendars[calKey] = true;
+      else delete state.mutedCalendars[calKey];
+      try { localStorage.setItem("lumetto.mutedCalendars", JSON.stringify(state.mutedCalendars)); } catch { /* ignore */ }
+    },
     onCreateCalendar: async (payload) => {
       try {
         await api.createCalendar(payload);
@@ -3494,6 +3552,49 @@ function setContextMode(next) {
 document.querySelectorAll("[data-ctx-mode]").forEach((btn) => {
   btn.addEventListener("click", () => setContextMode(btn.getAttribute("data-ctx-mode")));
 });
+
+function checkUpcomingMeetingAlerts() {
+  if (!state.alertsEnabled || typeof window === "undefined" || !("Notification" in window) || Notification.permission !== "granted") return;
+  const events = state.data?.calendar?.events || [];
+  if (!events.length) return;
+  let fired = {};
+  try { fired = JSON.parse(sessionStorage.getItem("lumetto.firedAlerts") || "{}"); } catch { fired = {}; }
+  const now = Date.now();
+  const leadMs = state.alertsLead * 60000;
+  let changed = false;
+  for (const ev of events) {
+    if (ev.allDay || ev.myResponse === "declined" || isEventHidden(ev)) continue;
+    const calKey = `${ev.account || "personal"}/${ev.calendarId || "primary"}`;
+    if (state.mutedCalendars?.[calKey]) continue;
+    const s = parseDate(ev.start);
+    if (!s) continue;
+    const startMs = s.getTime();
+    const diff = startMs - now;
+    if (diff < -60000 || diff > leadMs + 30000) continue;
+    const alertId = `${calKey}:${ev.id}:${ev.start}:${state.alertsLead}`;
+    if (fired[alertId]) continue;
+    fired[alertId] = now;
+    changed = true;
+    const mins = Math.max(0, Math.round(diff / 60000));
+    const when = mins === 0 ? "Starting now" : `Starts in ${mins} min`;
+    const body = [when, ev.location || "", ev.calendarName || ""].filter(Boolean).join(" · ");
+    try {
+      const n = new Notification(ev.summary || "Upcoming event", { body, tag: alertId });
+      n.onclick = () => {
+        window.focus();
+        const url = extractMeetingUrl(ev);
+        if (url) window.open(url, "_blank", "noopener,noreferrer");
+        else openEventEditor(ev);
+        n.close();
+      };
+    } catch { /* ignore notification errors */ }
+  }
+  if (changed) {
+    try { sessionStorage.setItem("lumetto.firedAlerts", JSON.stringify(fired)); } catch { /* ignore */ }
+  }
+}
+
+setInterval(checkUpcomingMeetingAlerts, 30000);
 
 applyTheme(state.themePref);
 syncContextModeButtons();
