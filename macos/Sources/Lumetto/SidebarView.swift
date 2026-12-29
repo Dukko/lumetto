@@ -54,30 +54,6 @@ struct SidebarView: View {
                         }
                     }
                 }
-                Menu {
-                    Button("Subscribe to iCal…", systemImage: "link.badge.plus") {
-                        store.editor = .subscribeCalendar
-                    }
-                    if !store.writableCalendarSources().isEmpty || !store.manageableGoogleAccounts().isEmpty {
-                        Button("New Calendar…", systemImage: "calendar.badge.plus") {
-                            store.editor = .newCalendar
-                        }
-                    }
-                    if !store.allSubscribedCalendars.isEmpty {
-                        Button("Refresh Subscriptions", systemImage: "arrow.triangle.2.circlepath") {
-                            Task { await store.refreshSubscribedCalendars() }
-                        }
-                    }
-                    Divider()
-                    Button("Manage Calendars…", systemImage: "slider.horizontal.3") {
-                        store.editor = .manageCalendars
-                    }
-                } label: {
-                    Label("Manage Calendars…", systemImage: "plus.circle")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                .menuStyle(.borderlessButton)
                 DisclosureGroup { ReminderChoices() } label: {
                     sourceRow(.reminders, "Apple Reminders",
                               store.usingEventKit
@@ -104,6 +80,42 @@ struct SidebarView: View {
                     ConnectionsButton(title: "Fix in Settings…").font(.callout)
                 }
             }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                HStack {
+                    Menu {
+                        Button("Subscribe to iCal…", systemImage: "link.badge.plus") {
+                            store.editor = .subscribeCalendar
+                        }
+                        if !store.writableCalendarSources().isEmpty || !store.manageableGoogleAccounts().isEmpty {
+                            Button("New Calendar…", systemImage: "calendar.badge.plus") {
+                                store.editor = .newCalendar
+                            }
+                        }
+                        if !store.allSubscribedCalendars.isEmpty {
+                            Button("Refresh Subscriptions", systemImage: "arrow.triangle.2.circlepath") {
+                                Task { await store.refreshSubscribedCalendars() }
+                            }
+                        }
+                        Divider()
+                        Button("Manage Calendars…", systemImage: "slider.horizontal.3") {
+                            store.editor = .manageCalendars
+                        }
+                    } label: {
+                        Label("Manage Calendars…", systemImage: "plus.circle")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+            }
+            .background(.bar)
         }
         .confirmationDialog(
             pendingDelete.value.map {
