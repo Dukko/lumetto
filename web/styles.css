@@ -1845,24 +1845,6 @@ body.is-dragging .allday-span-bar { pointer-events: none; }
   opacity: 0.85;
 }
 
-.cal-day-head.lamp-dimmed {
-  opacity: 0.45;
-  transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-.grid-item.lamp-dimmed,
-.task-row.lamp-dimmed,
-.allday-chip.lamp-dimmed {
-  opacity: 0.36;
-  transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-.grid-item.lamp-dimmed:hover,
-.grid-item.lamp-dimmed:focus-visible,
-.task-row.lamp-dimmed:hover,
-.task-row.lamp-dimmed:focus-within,
-.allday-chip.lamp-dimmed:hover {
-  opacity: 0.92;
-}
-
 /* Completion brass spark burst & row flash */
 .lumetto-spark-burst {
   position: fixed;
@@ -2057,17 +2039,20 @@ body.is-dragging .allday-span-bar { pointer-events: none; }
   color: var(--text-primary);
 }
 
-.whats-new-dialog {
+dialog.whats-new-dialog {
+  margin: auto;
   width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
   padding: 0;
   border-radius: 12px;
   border: 1px solid var(--border-strong);
   background: var(--bg-rail);
   color: var(--text-primary);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56);
+  box-shadow: var(--shadow-dialog);
 }
-.whats-new-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.52);
+dialog.whats-new-dialog::backdrop {
+  background: var(--scrim-bg);
   backdrop-filter: blur(2px);
 }
 .whats-new-inner {
@@ -4803,4 +4788,28 @@ details.conn-accordion > summary:hover { background: var(--bg-surface-hover); }
 .grid-item.context-dimmed:hover {
   opacity: 0.95;
   filter: none;
+}
+
+.cal-day-head.lamp-dimmed {
+  opacity: 0.45;
+  transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.grid-item.lamp-dimmed,
+.grid-item.past.lamp-dimmed,
+.grid-item.done.lamp-dimmed,
+.grid-item.rsvp-declined.lamp-dimmed,
+.task-row.lamp-dimmed,
+.task-row.done.lamp-dimmed,
+.allday-chip.lamp-dimmed,
+.allday-chip.done.lamp-dimmed,
+.allday-span-bar.rsvp-declined.lamp-dimmed {
+  opacity: 0.36;
+  transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.grid-item.lamp-dimmed:hover,
+.grid-item.lamp-dimmed:focus-visible,
+.task-row.lamp-dimmed:hover,
+.task-row.lamp-dimmed:focus-within,
+.allday-chip.lamp-dimmed:hover {
+  opacity: 0.92;
 }

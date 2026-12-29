@@ -8,6 +8,7 @@ import {
   extractMeetingUrl,
   formatRangeHeading,
   getExternalDrag,
+  localDayKey,
   parseDate,
   renderCalendarGrid,
   updateCalendarNowLine,
@@ -936,6 +937,7 @@ function renderTopControls() {
     btn.classList.toggle("active", on);
     btn.setAttribute("aria-pressed", String(on));
   });
+  syncLampFocusButton();
 }
 
 function isRangeLoaded(startMs, endMs) {
@@ -2285,13 +2287,9 @@ function toggleLampFocus(forceState = null) {
       navigateCalendar(startOfToday(), { scrollToNow: true });
       return;
     }
-    const scroller = el.calendarMount?.querySelector(".cal-body-scroll");
-    if (scroller) {
-      const targetHour = Math.max(state.firstHour, new Date().getHours() - 1);
-      scroller.scrollTo({ top: Math.max(0, (targetHour - state.firstHour) * state.hourHeight), behavior: "smooth" });
-    }
   }
   renderAll();
+  if (next) scrollCalendarToNow();
 }
 
 async function handleToggleReminder(item, anchorEl = null) {
