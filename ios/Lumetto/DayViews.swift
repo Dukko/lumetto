@@ -384,6 +384,10 @@ struct DayGrid: View {
         }
         .buttonStyle(.plain)
         .inviteStyle(event)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(event.accessibilitySummary(timeFormatter: { $0.clock }))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens event details")
         .contextMenu {
             if !event.isOOO {
                 Button("Prep with Assistant", systemImage: "bubble.left.and.text.bubble.right") {

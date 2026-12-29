@@ -397,6 +397,32 @@ extension Event {
         }
         return !mutedCalendarKeys.contains(Self.calendarKey(account, calendarId))
     }
+
+    /// Spoken summary shared by macOS and iOS VoiceOver labels.
+    public func accessibilitySummary(
+        timeFormatter: (Date) -> String = { $0.formatted(date: .omitted, time: .shortened) }
+    ) -> String {
+        var parts = [(summary?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "Untitled event"]
+        if allDay == true {
+            parts.append("All day")
+        } else if let s = startDate, let e = endDate {
+            parts.append("\(timeFormatter(s)) to \(timeFormatter(e))")
+        }
+        if let cal = calendarName?.trimmingCharacters(in: .whitespacesAndNewlines), !cal.isEmpty {
+            parts.append(cal)
+        }
+        if let place = location?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
+            parts.append(place)
+        }
+        if isOOO { parts.append("out of office") }
+        if isDeclined { parts.append("declined") }
+        if myResponse == "needsAction" { parts.append("not answered") }
+        if myResponse == "tentative" { parts.append("maybe") }
+        if isHiddenPreview == true { parts.append("hidden") }
+        if meetingURL != nil { parts.append("video call") }
+        if isReadOnly { parts.append("read only") }
+        return parts.joined(separator: ", ")
+    }
     /// What the list of hidden events calls it.
     public func hiddenLabel(series: Bool) -> String {
         let name = (summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

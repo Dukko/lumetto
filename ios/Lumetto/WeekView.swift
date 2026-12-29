@@ -788,6 +788,10 @@ struct WeekView: View {
         .opacity(isPast ? 0.62 : 1)
         .inviteStyle(event, radius: 7)
         .marks(event)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(event.accessibilitySummary(timeFormatter: { $0.clock }))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens event details")
         .contextMenu { eventContextMenu(event) }
     }
 

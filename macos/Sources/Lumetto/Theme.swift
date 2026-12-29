@@ -164,7 +164,9 @@ struct CheckButton: View {
         }
         .buttonStyle(.plain)
         .help(task.checked ? "Reopen" : "Mark complete")
-        .accessibilityLabel("Toggle \(task.title)")
+        .accessibilityLabel(task.title)
+        .accessibilityValue(task.checked ? "Completed" : "Not completed")
+        .accessibilityHint(task.checked ? "Reopens task" : "Marks task complete")
     }
 }
 #endif

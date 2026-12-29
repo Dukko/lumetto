@@ -467,4 +467,30 @@ final class CarPlayCoreTests: XCTestCase {
         item.calendarID = ""
         XCTAssertNil(item.request.body["calendarId"])
     }
+
+    func testEventAccessibilitySummary() {
+        let timed = Event(
+            id: "a1",
+            calendarName: "Work",
+            summary: "Design Sync",
+            location: "https://meet.google.com/abc-defg-hij",
+            start: "2026-03-10T14:00:00Z",
+            end: "2026-03-10T14:30:00Z",
+            readOnly: true,
+            myResponse: "tentative"
+        )
+        let spoken = timed.accessibilitySummary { _ in "2:00 PM" }
+        XCTAssertTrue(spoken.contains("Design Sync"))
+        XCTAssertTrue(spoken.contains("2:00 PM to 2:00 PM"))
+        XCTAssertTrue(spoken.contains("Work"))
+        XCTAssertTrue(spoken.contains("maybe"))
+        XCTAssertTrue(spoken.contains("video call"))
+        XCTAssertTrue(spoken.contains("read only"))
+
+        let allDay = Event(id: "a2", summary: nil, allDay: true, eventType: "outOfOffice")
+        let allDaySpoken = allDay.accessibilitySummary()
+        XCTAssertTrue(allDaySpoken.contains("Untitled event"))
+        XCTAssertTrue(allDaySpoken.contains("All day"))
+        XCTAssertTrue(allDaySpoken.contains("out of office"))
+    }
 }

@@ -853,17 +853,7 @@ private struct GridBlock: View {
     }
 
     private func spoken(_ event: Event) -> String {
-        var parts = [event.summary ?? "Untitled event"]
-        if let s = event.startDate, let e = event.endDate { parts.append("\(time(s)) to \(time(e))") }
-        if let place = event.location, !place.isEmpty { parts.append(place) }
-        if event.isOOO { parts.append("out of office") }
-        if event.isDeclined { parts.append("declined") }
-        if event.isUnanswered { parts.append("not answered") }
-        if event.isTentative { parts.append("maybe") }
-        if event.isHiddenPreview == true { parts.append("hidden") }
-        if event.meetingURL != nil { parts.append("video call") }
-        if event.isReadOnly { parts.append("read only") }
-        return parts.joined(separator: ", ")
+        event.accessibilitySummary(timeFormatter: time)
     }
 
     private func move(_ event: Event) -> some Gesture {
