@@ -68,9 +68,24 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 18
+    public static let currentBuild: Int = 19
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.0-b19",
+            displayVersion: "1.0 (19)",
+            build: 19,
+            tag: "v1.0-b19",
+            date: "2026-12-29",
+            headline: nil,
+            subtitle: nil,
+            highlights: [],
+            added: [
+                "Add snapped drag landing shadow and dim all-day events in Lamp Focus",
+            ],
+            fixed: [],
+            changed: []
+        ),
         ReleaseEntry(
             id: "v1.0-b18",
             displayVersion: "1.0 (18)",
