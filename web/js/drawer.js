@@ -269,15 +269,20 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
     };
     const [statusCls, statusLabel] = rsvpStatusMeta[curEvent?.myResponse] || ["needs-action", "Invited"];
     const organizerLabel = curEvent?.organizer?.name || curEvent?.organizer?.email || "";
-    const guestGlyph = { accepted: "✓", tentative: "~", declined: "✕", needsAction: "?" };
+    const guestIcon = {
+      accepted: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`,
+      tentative: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 0c0 1.5-2.5 2-2.5 3.5"/><circle cx="12" cy="17" r="0.7" fill="currentColor"/></svg>`,
+      declined: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+      needsAction: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>`,
+    };
     const guestHtml = attendees.length
       ? `<div class="rsvp-guests">
           ${attendees.slice(0, 8).map((a) => {
             const st = a.responseStatus || "needsAction";
             const label = a.name || a.email || "Guest";
-            return `<div class="rsvp-guest ${esc(st)}"><span class="rsvp-guest-mark" aria-hidden="true">${guestGlyph[st] || "?"}</span><span class="rsvp-guest-name">${esc(label)}${a.self ? " (you)" : ""}</span></div>`;
+            return `<div class="rsvp-guest ${esc(st)}"><span class="rsvp-guest-mark" aria-hidden="true">${guestIcon[st] || guestIcon.needsAction}</span><span class="rsvp-guest-name">${esc(label)}${a.self ? " (you)" : ""}</span></div>`;
           }).join("")}
-          ${attendees.length > 8 ? `<div class="rsvp-guest-more">+${attendees.length - 8} more</div>` : ""}
+          ${attendees.length > 8 ? `<div class="rsvp-guest-more tnum">+${attendees.length - 8} more</div>` : ""}
         </div>`
       : "";
     const rsvpHtml = canRsvp
@@ -305,7 +310,7 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
 
     const multiCalHtml = members.length > 1
       ? `<div class="ev-cal-tabs-wrap">
-          <div class="ev-cal-tabs-head">Appears in ${members.length} calendars</div>
+          <div class="ev-cal-tabs-head">Appears in <span class="tnum">${members.length}</span> calendars</div>
           <div class="ev-cal-tabs" role="tablist" aria-label="Calendar copies">
             ${members.map((m, idx) => {
               const acctTag = m.account === "work" ? "Work" : m.account === "icloud" ? "iCloud" : "Personal";
@@ -874,14 +879,14 @@ function mountChunkScheduler(container, {
       ? `${fmtDur(scheduledMins)} scheduled across ${plannedChunks.length} block${plannedChunks.length === 1 ? "" : "s"}`
       : `${fmtDur(scheduledMins)} of ${fmtDur(reqMins)} fit · ${fmtDur(remMins)} remaining`;
     resultsEl.innerHTML = `
-      <div class="tb-plan-summary ${remMins > 0 ? "warn" : ""}">${esc(summaryText)}</div>
+      <div class="tb-plan-summary tnum ${remMins > 0 ? "warn" : ""}">${esc(summaryText)}</div>
       ${plannedChunks.map((ch, idx) => `
         <div class="tb-chunk-row">
           <span class="tnum">${esc(ch.label)}</span>
-          <button type="button" class="tb-chunk-remove" data-tb-rm="${idx}" title="Remove this slot" aria-label="Remove slot">&times;</button>
+          <button type="button" class="tb-chunk-remove" data-tb-rm="${idx}" title="Remove this slot" aria-label="Remove slot"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>`).join("")}
       <div class="obs-action-btns" style="margin-top:6px">
-        <button type="button" class="btn-primary" data-tb-book-all>Book all (${plannedChunks.length} block${plannedChunks.length === 1 ? "" : "s"})</button>
+        <button type="button" class="btn-primary tnum" data-tb-book-all>Book all (${plannedChunks.length} block${plannedChunks.length === 1 ? "" : "s"})</button>
       </div>
     `;
     resultsEl.querySelectorAll("[data-tb-rm]").forEach((btn) => {
@@ -1009,8 +1014,8 @@ export function openReminderDrawer({ titleEl, bodyEl, reminder, lists, writableC
       </div>
       <div class="field">
         <label for="remDue">Due</label>
-        <div class="field-row" style="align-items:center">
-          <input id="remDue" type="${initAllDay ? "date" : "datetime-local"}" value="${esc(initDueVal)}" style="flex:1">
+        <div class="field-due-row">
+          <input id="remDue" type="${initAllDay ? "date" : "datetime-local"}" value="${esc(initDueVal)}">
           <button type="button" class="btn-ghost" id="remClearDueBtn" ${initDueVal ? "" : "hidden"}>Clear</button>
         </div>
       </div>
@@ -1312,155 +1317,6 @@ function formatHourOption(h) {
   return h < 12 ? `${h} AM` : `${h - 12} PM`;
 }
 
-export function openEmailTaskDrawer({
-  titleEl,
-  bodyEl,
-  message,
-  reminderLists = [],
-  boards = [],
-  defaultAccount = "personal",
-  defaultMinutes = 60,
-  defaultReminderList = "",
-  onCreateReminder,
-  onCreateCard,
-  onCreateEvent,
-  onArchiveEmail,
-  onClose,
-}) {
-  let kind = "reminder";
-  const senderClean = String(message.sender || "").replace(/<.*>/, "").trim();
-  const initialNotes = [
-    senderClean ? `From: ${senderClean}` : "",
-    message.snippet || "",
-    message.webUrl ? `Email: ${message.webUrl}` : "",
-  ].filter(Boolean).join("\n");
-  const defaultRemId = (reminderLists || []).find((l) => l.title === defaultReminderList)?.id || "";
-  const [defS] = defaultStartEnd(defaultMinutes);
-  let draftTitle = message.subject || "";
-  let draftNotes = initialNotes;
-  let draftDue = "";
-  let draftStart = defS;
-  let draftMinutes = Math.max(15, Math.min(120, Number(defaultMinutes) || 60));
-  let draftAccount = defaultAccount === "work" ? "work" : "personal";
-  let draftRemList = defaultRemId;
-  let draftCardList = boards[0]?.lists?.[0]?.id || "";
-  let archiveAfter = false;
-
-  const render = () => {
-    titleEl.textContent = "File email as task";
-    const remOpts = `<option value="" ${!draftRemList ? "selected" : ""}>Default list</option>` +
-      (reminderLists || []).map((l) => `<option value="${esc(l.id)}" ${l.id === draftRemList ? "selected" : ""}>${esc(l.title)}</option>`).join("");
-    const cardOpts = (boards || [])
-      .flatMap((b) => (b.lists || []).map((l) => `<option value="${esc(l.id)}" ${l.id === draftCardList ? "selected" : ""}>${esc(b.name)} — ${esc(l.name)}</option>`))
-      .join("");
-    const lenOpts = Array.from(new Set([15, 30, 45, 60, 90, 120, draftMinutes]))
-      .sort((a, b) => a - b)
-      .map((m) => `<option value="${m}" ${m === draftMinutes ? "selected" : ""}>${m} minutes</option>`)
-      .join("");
-
-    bodyEl.innerHTML = `
-      <form id="mailTaskForm" class="field" style="gap:12px">
-        <div class="field">
-          <label for="mtTitle">Title</label>
-          <input id="mtTitle" type="text" required value="${esc(draftTitle)}">
-        </div>
-        <div class="seg" role="group" aria-label="Destination" style="align-self:flex-start">
-          <button type="button" class="seg-btn ${kind === "reminder" ? "active" : ""}" data-mt-kind="reminder">Reminder</button>
-          <button type="button" class="seg-btn ${kind === "card" ? "active" : ""}" data-mt-kind="card">Trello</button>
-          <button type="button" class="seg-btn ${kind === "event" ? "active" : ""}" data-mt-kind="event">Calendar</button>
-        </div>
-        ${kind === "reminder" ? `
-          <div class="field-row">
-            <div class="field"><label for="mtRemList">Reminder list</label><select id="mtRemList">${remOpts}</select></div>
-            <div class="field"><label for="mtDue">Due (optional)</label><input id="mtDue" type="datetime-local" value="${esc(draftDue)}"></div>
-          </div>` : kind === "card" ? `
-          <div class="field-row">
-            <div class="field"><label for="mtCardList">Board &amp; list</label><select id="mtCardList" required>${cardOpts || `<option value="">No Trello lists</option>`}</select></div>
-            <div class="field"><label for="mtDue">Due (optional)</label><input id="mtDue" type="datetime-local" value="${esc(draftDue)}"></div>
-          </div>` : `
-          <div class="field-row">
-            <div class="field"><label for="mtAccount">Calendar</label><select id="mtAccount"><option value="personal" ${draftAccount === "personal" ? "selected" : ""}>Personal</option><option value="work" ${draftAccount === "work" ? "selected" : ""}>Work</option></select></div>
-            <div class="field"><label for="mtLength">Length</label><select id="mtLength">${lenOpts}</select></div>
-          </div>
-          <div class="field"><label for="mtStart">Start</label><input id="mtStart" type="datetime-local" required value="${esc(draftStart)}"></div>`}
-        <div class="field">
-          <label for="mtNotes">Notes</label>
-          <textarea id="mtNotes">${esc(draftNotes)}</textarea>
-        </div>
-        <label class="checkbox-line">
-          <input id="mtArchive" type="checkbox" ${archiveAfter ? "checked" : ""}>
-          <span>Archive the email too</span>
-        </label>
-        <div class="drawer-actions">
-          ${message.webUrl ? `<a class="btn-ghost" href="${esc(message.webUrl)}" target="_blank" rel="noreferrer" style="text-decoration:none">Open in Gmail</a>` : ""}
-          <div class="drawer-actions-right">
-            <button type="button" class="btn-ghost" id="mtCancelBtn">Cancel</button>
-            <button type="submit" class="btn-primary">Add</button>
-          </div>
-        </div>
-      </form>
-    `;
-
-    const captureDraft = () => {
-      draftTitle = bodyEl.querySelector("#mtTitle")?.value ?? draftTitle;
-      draftNotes = bodyEl.querySelector("#mtNotes")?.value ?? draftNotes;
-      draftDue = bodyEl.querySelector("#mtDue")?.value ?? draftDue;
-      draftStart = bodyEl.querySelector("#mtStart")?.value ?? draftStart;
-      draftMinutes = Number(bodyEl.querySelector("#mtLength")?.value) || draftMinutes;
-      draftAccount = bodyEl.querySelector("#mtAccount")?.value || draftAccount;
-      draftRemList = bodyEl.querySelector("#mtRemList")?.value ?? draftRemList;
-      draftCardList = bodyEl.querySelector("#mtCardList")?.value || draftCardList;
-      archiveAfter = Boolean(bodyEl.querySelector("#mtArchive")?.checked);
-    };
-
-    bodyEl.querySelectorAll("[data-mt-kind]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        captureDraft();
-        kind = btn.getAttribute("data-mt-kind");
-        render();
-      });
-    });
-    bodyEl.querySelector("#mtCancelBtn")?.addEventListener("click", onClose);
-    bodyEl.querySelector("#mailTaskForm")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      captureDraft();
-      const title = draftTitle.trim();
-      if (!title) return;
-      let ok = false;
-      if (kind === "reminder") {
-        ok = await onCreateReminder?.({
-          title,
-          listId: draftRemList || null,
-          due: draftDue ? new Date(draftDue).toISOString() : null,
-        });
-      } else if (kind === "card") {
-        if (!draftCardList) return;
-        ok = await onCreateCard?.({
-          name: title,
-          listId: draftCardList,
-          due: draftDue ? new Date(draftDue).toISOString() : null,
-          desc: draftNotes.trim(),
-        });
-      } else {
-        const sDt = new Date(draftStart);
-        const eDt = new Date(sDt.getTime() + draftMinutes * 60000);
-        ok = await onCreateEvent?.({
-          account: draftAccount,
-          summary: title,
-          start: sDt.toISOString(),
-          end: eDt.toISOString(),
-          allDay: false,
-          description: draftNotes.trim(),
-          eventType: "default",
-        });
-      }
-      if (ok && archiveAfter) await onArchiveEmail?.(message);
-      if (ok) onClose?.();
-    });
-  };
-  render();
-}
-
 export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, reminderLists = [], vaultUsageSync = true, onUpdateSetting, onToggleVaultSync, onTogglePrefSync, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep }) {
   titleEl.textContent = "Settings & Connections";
   const g = status.google || {};
@@ -1512,7 +1368,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
         <div><button type="submit" class="btn-primary">Save Google OAuth keys</button></div>
       </form>
       <div class="oauth-row">
-        <div class="oauth-info"><strong>Work</strong><span> · ${work.connected ? "OAuth live" : "Disconnected"}</span></div>
+        <div class="oauth-info"><strong>Work</strong><span>${work.connected ? "OAuth live" : "Disconnected"}</span></div>
         ${work.connected
           ? `<div class="oauth-btns">
               <a class="btn-ghost" href="/api/v1/auth/google/start?account=work" style="text-decoration:none">Reconnect</a>
@@ -1521,7 +1377,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
           : `<a class="btn-primary" href="/api/v1/auth/google/start?account=work" style="text-decoration:none">Connect Work</a>`}
       </div>
       <div class="oauth-row">
-        <div class="oauth-info"><strong>Personal</strong><span> · ${personal.connected ? "OAuth live" : "Disconnected"}</span></div>
+        <div class="oauth-info"><strong>Personal</strong><span>${personal.connected ? "OAuth live" : "Disconnected"}</span></div>
         ${personal.connected
           ? `<div class="oauth-btns">
               <a class="btn-ghost" href="/api/v1/auth/google/start?account=personal" style="text-decoration:none">Reconnect</a>
@@ -1660,7 +1516,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
     <div class="conn-section">
       <div class="conn-head">
         <h3>Native App API Tokens</h3>
-        <span class="status-tag ${tokens.length ? "live" : ""}">${tokens.length} active</span>
+        <span class="status-tag tnum ${tokens.length ? "live" : ""}">${tokens.length} active</span>
       </div>
       <p class="conn-help">Long-lived Bearer tokens for native apps, widgets, and Shortcuts. Tokens are hashed server-side and shown once.</p>
       ${newlyCreatedToken?.token ? `
@@ -1731,7 +1587,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
             <label for="dsTheme">Theme</label>
             <select id="dsTheme">
               <option value="Paper" ${displaySettings.themePref === "Paper" ? "selected" : ""}>Paper (Linen Light)</option>
-              <option value="Brass" ${displaySettings.themePref === "Brass" ? "selected" : ""}>Brass (Obsidian Dark)</option>
+              <option value="Brass" ${displaySettings.themePref === "Brass" ? "selected" : ""}>Brass (Warm Dark)</option>
               <option value="Midnight" ${displaySettings.themePref === "Midnight" ? "selected" : ""}>Midnight (Deep Blue)</option>
               <option value="Match System" ${displaySettings.themePref === "Match System" ? "selected" : ""}>Match System</option>
             </select>
@@ -1793,7 +1649,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
     <div class="conn-section">
       <div class="conn-head">
         <h3>Preference Sync (this browser)</h3>
-        <span class="status-tag ${Object.values(prefSync).some(Boolean) ? "live" : ""}">${Object.values(prefSync).filter(Boolean).length} / ${Object.keys(prefSync).length} on</span>
+        <span class="status-tag tnum ${Object.values(prefSync).some(Boolean) ? "live" : ""}">${Object.values(prefSync).filter(Boolean).length} / ${Object.keys(prefSync).length} on</span>
       </div>
       <p class="conn-help">These switches stay in this browser only. Turning a group on adopts server values and uploads local choices only for unset items; turning it off keeps local choices as they are.</p>
       <div class="sync-switch-list">
@@ -2127,7 +1983,7 @@ function mountOrganizePlanner(container, {
       
       <div class="drawer-actions-right">
         <button type="button" class="btn-ghost" id="orgCloseBtn">Close</button>
-        <button type="button" class="btn-primary" id="orgApplyBtn" disabled>Book selected</button>
+        <button type="button" class="btn-primary tnum" id="orgApplyBtn" disabled>Book selected</button>
       </div>
     </div>
   `;
@@ -2174,9 +2030,9 @@ function mountOrganizePlanner(container, {
         </label>`;
     }).join("");
     const unschHtml = unsch.length
-      ? `<details class="agent-action-preview" style="margin-top:6px"><summary>Didn't fit (${unsch.length})</summary><ul class="agent-list">${unsch.slice(0, 20).map((u) => `<li>${esc(u.title)} (${esc(u.reason)})</li>`).join("")}</ul></details>`
+      ? `<details class="agent-action-preview" style="margin-top:6px"><summary>Didn't fit (<span class="tnum">${unsch.length}</span>)</summary><ul class="agent-list">${unsch.slice(0, 20).map((u) => `<li>${esc(u.title)} (${esc(u.reason)})</li>`).join("")}</ul></details>`
       : "";
-    mount.innerHTML = `<div class="tb-plan-summary">${esc(summaryText)}</div>${blocksHtml}${unschHtml}`;
+    mount.innerHTML = `<div class="tb-plan-summary tnum">${esc(summaryText)}</div>${blocksHtml}${unschHtml}`;
     mount.querySelectorAll("[data-org-chk]").forEach((cb) => {
       cb.addEventListener("change", () => {
         const i = Number(cb.getAttribute("data-org-chk"));

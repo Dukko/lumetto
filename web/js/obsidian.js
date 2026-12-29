@@ -376,13 +376,21 @@ export function renderMarkdownSafe(markdown) {
 
 const VAULT_PIN_KEY = "vault:pinned";
 
+const CLOSE_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+const BACK_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>`;
+
+function formatBackBtnHtml(raw) {
+  const clean = String(raw || "Back").replace(/^←\s*/, "");
+  return `${BACK_ICON_SVG}<span>${esc(clean)}</span>`;
+}
+
 function renderNoteCard(n, { showUnpin = false, vaultPin = null, reason = null, dismissPath = null } = {}) {
   const folderCls = String(n.folder || "vault").toLowerCase().replace(/\s+/g, "-");
   const vaultPinBtn = vaultPin === "pin" || vaultPin === "pinned"
     ? `<button type="button" class="pane-action ${vaultPin === "pinned" ? "is-pinned" : ""}" data-vault-pin="${esc(n.relPath)}" title="${vaultPin === "pinned" ? "Unpin from Vault" : "Pin to Vault"}">${vaultPin === "pinned" ? "Pinned" : "Pin"}</button>`
     : "";
   const dismissBtn = dismissPath
-    ? `<button type="button" class="pane-action obs-sugg-dismiss" data-vault-dismiss="${esc(dismissPath)}" title="Dismiss suggestion" aria-label="Dismiss suggestion">×</button>`
+    ? `<button type="button" class="pane-action obs-sugg-dismiss" data-vault-dismiss="${esc(dismissPath)}" title="Dismiss suggestion" aria-label="Dismiss suggestion">${CLOSE_ICON_SVG}</button>`
     : "";
   return `
     <div class="obs-note-item ${reason ? "obs-sugg-item" : ""}">
@@ -410,7 +418,7 @@ export async function openNoteReader({
   bodyEl,
   relPath,
   pinTarget = null,
-  backLabel = "← Vault",
+  backLabel = "Vault",
   vaultUsageSync = true,
   onBack,
   onPromoteReminder,
@@ -449,7 +457,7 @@ export async function openNoteReader({
   const actionsHtml = (note.actionItems || []).length
     ? `
       <div class="obs-action-strip">
-        <div class="obs-strip-head">Action items (${note.actionItems.length})</div>
+        <div class="obs-strip-head">Action items (<span class="tnum">${note.actionItems.length}</span>)</div>
         ${note.actionItems
           .map(
             (text, idx) => `
@@ -469,13 +477,13 @@ export async function openNoteReader({
 
   bodyEl.innerHTML = `
     <div class="obs-reader-bar">
-      ${onBack ? `<button type="button" class="pane-action" id="obsBackBtn">${esc(backLabel)}</button>` : ""}
+      ${onBack ? `<button type="button" class="pane-action obs-back-btn" id="obsBackBtn">${formatBackBtnHtml(backLabel)}</button>` : ""}
       <div class="obs-reader-links">
         ${pinTarget
           ? `<button type="button" class="pane-action" id="obsPinBtn">Pin to item</button>`
           : `<button type="button" class="pane-action ${isVaultPinned ? "is-pinned" : ""}" id="obsVaultPinBtn">${isVaultPinned ? "Pinned" : "Pin"}</button>`}
         ${(() => { const href = safeHref(note.granolaUrl); return href ? `<a class="pane-action" href="${esc(href)}" target="_blank" rel="noreferrer">Granola</a>` : ""; })()}
-        ${(() => { const href = safeHref(note.obsidianUri, ["obsidian:"]); return href ? `<a class="btn-primary" href="${esc(href)}" style="text-decoration:none;height:26px;font-size:11.5px;padding:0 10px">Open in Obsidian</a>` : ""; })()}
+        ${(() => { const href = safeHref(note.obsidianUri, ["obsidian:"]); return href ? `<a class="btn-primary obs-open-btn" href="${esc(href)}">Open in Obsidian</a>` : ""; })()}
       </div>
     </div>
     <div class="obs-reader-meta">
@@ -589,7 +597,7 @@ export function openVaultDrawer({
 
   titleEl.textContent = pinTarget ? `Pin note — ${pinTarget.label}` : "Obsidian Vault";
   bodyEl.innerHTML = `
-    ${onBack ? `<button type="button" class="pane-action" id="vaultBackBtn" style="align-self:flex-start">← Back</button>` : ""}
+    ${onBack ? `<button type="button" class="pane-action obs-back-btn" id="vaultBackBtn">${formatBackBtnHtml("Back")}</button>` : ""}
     <div class="field" style="gap:8px">
       <input type="search" id="vaultSearchInput" placeholder="Search vault notes…" value="${esc(query)}" autofocus>
       <div class="seg" id="vaultScopeTabs" ${query.trim() ? "" : "hidden"}>
@@ -630,7 +638,7 @@ export function openVaultDrawer({
           relPath: path,
           pinTarget,
           vaultUsageSync,
-          backLabel: query.trim() ? "← Results" : "← Folders",
+          backLabel: query.trim() ? "Results" : "Folders",
           onBack: () => openVaultDrawer({
             titleEl,
             bodyEl,
@@ -779,7 +787,7 @@ export function openVaultDrawer({
 
       if (notes.length) {
         if (folders.length || currentPath) {
-          html += `<div class="obs-subhead">Notes (${notes.length})</div>`;
+          html += `<div class="obs-subhead">Notes (<span class="tnum">${notes.length}</span>)</div>`;
         }
         html += notes
           .map((n) => renderNoteCard(n, {

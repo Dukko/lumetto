@@ -218,7 +218,7 @@ let edgeScrollState = {
 
 const EDGE_X_BAND = 42;
 const EDGE_Y_BAND = 44;
-const GUTTER_PX = 54;
+const GUTTER_PX = 62;
 const DWELL_INITIAL_MS = 420;
 const DWELL_REPEAT_MS = 520;
 
@@ -763,7 +763,7 @@ function buildAllDayTrayHtml({
         chips.push(`
           <div class="allday-chip trello ${isDone ? "done" : ""}" draggable="true" data-drag-kind="trello" data-drag-id="${esc(card.id)}" data-drag-title="${esc(card.name)}" title="${esc(card.boardName + " · " + card.name)}">
             <button type="button" class="chip-check sq ${card.dueComplete ? "checked" : ""}" draggable="false" data-card-toggle="${esc(card.id)}" aria-label="Toggle card ${esc(card.name)}"></button>
-            <span class="chip-text" data-card-id="${esc(card.id)}">${esc(card.name)}${ratio ? ` (${ratio.trim()})` : ""}</span>
+            <span class="chip-text" data-card-id="${esc(card.id)}">${esc(card.name)}${ratio ? ` <span class="tnum">(${esc(ratio.trim())})</span>` : ""}</span>
           </div>
         `);
       }

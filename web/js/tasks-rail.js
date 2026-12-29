@@ -38,7 +38,6 @@ function checkSvg() {
 export function renderTasksRail(container, summaryEl, scopeSelectEl, {
   remindersData,
   trelloData,
-  gmailData,
   sourceFilter,
   searchQuery,
   scopeValue,
@@ -51,7 +50,6 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
   isTaskListVisible = () => true,
   iconPrefs = {},
   contextMode = "all",
-  onOpenEmailTask = null,
   onJumpToDate,
   onToggleUndated,
   onShowMoreUndated,
@@ -59,95 +57,10 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
   onSelectReminder,
   onToggleCardDone,
   onSelectCard,
-  onTriageEmail,
   onOpenConnections,
   onContextMenuReminder = null,
   onContextMenuCard = null,
 }) {
-  if (sourceFilter === "email") {
-    const filterWrap = document.getElementById("railFiltersWrap");
-    if (filterWrap) filterWrap.hidden = true;
-    const msgs = gmailData?.messages || [];
-    const accts = gmailData?.accounts || {};
-    const needsReconnect = Object.entries(accts).filter(([, st]) => st?.needsReconnect);
-    summaryEl.textContent = `${msgs.length} starred / Action`;
-    let html = "";
-    if (needsReconnect.length) {
-      const names = needsReconnect.map(([k]) => (k === "work" ? "Work" : "Personal")).join(" & ");
-      html += `
-        <div class="notice-banner">
-          <strong>Gmail scope needed (${esc(names)})</strong>
-          <span>Reconnect Google OAuth in Connections to triage starred and Action-labeled email here.</span>
-          <div class="notice-actions">
-            <button type="button" class="pane-action" data-action="open-conn">Connections</button>
-          </div>
-        </div>
-      `;
-    }
-    const q = (searchQuery || "").trim().toLowerCase();
-    const filtered = msgs.filter((m) => !q || `${m.subject} ${m.sender} ${m.snippet}`.toLowerCase().includes(q));
-    if (!filtered.length && !needsReconnect.length) {
-      html += `<div class="empty-state"><strong>Inbox clear</strong><span>No starred or Action-labeled messages found.</span></div>`;
-    } else if (filtered.length) {
-      html += filtered.map((m, idx) => `
-        <div class="email-row">
-          <div class="email-row-body" role="button" tabindex="0" data-em-open="${idx}" title="File email as task">
-            <div class="task-title">${esc(m.subject)}</div>
-            <div class="task-meta">
-              <span class="kind-pill ${m.account === "work" ? "work" : "personal"}">${esc(m.account === "work" ? "Work" : "Personal")}</span>
-              <span>${esc(m.sender.replace(/<.*>/, "").trim())}</span>
-            </div>
-            ${m.snippet ? `<div class="email-snippet">${esc(m.snippet)}</div>` : ""}
-          </div>
-          <div class="obs-action-btns" style="margin-top:4px">
-            <button type="button" class="pane-action" data-em-act="to_trello" data-em-idx="${idx}">+ Trello</button>
-            <button type="button" class="pane-action" data-em-act="to_event" data-em-idx="${idx}">+ Block</button>
-            <button type="button" class="pane-action" data-em-more="${idx}" aria-label="More email actions">More…</button>
-          </div>
-        </div>
-      `).join("");
-    }
-    container.innerHTML = html;
-    container.querySelector('[data-action="open-conn"]')?.addEventListener("click", onOpenConnections);
-    container.querySelectorAll("[data-em-open]").forEach((node) => {
-      const openEmail = () => {
-        const msg = filtered[Number(node.getAttribute("data-em-open"))];
-        if (msg && onOpenEmailTask) onOpenEmailTask(msg);
-      };
-      node.addEventListener("click", openEmail);
-      node.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          openEmail();
-        }
-      });
-    });
-    container.querySelectorAll("[data-em-act]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const msg = filtered[Number(btn.getAttribute("data-em-idx"))];
-        const act = btn.getAttribute("data-em-act");
-        if (msg && onTriageEmail) onTriageEmail(msg, act);
-      });
-    });
-    container.querySelectorAll("[data-em-more]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        const msg = filtered[Number(btn.getAttribute("data-em-more"))];
-        if (!msg) return;
-        const rect = btn.getBoundingClientRect();
-        const items = [
-          { label: "File as task…", onClick: () => onOpenEmailTask?.(msg) },
-          { label: "Archive", onClick: () => onTriageEmail?.(msg, "archive") },
-        ];
-        const href = safeHref(msg.webUrl);
-        if (href) {
-          items.push({ divider: true });
-          items.push({ label: "Open in Gmail", onClick: () => window.open(href, "_blank", "noreferrer") });
-        }
-        showContextMenu(rect.left, rect.bottom + 4, items);
-      });
-    });
-    return;
-  }
   const filterWrap = document.getElementById("railFiltersWrap");
   const filterBtn = document.getElementById("railFilterToggleBtn");
   if (filterWrap) filterWrap.hidden = filterBtn?.getAttribute("aria-expanded") !== "true";
@@ -330,7 +243,7 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
       html += slice.map(renderRow).join("");
       if (undated.length > slice.length) {
         const remaining = undated.length - slice.length;
-        html += `<button type="button" class="show-more-btn" id="showMoreUndatedBtn">Show more (${remaining} remaining)</button>`;
+        html += `<button type="button" class="show-more-btn" id="showMoreUndatedBtn">Show more (<span class="tnum">${remaining}</span> remaining)</button>`;
       }
     }
   } else {
@@ -364,7 +277,7 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
     // Bottom Undated section (capped for fast rendering on large Trello boards)
     html += `
       <button type="button" class="undated-divider" id="undatedToggleBtn" aria-expanded="${undatedOpen ? "true" : "false"}">
-        <span>Undated · ${undated.length}</span>
+        <span>Undated · <span class="tnum">${undated.length}</span></span>
         <span>${undatedOpen ? "Hide" : "Show"}</span>
       </button>
     `;
@@ -377,7 +290,7 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
         html += slice.map(renderRow).join("");
         if (undated.length > slice.length) {
           const remaining = undated.length - slice.length;
-          html += `<button type="button" class="show-more-btn" id="showMoreUndatedBtn">Show more (${remaining} remaining)</button>`;
+          html += `<button type="button" class="show-more-btn" id="showMoreUndatedBtn">Show more (<span class="tnum">${remaining}</span> remaining)</button>`;
         }
       }
     }

@@ -17,7 +17,6 @@ import {
   confirmDialog,
   openCardDrawer,
   openConnectionsDrawer,
-  openEmailTaskDrawer,
   openEventDrawer,
   openOrganizeDayDrawer,
   openReminderDrawer,
@@ -98,16 +97,6 @@ const state = {
   defaultReminderList: savedDefaultReminderList,
   vaultUsageSync: savedVaultUsageSync,
   contextMode: savedContextMode,
-  entitlements: {
-    tier: "pro",
-    proFeatures: {
-      smart_scheduling: true,
-      busy_mirroring: true,
-      vault_integration: true,
-      ai_assistant: true,
-    },
-    upgradeUrl: "https://lumetto.dev/pro",
-  },
   anchorDate: startOfToday(),
   miniCalMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
   dayCount: Math.max(1, Math.min(14, savedDays)),
@@ -136,7 +125,6 @@ const state = {
   captureType: "event",
   data: null,
   overviewEtag: null,
-  gmailData: null,
   loadedWindows: [],
   calendarFetchSeq: 0,
   calendarBusy: false,
@@ -1006,7 +994,6 @@ function renderTasksRailOnly() {
   renderTasksRail(el.railBody, el.railSummary, el.railScopeSelect, {
     remindersData: state.data.reminders || {},
     trelloData: state.data.trello || {},
-    gmailData: state.gmailData || {},
     sourceFilter: state.railSource,
     searchQuery: state.railSearch,
     scopeValue: state.railScope,
@@ -1019,7 +1006,6 @@ function renderTasksRailOnly() {
     isTaskListVisible,
     iconPrefs: state.localPrefs.icons || {},
     contextMode: state.contextMode,
-    onOpenEmailTask: openEmailTaskEditor,
     onJumpToDate: jumpToDate,
     onToggleUndated: () => {
       state.undatedOpen = !state.undatedOpen;
@@ -1033,7 +1019,6 @@ function renderTasksRailOnly() {
     onSelectReminder: openReminderEditor,
     onToggleCardDone: handleToggleCardDone,
     onSelectCard: openCardEditor,
-    onTriageEmail: handleTriageEmail,
     onOpenConnections: () => handleOpenConnections(),
     onContextMenuReminder: handleContextMenuReminder,
     onContextMenuCard: handleContextMenuCard,
@@ -1093,62 +1078,11 @@ function handleOpenObsidianNote(relPath, pinTarget = null, onBack = null) {
     relPath,
     pinTarget,
     vaultUsageSync: state.vaultUsageSync,
-    backLabel: onBack ? "← Back" : "← Vault",
+    backLabel: onBack ? "Back" : "Vault",
     onBack: onBack || (() => handleOpenVault()),
     onPromoteReminder: promoteTextToReminder,
     onPromoteCard: promoteTextToCard,
     onPinned: (note) => toast(`Pinned "${note.title}"`),
-  });
-}
-
-function openEmailTaskEditor(message) {
-  showDrawer();
-  openEmailTaskDrawer({
-    titleEl: el.drawerTitle,
-    bodyEl: el.drawerBody,
-    message,
-    reminderLists: state.data?.reminders?.lists || [],
-    boards: state.data?.trello?.boards || [],
-    defaultAccount: state.defaultAccount,
-    defaultMinutes: state.defaultMinutes,
-    defaultReminderList: state.defaultReminderList,
-    onClose: closeDrawer,
-    onCreateReminder: async (payload) => {
-      try {
-        await api.createReminder(payload);
-        toast(`Added reminder "${payload.title}"`);
-        await loadData();
-        return true;
-      } catch (err) {
-        toast(err.message, { type: "error" });
-        return false;
-      }
-    },
-    onCreateCard: async (payload) => {
-      try {
-        await api.createCard(payload);
-        toast(`Added card "${payload.name}"`);
-        await loadData();
-        return true;
-      } catch (err) {
-        toast(err.message, { type: "error" });
-        return false;
-      }
-    },
-    onCreateEvent: async (payload) => {
-      try {
-        await api.createEvent(payload);
-        toast(`Added event "${payload.summary}"`);
-        await loadData();
-        return true;
-      } catch (err) {
-        toast(err.message, { type: "error" });
-        return false;
-      }
-    },
-    onArchiveEmail: async (msg) => {
-      await handleTriageEmail(msg, "archive");
-    },
   });
 }
 
@@ -1183,7 +1117,7 @@ function renderHiddenEventsSection() {
     <div class="hidden-events-head">
       <button type="button" class="hidden-events-toggle" id="hiddenEventsToggleBtn" aria-expanded="${state.hiddenEventsExpanded}">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-        <span>Hidden (${entries.length})</span>
+        <span>Hidden (<span class="tnum">${entries.length}</span>)</span>
       </button>
       <button type="button" class="hidden-preview-btn ${state.showHiddenEvents ? "active" : ""}" id="hiddenPreviewToggleBtn" aria-pressed="${state.showHiddenEvents}">${state.showHiddenEvents ? "Showing" : "Show"}</button>
     </div>
@@ -2192,15 +2126,15 @@ async function handleOpenConnections(newlyCreatedToken = null) {
       defaultReminderList: state.defaultReminderList,
     },
     onUpdateSetting: async (grp, key, value) => {
+      const batch = [{ group: grp, key, value }];
       if (grp === "appearance" && key === "theme") {
         applyTheme(value, { persistPref: false });
       } else if (grp === "layout") {
-        const extraBatch = {};
         if (key === "firstHour") {
           state.firstHour = clampInt(value, 0, 23, state.firstHour);
           if (state.firstHour >= state.lastHour) {
             state.lastHour = Math.min(24, state.firstHour + 1);
-            extraBatch.lastHour = state.lastHour;
+            batch.push({ group: "layout", key: "lastHour", value: state.lastHour });
             const sib = el.drawerBody.querySelector("#dsLastHour");
             if (sib) sib.value = String(state.lastHour);
           }
@@ -2208,7 +2142,7 @@ async function handleOpenConnections(newlyCreatedToken = null) {
           state.lastHour = clampInt(value, 1, 24, state.lastHour);
           if (state.lastHour <= state.firstHour) {
             state.firstHour = Math.max(0, state.lastHour - 1);
-            extraBatch.firstHour = state.firstHour;
+            batch.push({ group: "layout", key: "firstHour", value: state.firstHour });
             const sib = el.drawerBody.querySelector("#dsFirstHour");
             if (sib) sib.value = String(state.firstHour);
           }
@@ -2218,14 +2152,13 @@ async function handleOpenConnections(newlyCreatedToken = null) {
           state.hourHeight = clampInt(value, 30, 120, state.hourHeight);
         }
         saveLayoutAndDefaultsLS();
-        Object.entries(extraBatch).forEach(([k, v]) => setLocalPref("layout", k, v));
       } else if (grp === "newItems") {
         if (key === "defaultAccount" && (value === "work" || value === "personal")) state.defaultAccount = value;
         else if (key === "defaultMinutes" && [15, 30, 45, 60, 90, 120].includes(Number(value))) state.defaultMinutes = Number(value);
         else if (key === "defaultReminderList") state.defaultReminderList = String(value || "");
         saveLayoutAndDefaultsLS();
       }
-      setLocalPref(grp, key, value);
+      setLocalPrefsBatch(batch);
       renderAll();
     },
     onToggleVaultSync: (on) => {
@@ -2409,7 +2342,8 @@ function scrollCalendarToNow() {
   const hour = now.getHours() + now.getMinutes() / 60;
   if (hour >= state.firstHour && hour <= state.lastHour) {
     const targetTop = Math.max(0, (hour - state.firstHour - 1.5) * state.hourHeight);
-    bodyScroll.scrollTo({ top: targetTop, behavior: "smooth" });
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    bodyScroll.scrollTo({ top: targetTop, behavior: reduced ? "auto" : "smooth" });
   }
 }
 
@@ -2574,32 +2508,6 @@ async function loadData(forceRefresh = false) {
   }
 }
 
-async function loadGmailTriage(refresh = false) {
-  try {
-    state.gmailData = await api.getGmailTriage("Action", 20, refresh);
-    renderTasksRailOnly();
-  } catch (err) {
-    toast(err.message, { type: "error" });
-  }
-}
-
-async function handleTriageEmail(msg, action) {
-  try {
-    await api.triageGmailMessage(msg.account, msg.id, {
-      action,
-      subject: msg.subject,
-      sender: msg.sender,
-      webUrl: msg.webUrl,
-      archiveAfter: true,
-    });
-    const labels = { to_trello: "Sent to Trello", to_event: "Time-blocked on calendar", archive: "Archived", unstar: "Unstarred" };
-    toast(`${labels[action] || "Updated"}: ${msg.subject}`);
-    await Promise.all([loadGmailTriage(true), action === "to_trello" || action === "to_event" ? loadData(false) : Promise.resolve()]);
-  } catch (err) {
-    toast(err.message, { type: "error" });
-  }
-}
-
 function bindEvents() {
   document.getElementById("prevRangeBtn").addEventListener("click", () => {
     navigateCalendar(addDays(state.anchorDate, -state.dayCount));
@@ -2630,9 +2538,6 @@ function bindEvents() {
     btn.addEventListener("click", () => {
       state.railSource = btn.getAttribute("data-rail-source");
       document.querySelectorAll("[data-rail-source]").forEach((b) => b.classList.toggle("active", b === btn));
-      if (state.railSource === "email" && !state.gmailData) {
-        loadGmailTriage(false);
-      }
       renderTasksRailOnly();
     });
   });
@@ -2736,12 +2641,26 @@ function bindEvents() {
   document.getElementById("organizeDayBtn")?.addEventListener("click", () => handleOpenOrganizeDay());
   document.getElementById("mobileVaultBtn")?.addEventListener("click", () => handleOpenVault());
   document.getElementById("openAgentBtn")?.addEventListener("click", () => toggleAgentSidebar());
-  document.getElementById("themeToggleBtn")?.addEventListener("click", () => {
-    applyTheme(state.theme === "light" ? state.lastDarkThemePref : "Paper", { persistPref: true });
-  });
-  document.getElementById("mobileThemeBtn")?.addEventListener("click", () => {
-    applyTheme(state.theme === "light" ? state.lastDarkThemePref : "Paper", { persistPref: true });
-  });
+  const showThemeMenu = (btn) => {
+    const r = btn.getBoundingClientRect();
+    const opts = [
+      ["Paper", "Paper (Warm Light)"],
+      ["Brass", "Brass (Warm Dark)"],
+      ["Midnight", "Midnight (Deep Navy)"],
+      ["Match System", "Match System"],
+    ];
+    showContextMenu(
+      r.right > window.innerWidth / 2 ? r.left : r.right + 6,
+      r.right > window.innerWidth / 2 ? r.bottom + 6 : r.top,
+      opts.map(([val, label]) => ({
+        label,
+        checked: state.themePref === val,
+        onClick: () => applyTheme(val, { persistPref: true }),
+      }))
+    );
+  };
+  document.getElementById("themeToggleBtn")?.addEventListener("click", (e) => showThemeMenu(e.currentTarget));
+  document.getElementById("mobileThemeBtn")?.addEventListener("click", (e) => showThemeMenu(e.currentTarget));
   document.getElementById("cmdDockBtn")?.addEventListener("click", () => openOmnibar("quick"));
   const dockKey = document.getElementById("cmdDockKey");
   if (dockKey && !/mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent)) {

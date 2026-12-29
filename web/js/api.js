@@ -192,17 +192,6 @@ export const api = {
   saveMirrorConfig: (payload) => request("/mirror/config", { method: "POST", body: payload }),
   syncMirrors: (payload = { dryRun: true }) => request("/mirror/sync", { method: "POST", body: payload }),
 
-  getGmailTriage: (label = "Action", maxResults = 20, refresh = false) => {
-    const qs = new URLSearchParams({ label, maxResults: String(maxResults) });
-    if (refresh) qs.set("refresh", "1");
-    return request(`/gmail/triage?${qs.toString()}`);
-  },
-  triageGmailMessage: (account, messageId, payload) =>
-    request(`/gmail/messages/${encodeURIComponent(account)}/${encodeURIComponent(messageId)}/triage`, {
-      method: "POST",
-      body: payload,
-    }),
-
   getAiStatus: (refresh = false) =>
     request(`/ai/status${refresh ? "?refresh=1" : ""}`),
   executeAiAction: (tool, args) =>

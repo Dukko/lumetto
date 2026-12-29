@@ -23,6 +23,9 @@ export function closeContextMenu() {
   }
 }
 
+const CHEVRON_RIGHT_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>`;
+const CHECK_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
+
 function buildMenuList(menuEl, items) {
   for (const item of items || []) {
     if (!item) continue;
@@ -53,7 +56,7 @@ function buildMenuList(menuEl, items) {
       btn.innerHTML =
         `${item.icon ? `<span class="ctx-icon" aria-hidden="true">${escHtml(item.icon)}</span>` : ""}` +
         `<span class="ctx-label">${escHtml(item.label)}</span>` +
-        `<span class="ctx-hint" aria-hidden="true">▸</span>`;
+        `<span class="ctx-hint" aria-hidden="true">${CHEVRON_RIGHT_SVG}</span>`;
 
       const sub = document.createElement("div");
       sub.className = "ctx-submenu";
@@ -108,7 +111,7 @@ function buildMenuList(menuEl, items) {
         ? `<span class="ctx-icon" aria-hidden="true">${escHtml(item.icon)}</span>`
         : "";
     const hint = item.checked
-      ? `<span class="ctx-hint" aria-hidden="true">✓</span>`
+      ? `<span class="ctx-hint" aria-hidden="true">${CHECK_SVG}</span>`
       : item.hint
         ? `<span class="ctx-hint">${escHtml(item.hint)}</span>`
         : "";
