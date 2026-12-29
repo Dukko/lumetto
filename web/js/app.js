@@ -2362,11 +2362,6 @@ async function handleOpenConnections(newlyCreatedToken = null) {
   el.drawerTitle.textContent = "Settings & Connections";
   el.drawerBody.innerHTML = `<div class="skeleton-stack"><div class="skel-row"></div><div class="skel-row tall"></div></div>`;
   showDrawer();
-  let status;
-  let tokenResp;
-  let mirrorConfig;
-  let autoPrepConfig;
-  let aiStatus;
   let status, tokenResp, mirrorConfig, autoPrepConfig, granolaConfig, aiStatus;
   try {
     [status, tokenResp, mirrorConfig, autoPrepConfig, granolaConfig, aiStatus] = await Promise.all([
