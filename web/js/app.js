@@ -19,8 +19,10 @@ import {
   openCardDrawer,
   openConnectionsDrawer,
   openEventDrawer,
+  openGotTimeDrawer,
   openOrganizeDayDrawer,
   openReminderDrawer,
+  openSearchJumpDrawer,
   renderOmnibarFields,
 } from "./drawer.js";
 import { normalizeIconKey } from "./icons.js";
@@ -162,7 +164,6 @@ const el = {
   rangeHeading: document.getElementById("rangeHeading"),
   weekPill: document.getElementById("weekPill"),
   capacityPill: document.getElementById("capacityPill"),
-  customDaysSelect: document.getElementById("customDaysSelect"),
   miniCalMount: document.getElementById("miniCalMount"),
   sidebarSyncRows: document.getElementById("sidebarSyncRows"),
   sidebarSyncSummary: document.getElementById("sidebarSyncSummary"),
@@ -860,11 +861,9 @@ function renderTopControls() {
   el.rangeHeading.textContent = formatRangeHeading(state.anchorDate, state.dayCount);
   el.weekPill.textContent = `W${isoWeekNumber(state.anchorDate)}`;
 
-  const presets = new Set([1, 3, 5, 7]);
   document.querySelectorAll("[data-day-count]").forEach((btn) => {
     btn.classList.toggle("active", Number(btn.getAttribute("data-day-count")) === state.dayCount);
   });
-  el.customDaysSelect.value = presets.has(state.dayCount) ? "" : String(state.dayCount);
 
   document.querySelectorAll("[data-source-toggle]").forEach((btn) => {
     const key = btn.getAttribute("data-source-toggle");
@@ -2214,7 +2213,13 @@ async function handleOpenConnections(newlyCreatedToken = null) {
     },
     onTogglePrefSync: async (grp, on) => {
       await togglePrefSyncGroup(grp, on);
-      await handleOpenConnections();
+      const badge = el.drawerBody.querySelector("#prefSyncCountBadge");
+      if (badge) {
+        const count = Object.values(state.prefSync).filter(Boolean).length;
+        const total = Object.keys(state.prefSync).length;
+        badge.textContent = `${count} / ${total} on`;
+        badge.classList.toggle("live", count > 0);
+      }
     },
     onSaveMirror: async (payload) => {
       try {
@@ -2441,6 +2446,165 @@ async function handleOpenCalendarManager() {
     },
     onClose: requestCloseDrawer,
   });
+}
+
+function handleOpenSearchJump() {
+  showDrawer();
+  const anchorStr = `${state.anchorDate.getFullYear()}-${String(state.anchorDate.getMonth() + 1).padStart(2, "0")}-${String(state.anchorDate.getDate()).padStart(2, "0")}`;
+  openSearchJumpDrawer({
+    titleEl: el.drawerTitle,
+    bodyEl: el.drawerBody,
+    events: state.data?.calendar?.events || [],
+    reminders: state.data?.reminders?.items || [],
+    cards: state.data?.trello?.cards || [],
+    anchorDateStr: anchorStr,
+    onJumpDate: (val) => {
+      if (val === "today") {
+        navigateCalendar(startOfToday(), { scrollToNow: true });
+      } else {
+        const dt = parseDate(val);
+        if (dt) navigateCalendar(dt);
+      }
+      closeDrawer();
+    },
+    onSelectEvent: (ev) => {
+      const dt = parseDate(ev.start);
+      if (dt) navigateCalendar(dt);
+      openEventEditor(ev);
+    },
+    onSelectReminder: (rem) => openReminderEditor(rem),
+    onSelectCard: (card) => openCardEditor(card),
+  });
+}
+
+function handleOpenGotTime() {
+  showDrawer();
+  openGotTimeDrawer({
+    titleEl: el.drawerTitle,
+    bodyEl: el.drawerBody,
+    onFindSlots: (params) => api.getFreeSlots(params),
+    onCopy: async (text) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        toast("Copied availability to clipboard");
+      } catch {
+        toast("Select and copy manually");
+      }
+    },
+    onBookSlot: (slot) => {
+      openEventEditor(null, {
+        initialAccount: state.defaultAccount === "personal" ? "personal" : "work",
+        initialStart: slot.start,
+        initialEnd: slot.end,
+        initialAllDay: false,
+      });
+    },
+    onClose: requestCloseDrawer,
+  });
+}
+
+let activeDateJumpPopover = null;
+function closeDateJumpPopover() {
+  if (activeDateJumpPopover) {
+    activeDateJumpPopover.remove();
+    activeDateJumpPopover = null;
+  }
+}
+
+function toggleDateJumpPopover(anchorBtn) {
+  if (activeDateJumpPopover) {
+    closeDateJumpPopover();
+    return;
+  }
+  const r = anchorBtn.getBoundingClientRect();
+  const pop = document.createElement("div");
+  pop.className = "date-jump-popover";
+  pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 220))}px`;
+  pop.style.top = `${r.bottom + 6}px`;
+  const anchorStr = `${state.anchorDate.getFullYear()}-${String(state.anchorDate.getMonth() + 1).padStart(2, "0")}-${String(state.anchorDate.getDate()).padStart(2, "0")}`;
+  pop.innerHTML = `
+    <input type="date" id="dpJumpInput" value="${esc(anchorStr)}" aria-label="Jump to date">
+    <div class="obs-action-btns">
+      <button type="button" class="btn-ghost" id="dpJumpToday">Today</button>
+      <button type="button" class="btn-primary" id="dpJumpGo">Jump</button>
+    </div>
+  `;
+  document.body.appendChild(pop);
+  activeDateJumpPopover = pop;
+  const inp = pop.querySelector("#dpJumpInput");
+  const go = () => {
+    const dt = parseDate(inp?.value || "");
+    if (dt) navigateCalendar(dt);
+    closeDateJumpPopover();
+  };
+  pop.querySelector("#dpJumpGo")?.addEventListener("click", go);
+  pop.querySelector("#dpJumpToday")?.addEventListener("click", () => {
+    navigateCalendar(startOfToday(), { scrollToNow: true });
+    closeDateJumpPopover();
+  });
+  inp?.addEventListener("change", go);
+  const onOut = (e) => {
+    if (!pop.contains(e.target) && e.target !== anchorBtn) {
+      closeDateJumpPopover();
+      window.removeEventListener("pointerdown", onOut, true);
+    }
+  };
+  window.addEventListener("pointerdown", onOut, true);
+  setTimeout(() => inp?.focus(), 0);
+}
+
+function initPaneResizers() {
+  const specs = [
+    { pane: el.leftSidebar, edge: "right-edge", cssVar: "--left-w", lsKey: "lumetto.leftW", def: 210, min: 170, max: 340, sign: 1 },
+    { pane: el.tasksRail, edge: "left-edge", cssVar: "--right-w", lsKey: "lumetto.rightW", def: 326, min: 260, max: 520, sign: -1 },
+    { pane: el.agentSidebar, edge: "left-edge", cssVar: "--agent-w", lsKey: "lumetto.agentW", def: 350, min: 280, max: 520, sign: -1 },
+  ];
+  for (const sp of specs) {
+    if (!sp.pane) continue;
+    const saved = Number(localStorage.getItem(sp.lsKey));
+    if (Number.isFinite(saved) && saved >= sp.min && saved <= sp.max) {
+      el.workspace.style.setProperty(sp.cssVar, `${saved}px`);
+    }
+    if (sp.pane.querySelector(`.pane-resizer.${sp.edge}`)) continue;
+    const handle = document.createElement("div");
+    handle.className = `pane-resizer ${sp.edge}`;
+    handle.setAttribute("role", "separator");
+    handle.setAttribute("aria-orientation", "vertical");
+    handle.setAttribute("aria-label", "Resize column");
+    handle.title = "Drag to resize · Double-click to reset";
+    sp.pane.appendChild(handle);
+
+    handle.addEventListener("dblclick", () => {
+      el.workspace.style.setProperty(sp.cssVar, `${sp.def}px`);
+      try { localStorage.removeItem(sp.lsKey); } catch { /* ignore */ }
+    });
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || window.matchMedia("(max-width: 780px)").matches) return;
+      e.preventDefault();
+      handle.setPointerCapture(e.pointerId);
+      handle.classList.add("is-resizing");
+      const startX = e.clientX;
+      const startW = sp.pane.getBoundingClientRect().width;
+      const onMove = (ev) => {
+        const next = Math.max(sp.min, Math.min(sp.max, Math.round(startW + (ev.clientX - startX) * sp.sign)));
+        el.workspace.style.setProperty(sp.cssVar, `${next}px`);
+      };
+      const onUp = (ev) => {
+        handle.classList.remove("is-resizing");
+        handle.releasePointerCapture(ev.pointerId);
+        handle.removeEventListener("pointermove", onMove);
+        handle.removeEventListener("pointerup", onUp);
+        const cur = Math.round(sp.pane.getBoundingClientRect().width);
+        try { localStorage.setItem(sp.lsKey, String(cur)); } catch { /* ignore */ }
+      };
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("pointerup", onUp);
+    });
+  }
+}
+
+function handleOpenShortcuts() {
+  openShortcutsDrawer();
 }
 
 function openShortcutsDrawer() {
@@ -2708,8 +2872,26 @@ function bindEvents() {
   document.querySelectorAll("[data-day-count]").forEach((btn) => {
     btn.addEventListener("click", () => setDayCount(btn.getAttribute("data-day-count")));
   });
-  el.customDaysSelect.addEventListener("change", () => {
-    if (el.customDaysSelect.value) setDayCount(el.customDaysSelect.value);
+  el.rangeHeading?.addEventListener("click", (e) => toggleDateJumpPopover(e.currentTarget));
+  document.getElementById("searchJumpBtn")?.addEventListener("click", () => handleOpenSearchJump());
+  document.getElementById("topbarMoreBtn")?.addEventListener("click", (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    showContextMenu(r.left, r.bottom + 6, [
+      {
+        label: "More day counts",
+        children: [2, 4, 10, 14].map((d) => ({
+          label: `${d} days`,
+          checked: state.dayCount === d,
+          onClick: () => setDayCount(d),
+        })),
+      },
+      { divider: true },
+      { label: "Out of Office", hint: "O", onClick: () => openEventEditor(null, { initialType: "outOfOffice", initialAccount: "work" }) },
+      { label: "Got Time?", hint: "G", onClick: () => handleOpenGotTime() },
+      { divider: true },
+      { label: "Manage calendars…", onClick: () => handleOpenCalendarManager() },
+      { label: "Keyboard shortcuts", hint: "?", onClick: () => openShortcutsDrawer() },
+    ]);
   });
 
   document.querySelectorAll("[data-source-toggle]").forEach((btn) => {
@@ -2855,9 +3037,6 @@ function bindEvents() {
   document.addEventListener("dragstart", () => document.body.classList.add("is-dragging"));
   document.addEventListener("dragend", () => document.body.classList.remove("is-dragging"));
   document.addEventListener("drop", () => document.body.classList.remove("is-dragging"));
-  document.getElementById("newOooBtn").addEventListener("click", () => {
-    openEventEditor(null, { initialType: "outOfOffice", initialAccount: "work" });
-  });
   document.getElementById("sidebarOooBtn")?.addEventListener("click", () => {
     openEventEditor(null, { initialType: "outOfOffice", initialAccount: "work" });
   });
@@ -3059,6 +3238,10 @@ function bindEvents() {
       return;
     }
     if (e.key === "Escape") {
+      if (activeDateJumpPopover) {
+        closeDateJumpPopover();
+        return;
+      }
       if (el.omnibar?.open || document.getElementById("confirmDialog")?.open) return;
       closeMobileDrawers();
       if (!el.drawer.hidden) requestCloseDrawer();
@@ -3069,6 +3252,12 @@ function bindEvents() {
     if (k === "n" || k === "c") {
       e.preventDefault();
       openOmnibar("event");
+    } else if (k === "f") {
+      e.preventDefault();
+      handleOpenSearchJump();
+    } else if (k === "g") {
+      e.preventDefault();
+      handleOpenGotTime();
     } else if (k === "o") {
       e.preventDefault();
       openEventEditor(null, { initialType: "outOfOffice", initialAccount: "work" });
@@ -3309,6 +3498,7 @@ document.querySelectorAll("[data-ctx-mode]").forEach((btn) => {
 applyTheme(state.themePref);
 syncContextModeButtons();
 updateFilterToggleState();
+initPaneResizers();
 bindEvents();
 (() => {
   const img = document.getElementById("brandAvatarImg");

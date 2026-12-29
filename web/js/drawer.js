@@ -1579,12 +1579,11 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
       <button type="button" role="tab" aria-selected="${activeTab === "connections"}" class="seg-btn ${activeTab === "connections" ? "active" : ""}" data-conn-tab="connections">Connections &amp; Setup</button>
     </div>
     <div class="field" style="gap:14px" data-conn-pane="connections" ${activeTab === "connections" ? "" : "hidden"}>
-    <div class="conn-section">
-      <div class="conn-head">
-        <h3>Google Calendar OAuth</h3>
-        <span class="status-tag ${g.oauthConfigured ? "live" : "warn"}">${g.oauthConfigured ? "Ready" : "Setup needed"}</span>
-      </div>
-      ${isInsecureIp ? `
+    <details class="conn-accordion" ${!g.oauthConfigured || !(work.connected && personal.connected) ? "open" : ""}>
+      <summary><h3>Google Calendar OAuth</h3>
+        <span class="status-tag ${g.oauthConfigured ? "live" : "warn"}">${g.oauthConfigured ? "Ready" : "Setup needed"}</span></summary>
+      <div class="conn-accordion-body">
+        ${isInsecureIp ? `
       <div class="notice-banner">
         <strong>Insecure HTTP IP detected</strong>
         <span>Google OAuth rejects <code>http://</code> LAN/Tailscale IP redirect URIs (<code>Error 400: invalid_request</code>). Open Lumetto at <code>https://your-lumetto-host.example</code> or set an HTTPS Redirect URI override below.</span>
@@ -1626,14 +1625,14 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
             </div>`
           : `<a class="btn-primary" href="/api/v1/auth/google/start?account=personal" style="text-decoration:none">Connect Personal</a>`}
       </div>
-    </div>
-
-    <div class="conn-section">
-      <div class="conn-head">
-        <h3>Trello API</h3>
-        <span class="status-tag ${t.configured ? "live" : "warn"}">${t.configured ? "Configured" : "Not set"}</span>
       </div>
-      <p class="conn-help">
+    </details>
+
+    <details class="conn-accordion" ${!t.configured ? "open" : ""}>
+      <summary><h3>Trello API</h3>
+        <span class="status-tag ${t.configured ? "live" : "warn"}">${t.configured ? "Configured" : "Not set"}</span></summary>
+      <div class="conn-accordion-body">
+        <p class="conn-help">
         Generate an API key &amp; <code>ATTA…</code> token at <a href="https://trello.com/power-ups/admin" target="_blank" rel="noreferrer">trello.com/power-ups/admin</a>.
       </p>
       <form id="trelloCredsForm" class="field" style="gap:9px">
@@ -1647,14 +1646,14 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
         </div>
         <div><button type="submit" class="btn-primary">Save Trello keys</button></div>
       </form>
-    </div>
-
-    <div class="conn-section">
-      <div class="conn-head">
-        <h3>Apple Calendar &amp; Reminders</h3>
-        <span class="status-tag ${status.skykeep?.connected ? "live" : status.skykeep?.configured ? "warn" : "live"}">${status.skykeep?.connected ? "SkyKeep live" : status.skykeep?.configured ? esc(status.skykeep?.status || "Offline") : "Native on Apple"}</span>
       </div>
-      <p class="conn-help">Native macOS and iOS apps sync Apple Calendar &amp; Reminders directly via EventKit. For self-hosted Linux Web UI use, you can optionally point to a SkyKeep CLI binary or <code>bin/skykeep-docker</code> wrapper.</p>
+    </details>
+
+    <details class="conn-accordion" ${!status.skykeep?.configured ? "open" : ""}>
+      <summary><h3>Apple Calendar &amp; Reminders</h3>
+        <span class="status-tag ${status.skykeep?.connected ? "live" : status.skykeep?.configured ? "warn" : "live"}">${status.skykeep?.connected ? "SkyKeep live" : status.skykeep?.configured ? esc(status.skykeep?.status || "Offline") : "Native on Apple"}</span></summary>
+      <div class="conn-accordion-body">
+        <p class="conn-help">Native macOS and iOS apps sync Apple Calendar &amp; Reminders directly via EventKit. For self-hosted Linux Web UI use, you can optionally point to a SkyKeep CLI binary or <code>bin/skykeep-docker</code> wrapper.</p>
       ${status.skykeep?.configured && status.skykeep?.detail ? `<p class="conn-help">${esc(status.skykeep.detail)}</p>` : ""}
       <form id="skykeepCredsForm" class="field" style="gap:9px">
         <div class="field">
@@ -1666,23 +1665,23 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
           ${status.skykeep?.configured ? `<button type="button" class="btn-ghost" id="skClearBtn">Disable</button>` : ""}
         </div>
       </form>
-    </div>
-
-    <div class="conn-section">
-      <div class="conn-head">
-        <h3>Markdown / Obsidian Vault</h3>
-        <span class="status-tag ${status.obsidian?.connected ? "live" : "warn"}">${status.obsidian?.connected ? "Connected" : "Missing"}</span>
       </div>
-      <p class="conn-help">${esc(status.obsidian?.detail || "Direct local Markdown indexing.")} Hidden dot-folders plus <code>private</code>, <code>backups</code>, and <code>templates</code> are excluded automatically.</p>
+    </details>
+
+    <details class="conn-accordion" ${!status.obsidian?.connected ? "open" : ""}>
+      <summary><h3>Markdown / Obsidian Vault</h3>
+        <span class="status-tag ${status.obsidian?.connected ? "live" : "warn"}">${status.obsidian?.connected ? "Connected" : "Missing"}</span></summary>
+      <div class="conn-accordion-body">
+        <p class="conn-help">${esc(status.obsidian?.detail || "Direct local Markdown indexing.")} Hidden dot-folders plus <code>private</code>, <code>backups</code>, and <code>templates</code> are excluded automatically.</p>
       <div class="code-box"><span>${esc(status.obsidian?.vaultPath || "(not set — configure LUMETTO_VAULT_PATH)")}</span></div>
-    </div>
-
-    <div class="conn-section">
-      <div class="conn-head">
-        <h3>AI Assistant (BYOK)</h3>
-        <span class="status-tag ${status.ai?.configured ? "live" : "warn"}">${status.ai?.configured ? "Configured" : "Setup needed"}</span>
       </div>
-      <p class="conn-help">Bring your own key for OpenAI, Anthropic, local Ollama, or any custom OpenAI-compatible endpoint.</p>
+    </details>
+
+    <details class="conn-accordion" ${!status.ai?.configured ? "open" : ""}>
+      <summary><h3>AI Assistant (BYOK)</h3>
+        <span class="status-tag ${status.ai?.configured ? "live" : "warn"}">${status.ai?.configured ? "Configured" : "Setup needed"}</span></summary>
+      <div class="conn-accordion-body">
+        <p class="conn-help">Bring your own key for OpenAI, Anthropic, local Ollama, or any custom OpenAI-compatible endpoint.</p>
       <form id="aiCredsForm" class="field" style="gap:9px">
         <div class="field">
           <label for="aiProvider">Provider</label>
@@ -1710,14 +1709,14 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
         </datalist>
         <div><button type="submit" class="btn-primary">Save AI settings</button></div>
       </form>
-    </div>
-
-    <div class="conn-section">
-      <div class="conn-head">
-        <h3>Overnight Meeting Auto-Prep</h3>
-        <span class="status-tag ${autoPrepConfig?.running || autoPrepConfig?.enabled ? "live" : ""}">${autoPrepConfig?.running ? "Running…" : autoPrepConfig?.enabled ? "Scheduled" : "Off"}</span>
       </div>
-      <p class="conn-help">Pre-authorized background job: automatically drafts and pins Obsidian prep notes in <code>Meeting Notes/</code> for next-day Work meetings (no per-note approval, never overwrites existing notes, skips OOO/all-day/declined/mirror blocks).</p>
+    </details>
+
+    <details class="conn-accordion" ${false ? "open" : ""}>
+      <summary><h3>Overnight Meeting Auto-Prep</h3>
+        <span class="status-tag ${autoPrepConfig?.running || autoPrepConfig?.enabled ? "live" : ""}">${autoPrepConfig?.running ? "Running…" : autoPrepConfig?.enabled ? "Scheduled" : "Off"}</span></summary>
+      <div class="conn-accordion-body">
+        <p class="conn-help">Pre-authorized background job: automatically drafts and pins Obsidian prep notes in <code>Meeting Notes/</code> for next-day Work meetings (no per-note approval, never overwrites existing notes, skips OOO/all-day/declined/mirror blocks).</p>
       <form id="autoPrepForm" class="field" style="gap:9px">
         <div class="field-row">
           <div class="field">
@@ -1752,14 +1751,14 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
           <button type="button" class="btn-primary" id="autoPrepRunBtn">Run now</button>
         </div>
       </form>
-    </div>
-
-    <div class="conn-section">
-      <div class="conn-head">
-        <h3>Native App API Tokens</h3>
-        <span class="status-tag tnum ${tokens.length ? "live" : ""}">${tokens.length} active</span>
       </div>
-      <p class="conn-help">Long-lived Bearer tokens for native apps, widgets, and Shortcuts. Tokens are hashed server-side and shown once.</p>
+    </details>
+
+    <details class="conn-accordion" ${Boolean(newlyCreatedToken?.token) ? "open" : ""}>
+      <summary><h3>Native App API Tokens</h3>
+        <span class="status-tag tnum ${tokens.length ? "live" : ""}">${tokens.length} active</span></summary>
+      <div class="conn-accordion-body">
+        <p class="conn-help">Long-lived Bearer tokens for native apps, widgets, and Shortcuts. Tokens are hashed server-side and shown once.</p>
       ${newlyCreatedToken?.token ? `
       <div class="notice-banner">
         <strong>Copy token now (${esc(newlyCreatedToken.name)})</strong>
@@ -1782,14 +1781,14 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
           <button type="button" class="pane-action" data-revoke-tok="${esc(tok.id)}">Revoke</button>
         </div>`).join("") : `<span class="hint">No API tokens created yet.</span>`}
       </div>
-    </div>
-
-    <div class="conn-section">
-      <div class="conn-head">
-        <h3>Privacy Shield (Busy Mirroring)</h3>
-        <span class="status-tag ${mirrorConfig?.enabled ? "live" : ""}">${mirrorConfig?.enabled ? "Auto" : "Manual"}</span>
       </div>
-      <p class="conn-help">Mirrors opaque <code>${esc(mirrorConfig?.label || "Busy")}</code> blocks between calendars without leaking titles, locations, or notes. Personal → Work mirrors Mon–Fri 9am–4pm only.</p>
+    </details>
+
+    <details class="conn-accordion" ${false ? "open" : ""}>
+      <summary><h3>Privacy Shield (Busy Mirroring)</h3>
+        <span class="status-tag ${mirrorConfig?.enabled ? "live" : ""}">${mirrorConfig?.enabled ? "Auto" : "Manual"}</span></summary>
+      <div class="conn-accordion-body">
+        <p class="conn-help">Mirrors opaque <code>${esc(mirrorConfig?.label || "Busy")}</code> blocks between calendars without leaking titles, locations, or notes. Personal → Work mirrors Mon–Fri 9am–4pm only.</p>
       <form id="mirrorForm" class="field" style="gap:9px">
         <div class="field-row">
           <div class="field">
@@ -1825,7 +1824,8 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
           <button type="button" class="btn-primary" id="mirrorSyncBtn">Sync now</button>
         </div>
       </form>
-    </div>
+      </div>
+    </details>
 
     </div>
     <div class="field" style="gap:14px" data-conn-pane="display" ${activeTab === "display" ? "" : "hidden"}>
@@ -2420,6 +2420,250 @@ function mountOrganizePlanner(container, {
   });
 
   runPlan({ useCurrentDate: false });
+}
+
+export function openSearchJumpDrawer({
+  titleEl,
+  bodyEl,
+  events = [],
+  reminders = [],
+  cards = [],
+  anchorDateStr = "",
+  onJumpDate,
+  onSelectEvent,
+  onSelectReminder,
+  onSelectCard,
+}) {
+  titleEl.textContent = "Search & Jump to Date";
+  bodyEl.innerHTML = `
+    <div class="field" style="gap:14px">
+      <div class="field">
+        <label for="sjQuery">Search events &amp; tasks</label>
+        <input id="sjQuery" type="search" placeholder="Search titles, locations, lists, or boards…" autofocus>
+      </div>
+      <form id="sjDateForm" class="field">
+        <label for="sjDate">Jump to date</label>
+        <div class="field-due-row">
+          <input id="sjDate" type="date" value="${esc(anchorDateStr)}">
+          <button type="submit" class="btn-primary">Jump</button>
+          <button type="button" class="btn-ghost" id="sjTodayBtn">Today</button>
+        </div>
+      </form>
+      <div class="search-result-list" id="sjResults" aria-live="polite"></div>
+    </div>
+  `;
+
+  const qInput = bodyEl.querySelector("#sjQuery");
+  const resultsEl = bodyEl.querySelector("#sjResults");
+
+  const renderResults = () => {
+    const q = (qInput?.value || "").trim().toLowerCase();
+    const hits = [];
+    for (const ev of events || []) {
+      const hay = `${ev.summary || ""} ${ev.location || ""} ${ev.calendarName || ""} ${ev.account || ""}`.toLowerCase();
+      if (q && !hay.includes(q)) continue;
+      const dStr = String(ev.start || "").slice(0, 10);
+      hits.push({
+        kind: "event",
+        sortKey: String(ev.start || ""),
+        title: ev.summary || "Untitled",
+        meta: `${dStr}${ev.allDay ? " · All day" : ""}${ev.location ? ` · ${ev.location}` : ""}`,
+        pill: ev.account === "work" ? "Work" : ev.account === "icloud" ? "iCloud" : "Personal",
+        pillCls: ev.account === "work" ? "work" : ev.account === "icloud" ? "rem" : "personal",
+        item: ev,
+      });
+    }
+    for (const r of reminders || []) {
+      const hay = `${r.title || ""} ${r.listTitle || ""} ${r.notes || ""}`.toLowerCase();
+      if (q && !hay.includes(q)) continue;
+      hits.push({
+        kind: "reminder",
+        sortKey: String(r.due || "9999"),
+        title: r.title || "Untitled reminder",
+        meta: `${r.due ? String(r.due).slice(0, 10) : "Undated"} · ${r.listTitle || "Reminders"}`,
+        pill: "Rem",
+        pillCls: "rem",
+        item: r,
+      });
+    }
+    for (const c of cards || []) {
+      const hay = `${c.name || ""} ${c.boardName || ""} ${c.listName || ""} ${c.desc || ""}`.toLowerCase();
+      if (q && !hay.includes(q)) continue;
+      hits.push({
+        kind: "card",
+        sortKey: String(c.due || "9999"),
+        title: c.name || "Untitled card",
+        meta: `${c.due ? String(c.due).slice(0, 10) : "Undated"} · ${c.boardName || "Trello"}`,
+        pill: "Trello",
+        pillCls: "trello",
+        item: c,
+      });
+    }
+    hits.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+    const shown = hits.slice(0, 40);
+    if (!shown.length) {
+      resultsEl.innerHTML = `<div class="empty-state"><strong>No matches</strong><span>No loaded events or tasks match "${esc(q)}".</span></div>`;
+      return;
+    }
+    resultsEl.innerHTML = shown.map((h, i) => `
+      <button type="button" class="search-result-row" data-sj-idx="${i}">
+        <span class="search-result-title">${esc(h.title)}</span>
+        <span class="search-result-meta">
+          <span class="kind-pill ${h.pillCls}">${esc(h.pill)}</span>
+          <span class="tnum">${esc(h.meta)}</span>
+        </span>
+      </button>
+    `).join("");
+    resultsEl.querySelectorAll("[data-sj-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const hit = shown[Number(btn.getAttribute("data-sj-idx"))];
+        if (!hit) return;
+        if (hit.kind === "event") onSelectEvent?.(hit.item);
+        else if (hit.kind === "reminder") onSelectReminder?.(hit.item);
+        else onSelectCard?.(hit.item);
+      });
+    });
+  };
+
+  qInput?.addEventListener("input", renderResults);
+  bodyEl.querySelector("#sjDateForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const val = bodyEl.querySelector("#sjDate")?.value;
+    if (val) onJumpDate?.(val);
+  });
+  bodyEl.querySelector("#sjTodayBtn")?.addEventListener("click", () => onJumpDate?.("today"));
+  renderResults();
+  setTimeout(() => qInput?.focus(), 20);
+}
+
+export function openGotTimeDrawer({
+  titleEl,
+  bodyEl,
+  onFindSlots,
+  onCopy,
+  onBookSlot,
+  onClose,
+}) {
+  titleEl.textContent = "Got Time?";
+  bodyEl.innerHTML = `
+    <div class="field" style="gap:12px">
+      <div class="field-row">
+        <div class="field">
+          <label for="gtDuration">Duration</label>
+          <select id="gtDuration">
+            ${[15, 30, 45, 60, 90, 120].map((m) => `<option value="${m}" ${m === 60 ? "selected" : ""}>${m} min</option>`).join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label for="gtDays">Look ahead</label>
+          <select id="gtDays">
+            ${[3, 5, 7, 14].map((d) => `<option value="${d}" ${d === 5 ? "selected" : ""}>${d} days</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="gtWorkStart">From</label>
+          <select id="gtWorkStart">
+            ${Array.from({ length: 15 }, (_, i) => i + 6).map((h) => `<option value="${h}" ${h === 9 ? "selected" : ""}>${formatHourOption(h)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label for="gtWorkEnd">To</label>
+          <select id="gtWorkEnd">
+            ${Array.from({ length: 15 }, (_, i) => i + 10).map((h) => `<option value="${h}" ${h === 16 ? "selected" : ""}>${formatHourOption(h)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label for="gtBuffer">Buffer</label>
+          <select id="gtBuffer">
+            ${[0, 10, 15, 30].map((b) => `<option value="${b}" ${b === 15 ? "selected" : ""}>${b}m</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      <div class="obs-action-btns">
+        <button type="button" class="btn-primary" id="gtRefreshBtn">Find open times</button>
+        <button type="button" class="btn-ghost" id="gtCopyAllBtn" disabled>Copy all times</button>
+      </div>
+      <div id="gtResults" aria-live="polite"><span class="hint">Loading open slots…</span></div>
+      <div class="drawer-actions">
+        <div></div>
+        <button type="button" class="btn-ghost" id="gtCloseBtn">Done</button>
+      </div>
+    </div>
+  `;
+
+  const resultsEl = bodyEl.querySelector("#gtResults");
+  const copyAllBtn = bodyEl.querySelector("#gtCopyAllBtn");
+  let lastSlots = [];
+
+  const loadSlots = async () => {
+    const duration = Number(bodyEl.querySelector("#gtDuration").value) || 60;
+    const days = Number(bodyEl.querySelector("#gtDays").value) || 5;
+    const workStart = Number(bodyEl.querySelector("#gtWorkStart").value) || 9;
+    const workEnd = Math.max(workStart + 1, Number(bodyEl.querySelector("#gtWorkEnd").value) || 16);
+    const buffer = Number(bodyEl.querySelector("#gtBuffer").value) || 0;
+    resultsEl.innerHTML = `<span class="hint">Checking your calendar…</span>`;
+    copyAllBtn.disabled = true;
+    try {
+      const res = await onFindSlots({ days, duration, workStart, workEnd, buffer });
+      const slots = Array.isArray(res?.slots) ? res.slots : [];
+      lastSlots = slots;
+      if (!slots.length) {
+        resultsEl.innerHTML = `<div class="empty-state"><strong>No open slots</strong><span>Try a shorter duration, smaller buffer, or more days.</span></div>`;
+        return;
+      }
+      copyAllBtn.disabled = false;
+      const byDay = new Map();
+      for (const s of slots) {
+        const dKey = String(s.start || "").slice(0, 10) || "Available";
+        if (!byDay.has(dKey)) byDay.set(dKey, []);
+        byDay.get(dKey).push(s);
+      }
+      resultsEl.innerHTML = Array.from(byDay.entries()).map(([day, items]) => {
+        const dt = new Date(`${day}T12:00:00`);
+        const dayTitle = Number.isNaN(dt.getTime()) ? day : dt.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+        const rows = items.map((s) => {
+          const idx = slots.indexOf(s);
+          return `
+            <div class="slot-row">
+              <span class="tnum">${esc(s.label || `${s.start}–${s.end}`)}</span>
+              <div class="obs-action-btns">
+                <button type="button" class="pane-action" data-gt-copy="${idx}">Copy</button>
+                <button type="button" class="pane-action" data-gt-book="${idx}">Book</button>
+              </div>
+            </div>`;
+        }).join("");
+        return `<div class="gt-day-group"><div class="gt-day-title">${esc(dayTitle)}</div>${rows}</div>`;
+      }).join("");
+      resultsEl.querySelectorAll("[data-gt-copy]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const slot = lastSlots[Number(btn.getAttribute("data-gt-copy"))];
+          if (slot) onCopy?.(slot.label || `${slot.start} – ${slot.end}`);
+        });
+      });
+      resultsEl.querySelectorAll("[data-gt-book]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const slot = lastSlots[Number(btn.getAttribute("data-gt-book"))];
+          if (slot) onBookSlot?.(slot);
+        });
+      });
+    } catch (err) {
+      resultsEl.innerHTML = `<div class="notice-banner error"><span>${esc(err.message || "Could not fetch free slots.")}</span></div>`;
+    }
+  };
+
+  bodyEl.querySelector("#gtRefreshBtn")?.addEventListener("click", loadSlots);
+  bodyEl.querySelector("#gtCloseBtn")?.addEventListener("click", () => onClose?.());
+  copyAllBtn?.addEventListener("click", () => {
+    if (!lastSlots.length) return;
+    const text = lastSlots.slice(0, 12).map((s) => `- ${s.label || `${s.start} – ${s.end}`}`).join("\n");
+    onCopy?.(text);
+  });
+  ["#gtDuration", "#gtDays", "#gtWorkStart", "#gtWorkEnd", "#gtBuffer"].forEach((sel) => {
+    bodyEl.querySelector(sel)?.addEventListener("change", loadSlots);
+  });
+  loadSlots();
 }
 
 export function openOrganizeDayDrawer({
