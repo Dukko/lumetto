@@ -4,6 +4,11 @@ All notable changes to Lumetto are documented in this file.
 
 Pre-launch TestFlight builds stay on marketing version `1.0` (`1.0.0`) with an explicit, incrementing build number tracked in `VERSION` (tagged `v1.0-b<build>`). Post-launch releases follow Semantic Versioning (`1.0.x`, `1.1.0`, … tagged `vX.Y.Z`).
 
+## [1.0 (14)] - 2026-12-28 (`v1.0-b14`)
+
+### Added
+- feat(ux): add Lamp Focus 3-hour spotlight, task completion brass spark, and all-clear lamp across macOS, iOS, and Web
+
 ## [1.0 (13)] - 2026-12-28 (`v1.0-b13`)
 
 ### Added
