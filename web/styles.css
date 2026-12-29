@@ -2441,6 +2441,8 @@ body.is-dragging .allday-span-bar { pointer-events: none; }
 }
 .field textarea { resize: vertical; min-height: 72px; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.field-due-row { display: flex; align-items: center; gap: 6px; }
+.field-due-row input { flex: 1; min-width: 0; }
 .checkbox-line {
   display: flex;
   align-items: center;
@@ -2583,7 +2585,60 @@ dialog.omnibar::backdrop { background: var(--scrim-bg); backdrop-filter: blur(3p
   justify-content: space-between;
 }
 .omnibar-actions { display: flex; gap: 8px; }
+.omnibar-err {
+  margin: 0 16px 12px;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--danger-border);
+  background: var(--notice-err-bg);
+  color: var(--danger-text);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
 .hint { font-size: 12px; color: var(--text-muted); }
+
+/* Confirm dialog */
+dialog.confirm-dialog {
+  margin: auto;
+  width: min(400px, 92vw);
+  background: var(--bg-rail);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-dialog);
+  padding: 0;
+}
+dialog.confirm-dialog::backdrop { background: var(--scrim-bg); backdrop-filter: blur(2px); }
+.confirm-dialog-form {
+  padding: 18px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.confirm-dialog-form h2 { font-size: 15px; font-weight: 600; color: var(--text-primary); margin: 0; }
+.confirm-dialog-form p { font-size: 13px; line-height: 1.45; color: var(--text-secondary); margin: 0; }
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* Error recovery card */
+.error-state-card {
+  margin: 20px;
+  padding: 18px 20px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--danger-border);
+  background: var(--notice-err-bg);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.error-state-card strong { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.error-state-card p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-secondary); }
+.error-state-actions { display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
 
 /* Toasts */
 .toast-stack {

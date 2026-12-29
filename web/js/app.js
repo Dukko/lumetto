@@ -14,6 +14,7 @@ import {
 } from "./calendar.js";
 import { closeContextMenu, showContextMenu } from "./context-menu.js";
 import {
+  confirmDialog,
   openCardDrawer,
   openConnectionsDrawer,
   openEmailTaskDrawer,
@@ -217,16 +218,49 @@ function closeMobileDrawers({ keepScrim = false } = {}) {
 
 function showDrawer() {
   closeMobileDrawers({ keepScrim: true });
+  el.drawerBody._lumettoDirtyCheck = null;
   el.scrim.hidden = false;
   el.drawer.hidden = false;
   el.shell.classList.add("drawer-open");
 }
 
 function closeDrawer() {
+  el.drawerBody._lumettoDirtyCheck = null;
   closeMobileDrawers({ keepScrim: true });
   el.scrim.hidden = true;
   el.drawer.hidden = true;
   el.shell.classList.remove("drawer-open");
+}
+
+async function requestCloseDrawer(opts) {
+  if (opts && opts.force) {
+    closeDrawer();
+    return true;
+  }
+  if (!el.drawer.hidden && typeof el.drawerBody._lumettoDirtyCheck === "function" && el.drawerBody._lumettoDirtyCheck()) {
+    const discard = await confirmDialog({
+      title: "Discard unsaved changes?",
+      message: "You have unsaved edits in this panel. Discard them and close?",
+      confirmLabel: "Discard",
+      cancelLabel: "Keep editing",
+      danger: true,
+    });
+    if (!discard) return false;
+  }
+  closeDrawer();
+  return true;
+}
+
+function setOmnibarError(msg) {
+  const errEl = document.getElementById("omnibarErr");
+  if (!errEl) return;
+  if (!msg) {
+    errEl.hidden = true;
+    errEl.textContent = "";
+  } else {
+    errEl.textContent = msg;
+    errEl.hidden = false;
+  }
 }
 
 function saveLocalPrefsState() {
@@ -1497,7 +1531,19 @@ function handleContextMenuEvent(e, ev) {
   }
   if (!primary.readOnly) {
     items.push({ divider: true });
-    items.push({ label: "Delete", danger: true, onClick: () => handleDeleteEvent(primary) });
+    items.push({
+      label: "Delete",
+      danger: true,
+      onClick: async () => {
+        const ok = await confirmDialog({
+          title: "Delete event?",
+          message: `Permanently delete "${primary.summary || "this event"}"?`,
+          confirmLabel: "Delete event",
+          danger: true,
+        });
+        if (ok) handleDeleteEvent(primary);
+      },
+    });
   }
 
   showContextMenu(e.clientX, e.clientY, items);
@@ -1560,10 +1606,14 @@ function handleContextMenuReminder(e, rem) {
   items.push({
     label: "Delete reminder",
     danger: true,
-    onClick: () => {
-      if (window.confirm(`Delete "${rem.title || "this reminder"}"?`)) {
-        handleDeleteReminder(rem);
-      }
+    onClick: async () => {
+      const ok = await confirmDialog({
+        title: "Delete reminder?",
+        message: `Permanently delete "${rem.title || "this reminder"}"?`,
+        confirmLabel: "Delete reminder",
+        danger: true,
+      });
+      if (ok) handleDeleteReminder(rem);
     },
   });
   showContextMenu(e.clientX, e.clientY, items);
@@ -1673,7 +1723,7 @@ function openEventEditor(ev = null, opts = {}) {
       });
     },
     onObsidianError: (msg) => toast(msg, { type: "error" }),
-    onClose: closeDrawer,
+    onClose: requestCloseDrawer,
     onRsvp: handleRsvpEvent,
     onSave: async (payload, orig) => {
       try {
@@ -1716,7 +1766,7 @@ function openReminderEditor(rem) {
     onToggle: handleToggleReminder,
     onPlanChunks: (payload) => api.planTimeblocks(payload),
     onBookBatch: handleBookBatchChunks,
-    onClose: closeDrawer,
+    onClose: requestCloseDrawer,
   });
 }
 
@@ -1800,13 +1850,14 @@ function openCardEditor(card = null) {
         toast(err.message, { type: "error" });
       }
     },
-    onClose: closeDrawer,
+    onClose: requestCloseDrawer,
     onToggleCheckItem: async (cardId, ciId, complete) => {
       try {
         await api.setCheckItem(cardId, ciId, complete);
         await loadData();
       } catch (err) {
         toast(err.message, { type: "error" });
+        throw err;
       }
     },
     onSave: async (payload, orig) => {
@@ -2330,11 +2381,12 @@ function openShortcutsDrawer() {
       `).join("")}
     </div>
   `;
-  el.drawer.hidden = false;
+  showDrawer();
 }
 
 function openOmnibar(defaultType = "quick") {
   state.captureType = defaultType;
+  setOmnibarError("");
   el.omnibar.querySelectorAll("[data-cap-type]").forEach((b) => {
     b.classList.toggle("active", b.getAttribute("data-cap-type") === defaultType);
   });
@@ -2476,7 +2528,47 @@ async function loadData(forceRefresh = false) {
       renderAll();
     }
   } catch (err) {
-    if (seq === overviewFetchSeq) toast(err.message, { type: "error" });
+    if (seq === overviewFetchSeq) {
+      if (!state.data) {
+        const isAuth = err?.status === 401;
+        const msg = isAuth
+          ? "Your session expired. Reload to sign in again."
+          : (err?.message || "Could not load your schedule and tasks.");
+        if (el.calendarMount) {
+          el.calendarMount.innerHTML = `
+            <div class="error-state-card" role="alert">
+              <strong>Couldn't load your calendar</strong>
+              <p>${esc(msg)}</p>
+              <div class="error-state-actions">
+                ${isAuth
+                  ? `<button type="button" class="btn-primary" data-init-reload>Reload to sign in</button>`
+                  : `<button type="button" class="btn-primary" data-init-retry>Retry</button>`}
+              </div>
+            </div>
+          `;
+          el.calendarMount.querySelector("[data-init-retry]")?.addEventListener("click", () => loadData(true));
+          el.calendarMount.querySelector("[data-init-reload]")?.addEventListener("click", () => window.location.reload());
+        }
+        if (el.railBody) {
+          el.railBody.innerHTML = `
+            <div class="error-state-card" role="alert" style="margin:10px">
+              <strong>Tasks unavailable</strong>
+              <p>${esc(msg)}</p>
+              <div class="error-state-actions">
+                ${isAuth
+                  ? `<button type="button" class="btn-primary" data-init-reload>Reload</button>`
+                  : `<button type="button" class="btn-primary" data-init-retry>Retry</button>`}
+              </div>
+            </div>
+          `;
+          el.railBody.querySelector("[data-init-retry]")?.addEventListener("click", () => loadData(true));
+          el.railBody.querySelector("[data-init-reload]")?.addEventListener("click", () => window.location.reload());
+        }
+        if (el.capacityPill) el.capacityPill.textContent = "Offline";
+      } else {
+        toast(err.message, { type: "error" });
+      }
+    }
   } finally {
     if (seq === overviewFetchSeq) setCalendarLoading(false);
   }
@@ -2633,7 +2725,7 @@ function bindEvents() {
   });
   document.getElementById("railCalBtn")?.addEventListener("click", () => {
     if (!el.drawer.hidden) {
-      closeDrawer();
+      requestCloseDrawer();
       return;
     }
     state.leftOpen = !state.leftOpen;
@@ -2694,16 +2786,30 @@ function bindEvents() {
   });
   document.getElementById("openConnectionsBtn").addEventListener("click", () => handleOpenConnections());
   document.getElementById("sidebarSyncBtn")?.addEventListener("click", () => handleOpenConnections());
-  document.getElementById("drawerCloseBtn").addEventListener("click", closeDrawer);
+  document.getElementById("drawerCloseBtn").addEventListener("click", () => requestCloseDrawer());
   el.scrim.addEventListener("click", () => {
     closeMobileDrawers();
-    closeDrawer();
+    requestCloseDrawer();
   });
   document.getElementById("quickAddBtn").addEventListener("click", () => openOmnibar("quick"));
 
   el.omnibar.querySelectorAll("[data-cap-type]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.captureType = btn.getAttribute("data-cap-type");
+    btn.addEventListener("click", async () => {
+      const next = btn.getAttribute("data-cap-type");
+      if (next === state.captureType) return;
+      const curTitle = el.omnibarFields.querySelector("#obTitle")?.value.trim() || "";
+      if (curTitle && !(state.captureType === "ooo" && curTitle === "Out of Office")) {
+        const discard = await confirmDialog({
+          title: "Switch capture type?",
+          message: "Switching tabs will clear what you've typed.",
+          confirmLabel: "Switch",
+          cancelLabel: "Keep editing",
+          danger: true,
+        });
+        if (!discard) return;
+      }
+      state.captureType = next;
+      setOmnibarError("");
       el.omnibar.querySelectorAll("[data-cap-type]").forEach((b) => b.classList.toggle("active", b === btn));
       renderOmnibarFields(el.omnibarFields, state.captureType, {
         reminderLists: state.data?.reminders?.lists || [],
@@ -2713,13 +2819,22 @@ function bindEvents() {
         defaultReminderList: state.defaultReminderList,
       });
       wireQuickCapturePreview();
+      setTimeout(() => el.omnibar.querySelector("#obTitle")?.focus(), 10);
     });
   });
-  document.getElementById("omnibarCancelBtn").addEventListener("click", () => el.omnibar.close());
+  document.getElementById("omnibarCancelBtn").addEventListener("click", () => {
+    setOmnibarError("");
+    el.omnibar.close();
+  });
+  el.omnibarForm.addEventListener("input", () => setOmnibarError(""));
   el.omnibarForm.addEventListener("submit", async (e) => {
     e.preventDefault();
+    setOmnibarError("");
     const title = el.omnibarFields.querySelector("#obTitle")?.value.trim();
-    if (!title) return;
+    if (!title) {
+      setOmnibarError("Enter a title to save.");
+      return;
+    }
     const submitBtn = el.omnibarForm.querySelector('button[type="submit"]');
     if (submitBtn?.disabled) return;
     if (submitBtn) submitBtn.disabled = true;
@@ -2728,12 +2843,18 @@ function bindEvents() {
         const res = await api.runCapture(title, state.defaultAccount);
         toast(`Captured: ${res.parsed?.title || title} (${res.parsed?.summary || res.parsed?.kind})`);
       } else if (state.captureType === "ooo") {
+        const sVal = el.omnibarFields.querySelector("#obStart").value;
+        const eVal = el.omnibarFields.querySelector("#obEnd").value;
+        if (!sVal || !eVal || eVal < sVal) {
+          setOmnibarError("End date must be on or after start date.");
+          return;
+        }
         await api.createEvent(
           {
             account: "work",
             summary: title,
-            start: el.omnibarFields.querySelector("#obStart").value,
-            end: el.omnibarFields.querySelector("#obEnd").value,
+            start: sVal,
+            end: eVal,
             allDay: true,
             eventType: "outOfOffice",
             outOfOfficeProperties: {
@@ -2754,23 +2875,36 @@ function bindEvents() {
         );
         toast("Reminder saved");
       } else if (state.captureType === "card") {
+        const listId = el.omnibarFields.querySelector("#obList")?.value;
+        if (!listId) {
+          setOmnibarError("Select a Trello list (connect Trello in Settings if none appear).");
+          return;
+        }
         const dueRaw = el.omnibarFields.querySelector("#obDue")?.value;
         await api.createCard(
           {
             name: title,
-            listId: el.omnibarFields.querySelector("#obList")?.value,
+            listId,
             due: dueRaw ? new Date(dueRaw).toISOString() : null,
           }
         );
         toast("Trello card created");
       } else {
+        const sVal = el.omnibarFields.querySelector("#obStart").value;
+        const eVal = el.omnibarFields.querySelector("#obEnd").value;
+        const sMs = new Date(sVal).getTime();
+        const eMs = new Date(eVal).getTime();
+        if (Number.isNaN(sMs) || Number.isNaN(eMs) || eMs <= sMs) {
+          setOmnibarError("End time must be after start time.");
+          return;
+        }
         await api.createEvent(
           {
             account: el.omnibarFields.querySelector("#obAcct").value,
             summary: title,
             location: el.omnibarFields.querySelector("#obLoc").value.trim(),
-            start: new Date(el.omnibarFields.querySelector("#obStart").value).toISOString(),
-            end: new Date(el.omnibarFields.querySelector("#obEnd").value).toISOString(),
+            start: new Date(sVal).toISOString(),
+            end: new Date(eVal).toISOString(),
             eventType: "default",
           }
         );
@@ -2779,7 +2913,7 @@ function bindEvents() {
       el.omnibar.close();
       await loadData();
     } catch (err) {
-      toast(err.message, { type: "error" });
+      setOmnibarError(err.message || "Could not save item. Please try again.");
     } finally {
       if (submitBtn) submitBtn.disabled = false;
     }
@@ -2790,12 +2924,13 @@ function bindEvents() {
     const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(e.target?.isContentEditable);
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      openOmnibar(state.captureType);
+      openOmnibar("quick");
       return;
     }
     if (e.key === "Escape") {
+      if (el.omnibar?.open || document.getElementById("confirmDialog")?.open) return;
       closeMobileDrawers();
-      if (!el.drawer.hidden) closeDrawer();
+      if (!el.drawer.hidden) requestCloseDrawer();
       return;
     }
     if (typing || e.metaKey || e.ctrlKey || e.altKey || el.omnibar?.open) return;
@@ -2867,6 +3002,9 @@ const agentController = el.agentSidebar
         await loadData(true);
       },
       onClose: () => toggleAgentSidebar(false),
+      onChatCleared: (undo) => {
+        toast("Started a new chat", { undoLabel: "Undo", onUndo: undo });
+      },
       getContext: () => ({
         visibleStart: state.anchorDate.toISOString().slice(0, 10),
         visibleEnd: addDays(state.anchorDate, state.dayCount).toISOString().slice(0, 10),

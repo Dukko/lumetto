@@ -2,6 +2,58 @@ import { esc, extractMeetingUrl, safeHref } from "./calendar.js";
 import { getIconEntry, normalizeIconKey, resolveIconSymbol, searchIconGroups } from "./icons.js";
 import { mountObsidianSection } from "./obsidian.js";
 
+export function confirmDialog({
+  title = "Confirm action",
+  message = "Are you sure?",
+  confirmLabel = "Confirm",
+  cancelLabel = "Cancel",
+  danger = true,
+} = {}) {
+  const dlg = document.getElementById("confirmDialog");
+  if (!dlg || typeof dlg.showModal !== "function") {
+    return Promise.resolve(window.confirm(message));
+  }
+  const titleEl = dlg.querySelector("#confirmDialogTitle");
+  const msgEl = dlg.querySelector("#confirmDialogMsg");
+  const okBtn = dlg.querySelector("#confirmOkBtn");
+  const cancelBtn = dlg.querySelector("#confirmCancelBtn");
+  if (titleEl) titleEl.textContent = title;
+  if (msgEl) msgEl.textContent = message;
+  if (okBtn) {
+    okBtn.textContent = confirmLabel;
+    okBtn.className = danger ? "btn-danger" : "btn-primary";
+  }
+  if (cancelBtn) cancelBtn.textContent = cancelLabel;
+
+  return new Promise((resolve) => {
+    const finish = () => {
+      dlg.removeEventListener("close", onClose);
+      dlg.removeEventListener("click", onBackdrop);
+      resolve(dlg.returnValue === "confirm");
+    };
+    const onClose = () => finish();
+    const onBackdrop = (e) => {
+      if (e.target === dlg) {
+        dlg.close("cancel");
+      }
+    };
+    dlg.returnValue = "cancel";
+    dlg.addEventListener("close", onClose);
+    dlg.addEventListener("click", onBackdrop);
+    dlg.showModal();
+    setTimeout(() => cancelBtn?.focus(), 0);
+  });
+}
+
+function captureFormSnapshot(root) {
+  if (!root) return "";
+  const controls = Array.from(root.querySelectorAll("input, select, textarea"));
+  return controls
+    .filter((el) => el.id && el.type !== "search" && !el.hasAttribute("data-ignore-dirty"))
+    .map((el) => `${el.id}=${el.type === "checkbox" || el.type === "radio" ? el.checked : el.value}`)
+    .join("\u0001");
+}
+
 function toLocalDateTimeInput(iso) {
   if (!iso) return "";
   const dt = new Date(iso);
@@ -591,8 +643,14 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
     }
 
     bodyEl.querySelector("#evCancelBtn").addEventListener("click", onClose);
-    bodyEl.querySelector("#evDeleteBtn")?.addEventListener("click", () => {
-      if (window.confirm(`Delete "${curEvent?.summary || "this event"}"?`)) onDelete(curEvent);
+    bodyEl.querySelector("#evDeleteBtn")?.addEventListener("click", async () => {
+      const ok = await confirmDialog({
+        title: "Delete event?",
+        message: `Permanently delete "${curEvent?.summary || "this event"}"?`,
+        confirmLabel: "Delete event",
+        danger: true,
+      });
+      if (ok) onDelete(curEvent);
     });
     bodyEl.querySelector("#evDuplicateBtn")?.addEventListener("click", () => onDuplicate?.(curEvent, { shiftDays: 0 }));
     bodyEl.querySelector("#evDuplicateNextBtn")?.addEventListener("click", () => onDuplicate?.(curEvent, { shiftDays: 1 }));
@@ -611,7 +669,25 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
     bodyEl.querySelector("#evUnhideBtn")?.addEventListener("click", () => onUnhide?.(members.length > 1 ? members : [curEvent]));
     bodyEl.querySelector("#tbOpenCardBtn")?.addEventListener("click", () => onOpenLinkedCard?.(linkedCard));
     bodyEl.querySelector("#tbCompleteBtn")?.addEventListener("click", () => onCompleteTimeblock?.(linkedTimeblock.eventKey));
-    bodyEl.querySelector("#evForm").addEventListener("submit", (e) => {
+    const evFormEl = bodyEl.querySelector("#evForm");
+    if (!readOnly && evFormEl) {
+      const snap = captureFormSnapshot(evFormEl);
+      bodyEl._lumettoDirtyCheck = () => captureFormSnapshot(bodyEl.querySelector("#evForm")) !== snap;
+    } else {
+      bodyEl._lumettoDirtyCheck = null;
+    }
+    const showEvErr = (msg) => {
+      let errEl = bodyEl.querySelector("#evFormErr");
+      if (!errEl) {
+        errEl = document.createElement("div");
+        errEl.id = "evFormErr";
+        errEl.className = "notice-banner error";
+        errEl.setAttribute("role", "alert");
+        evFormEl.prepend(errEl);
+      }
+      errEl.textContent = msg;
+    };
+    evFormEl.addEventListener("submit", async (e) => {
       e.preventDefault();
       if (readOnly) return;
       const sVal = bodyEl.querySelector("#evStart").value;
@@ -621,21 +697,16 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
         const eMs = new Date(eVal).getTime();
         if (Number.isNaN(sMs) || Number.isNaN(eMs) || eMs <= sMs) {
           bodyEl.querySelector("#evEnd")?.focus();
-          let errEl = bodyEl.querySelector("#evFormErr");
-          if (!errEl) {
-            errEl = document.createElement("div");
-            errEl.id = "evFormErr";
-            errEl.className = "notice-banner error";
-            bodyEl.querySelector("#evForm").prepend(errEl);
-          }
-          errEl.textContent = "End time must be after start time.";
+          showEvErr("End time must be after start time.");
           return;
         }
       } else if (eVal < sVal) {
         bodyEl.querySelector("#evEnd")?.focus();
+        showEvErr("End date must be on or after start date.");
         return;
       }
       const submitBtn = bodyEl.querySelector('#evForm button[type="submit"]');
+      if (submitBtn?.disabled) return;
       if (submitBtn) submitBtn.disabled = true;
       const payload = {
         account: isOoo ? "work" : bodyEl.querySelector("#evAccount").value,
@@ -656,7 +727,11 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
         payload.location = bodyEl.querySelector("#evLocation")?.value.trim() || "";
         payload.description = bodyEl.querySelector("#evDesc")?.value.trim() || "";
       }
-      onSave(payload, curEvent);
+      try {
+        await onSave(payload, curEvent);
+      } finally {
+        if (submitBtn && submitBtn.isConnected) submitBtn.disabled = false;
+      }
     });
   };
 
@@ -1007,13 +1082,22 @@ export function openReminderDrawer({ titleEl, bodyEl, reminder, lists, writableC
   bodyEl.querySelector("#remCloseBtn").addEventListener("click", onClose);
   bodyEl.querySelector("#remToggleBtn").addEventListener("click", () => {
     onToggle(reminder);
-    onClose();
+    onClose({ force: true });
   });
-  bodyEl.querySelector("#remDeleteBtn")?.addEventListener("click", () => {
-    if (window.confirm(`Delete "${reminder.title || "this reminder"}"?`)) {
-      onDelete(reminder);
-    }
+  bodyEl.querySelector("#remDeleteBtn")?.addEventListener("click", async () => {
+    const ok = await confirmDialog({
+      title: "Delete reminder?",
+      message: `Permanently delete "${reminder.title || "this reminder"}"?`,
+      confirmLabel: "Delete reminder",
+      danger: true,
+    });
+    if (ok) onDelete(reminder);
   });
+  const remFormEl = bodyEl.querySelector("#remForm");
+  if (remFormEl) {
+    const remSnap = captureFormSnapshot(remFormEl);
+    bodyEl._lumettoDirtyCheck = () => captureFormSnapshot(bodyEl.querySelector("#remForm")) !== remSnap;
+  }
   bodyEl.querySelector("#remForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!onSave) return;
@@ -1109,7 +1193,10 @@ export function openCardDrawer({ titleEl, bodyEl, card, boards, writableCalendar
         </div>
         <div class="field">
           <label for="cardDue">Due date</label>
-          <input id="cardDue" type="datetime-local" value="${esc(toLocalDateTimeInput(card?.due))}">
+          <div class="field-due-row">
+            <input id="cardDue" type="datetime-local" value="${esc(toLocalDateTimeInput(card?.due))}">
+            <button type="button" class="btn-ghost" id="cardClearDueBtn" ${card?.due ? "" : "hidden"}>Clear</button>
+          </div>
         </div>
       </div>
       <label class="checkbox-line">
@@ -1159,10 +1246,41 @@ export function openCardDrawer({ titleEl, bodyEl, card, boards, writableCalendar
     });
   }
 
+  const cardDueInput = bodyEl.querySelector("#cardDue");
+  const cardClearDueBtn = bodyEl.querySelector("#cardClearDueBtn");
+  const syncCardClear = () => {
+    if (cardClearDueBtn) cardClearDueBtn.hidden = !cardDueInput?.value;
+  };
+  cardDueInput?.addEventListener("input", syncCardClear);
+  cardDueInput?.addEventListener("change", syncCardClear);
+  cardClearDueBtn?.addEventListener("click", () => {
+    if (cardDueInput) cardDueInput.value = "";
+    syncCardClear();
+  });
+
+  const cardFormEl = bodyEl.querySelector("#cardForm");
+  if (cardFormEl) {
+    const cardSnap = captureFormSnapshot(cardFormEl);
+    bodyEl._lumettoDirtyCheck = () => captureFormSnapshot(bodyEl.querySelector("#cardForm")) !== cardSnap;
+  }
+
   bodyEl.querySelector("#cardCancelBtn").addEventListener("click", onClose);
   bodyEl.querySelector("#cardArchiveBtn")?.addEventListener("click", () => onArchive(card));
   bodyEl.querySelectorAll("[data-d-ci-id]").forEach((chk) => {
-    chk.addEventListener("change", () => onToggleCheckItem(card.id, chk.getAttribute("data-d-ci-id"), chk.checked));
+    chk.addEventListener("change", async () => {
+      const next = chk.checked;
+      const row = chk.closest(".t-check-row");
+      chk.disabled = true;
+      row?.classList.toggle("done", next);
+      try {
+        await onToggleCheckItem(card.id, chk.getAttribute("data-d-ci-id"), next);
+      } catch {
+        chk.checked = !next;
+        row?.classList.toggle("done", !next);
+      } finally {
+        if (chk.isConnected) chk.disabled = false;
+      }
+    });
   });
   bodyEl.querySelector("#cardForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1777,18 +1895,26 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
     btn.addEventListener("click", () => onCopy(btn.getAttribute("data-copy")));
   });
   bodyEl.querySelectorAll("[data-disc]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
       const acct = btn.getAttribute("data-disc");
-      if (window.confirm(`Disconnect ${acct === "work" ? "Work" : "Personal"} Google OAuth?`)) {
-        onDisconnectGoogle(acct);
-      }
+      const ok = await confirmDialog({
+        title: "Disconnect Google account?",
+        message: `Disconnect ${acct === "work" ? "Work" : "Personal"} Google OAuth?`,
+        confirmLabel: "Disconnect",
+        danger: true,
+      });
+      if (ok) onDisconnectGoogle(acct);
     });
   });
   bodyEl.querySelectorAll("[data-revoke-tok]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (window.confirm("Revoke this API token? Devices using it will stop syncing immediately.")) {
-        onRevokeToken?.(btn.getAttribute("data-revoke-tok"));
-      }
+    btn.addEventListener("click", async () => {
+      const ok = await confirmDialog({
+        title: "Revoke API token?",
+        message: "Devices using this token will stop syncing immediately.",
+        confirmLabel: "Revoke token",
+        danger: true,
+      });
+      if (ok) onRevokeToken?.(btn.getAttribute("data-revoke-tok"));
     });
   });
   bodyEl.querySelector("#apiTokenForm")?.addEventListener("submit", (e) => {
@@ -1850,6 +1976,14 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
     else if (status.ai?.defaultModel) payload.clear = ["ai_default_model"];
     onSave(payload);
   });
+
+  const connForms = ["#googleCredsForm", "#trelloCredsForm", "#skykeepCredsForm", "#aiCredsForm", "#mirrorForm", "#autoPrepForm"];
+  const snapConnForms = () => connForms.map((sel) => captureFormSnapshot(bodyEl.querySelector(sel))).join("\u0002");
+  const initConnSnap = snapConnForms();
+  bodyEl._lumettoDirtyCheck = () => {
+    if (!bodyEl.querySelector("#googleCredsForm")) return false;
+    return snapConnForms() !== initConnSnap;
+  };
 }
 
 export function renderOmnibarFields(container, type, { reminderLists, boards, defaultAccount = "personal", defaultMinutes = 60, defaultReminderList = "" }) {

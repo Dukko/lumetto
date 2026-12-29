@@ -344,12 +344,24 @@
         </div>
       </div>
       <div id="omnibarFields" class="omnibar-fields"></div>
+      <div class="omnibar-err" id="omnibarErr" role="alert" hidden></div>
       <div class="omnibar-foot">
         <span class="hint">Esc to close · Enter to save</span>
         <div class="omnibar-actions">
           <button type="button" class="btn-ghost" id="omnibarCancelBtn">Cancel</button>
           <button type="submit" class="btn-primary">Save</button>
         </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="confirm-dialog" id="confirmDialog" aria-labelledby="confirmDialogTitle" aria-describedby="confirmDialogMsg">
+    <form method="dialog" class="confirm-dialog-form">
+      <h2 id="confirmDialogTitle">Confirm</h2>
+      <p id="confirmDialogMsg"></p>
+      <div class="confirm-dialog-actions">
+        <button type="submit" value="cancel" class="btn-ghost" id="confirmCancelBtn">Cancel</button>
+        <button type="submit" value="confirm" class="btn-danger" id="confirmOkBtn">Delete</button>
       </div>
     </form>
   </dialog>
