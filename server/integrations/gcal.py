@@ -314,6 +314,23 @@ async def _get_access_token(account: str, client_id: str, client_secret: str) ->
         return str(new_access)
 
 
+def _extract_conference_url(ev: dict[str, Any]) -> str:
+    conf = ev.get("conferenceData")
+    if isinstance(conf, dict):
+        for entry in conf.get("entryPoints") or []:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("entryPointType") != "video":
+                continue
+            uri = str(entry.get("uri") or "").strip()
+            if uri.startswith(("https://", "http://")):
+                return uri
+    hangout = str(ev.get("hangoutLink") or "").strip()
+    if hangout.startswith(("https://", "http://")):
+        return hangout
+    return ""
+
+
 def _normalize_google_event(
     ev: dict[str, Any],
     account: str,
@@ -390,6 +407,9 @@ def _normalize_google_event(
     norm_color = _normalize_hex_color(event_color)
     if norm_color:
         out["color"] = norm_color
+    conf_url = _extract_conference_url(ev)
+    if conf_url:
+        out["conferenceUrl"] = conf_url
     return out
 
 

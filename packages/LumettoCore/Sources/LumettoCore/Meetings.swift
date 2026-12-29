@@ -30,6 +30,14 @@ extension Array where Element == Event {
     public func imminentMeeting(at now: Date, within lead: TimeInterval = 30 * 60, calendar: Calendar = .current) -> Event? {
         nextMeeting(after: now, calendar: calendar).flatMap { $0.startDate!.timeIntervalSince(now) <= lead ? $0 : nil }
     }
+
+    /// The first remaining meeting today with a video link that is in progress or starts within `lead`.
+    public func joinableImminentMeeting(at now: Date, within lead: TimeInterval = 15 * 60, calendar: Calendar = .current) -> Event? {
+        upcomingMeetings(after: now, limit: count, calendar: calendar).first { event in
+            guard event.meetingURL != nil, let start = event.startDate else { return false }
+            return start.timeIntervalSince(now) <= lead
+        }
+    }
 }
 
 extension Array where Element == TaskItem {
@@ -56,7 +64,7 @@ extension Event {
         guard var raw = location?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
         // Strip full URLs (Zoom, Meet, Teams, Webex, etc.) and bare schemeless meeting links.
         let urlPattern = #"(?i)https?://[^\s<>"')\]]+"#
-        let bareLinkPattern = #"(?i)\b(?:meet\.google\.com|(?:[\w-]+\.)*zoom\.us|teams\.microsoft\.com)/[^\s<>"')\]]+"#
+        let bareLinkPattern = #"(?i)\b(?:meet\.google\.com|(?:[\w-]+\.)*zoom\.(?:us|com)|(?:[\w-]+\.)*zoomgov\.com|teams\.(?:microsoft|live)\.com|(?:[\w-]+\.)*webex\.com)/[^\s<>"')\]]+"#
         raw = raw.replacingOccurrences(of: urlPattern, with: " ", options: .regularExpression)
         raw = raw.replacingOccurrences(of: bareLinkPattern, with: " ", options: .regularExpression)
         // Drop only empty wrapper brackets left behind after removing a link; preserve real parentheticals like "(Suite 400)".

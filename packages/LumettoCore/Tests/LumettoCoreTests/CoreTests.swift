@@ -730,4 +730,62 @@ final class CarPlayCoreTests: XCTestCase {
         XCTAssertTrue(formatted.contains("- Follow up next week"))
         XCTAssertFalse(formatted.contains("\n\n\n"))
     }
+
+    func testMeetingLinksProvidersCopiesAndImminentJoin() {
+        // conferenceUrl takes precedence over location/description links
+        let pref = Event(
+            id: "1",
+            summary: "Planning",
+            location: "https://meet.google.com/abc-defg-hij",
+            description: "Backup https://zoom.us/j/123456",
+            conferenceUrl: "https://company.webex.com/meet/alex"
+        )
+        XCTAssertEqual(pref.meetingURL?.absoluteString, "https://company.webex.com/meet/alex")
+        XCTAssertEqual(pref.meetingProvider, "Webex")
+        XCTAssertEqual(pref.meetingJoinLabel, "Join Webex")
+        XCTAssertEqual(pref.meetingShortJoinLabel, "Join Webex")
+
+        // Falls back to link inside secondary merged copy
+        let primaryCopy = Event(id: "2", account: "personal", summary: "1:1")
+        let secondaryCopy = Event(id: "2", account: "work", summary: "1:1", conferenceUrl: "https://zoom.us/j/987654321")
+        var merged = primaryCopy
+        merged.copies = [primaryCopy, secondaryCopy]
+        XCTAssertEqual(merged.meetingURL?.absoluteString, "https://zoom.us/j/987654321")
+        XCTAssertEqual(merged.meetingProvider, "Zoom")
+
+        // Expanded provider extraction, HTML &amp; unescaping, and trailing punctuation trimming
+        let cases: [(String, String, String)] = [
+            ("Join https://meet.google.com/xyz-abcd-efg.", "https://meet.google.com/xyz-abcd-efg", "Meet"),
+            ("Call: (https://zoomgov.com/j/111?pwd=a&amp;tk=b)", "https://zoomgov.com/j/111?pwd=a&tk=b", "Zoom"),
+            ("https://teams.live.com/meet/99999,", "https://teams.live.com/meet/99999", "Teams"),
+            ("https://teams.microsoft.com/l/meetup-join/abc;", "https://teams.microsoft.com/l/meetup-join/abc", "Teams"),
+            ("https://facetime.apple.com/join#v=1&amp;p=2", "https://facetime.apple.com/join#v=1&p=2", "FaceTime"),
+            ("https://meet.jit.si/lumetto-room!", "https://meet.jit.si/lumetto-room", "Jitsi"),
+            ("Huddle: https://app.slack.com/huddle/T123/C456?", "https://app.slack.com/huddle/T123/C456", "Slack"),
+        ]
+        for (text, expectedURL, expectedProvider) in cases {
+            let url = Event.meetingLink(in: text)
+            XCTAssertEqual(url?.absoluteString, expectedURL, "Failed URL for \(text)")
+            XCTAssertEqual(url.flatMap(Event.meetingProvider(for:)), expectedProvider, "Failed provider for \(text)")
+        }
+
+        // joinableImminentMeeting skips declined, OOO, linkless, and far-future meetings
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = DateParser.parse("2026-12-29T15:00:00Z")!
+        let events = [
+            Event(id: "ooo", summary: "OOO", conferenceUrl: "https://zoom.us/j/1", start: "2026-12-29T14:30:00Z", end: "2026-12-29T16:00:00Z", eventType: "outOfOffice"),
+            Event(id: "declined", summary: "No", conferenceUrl: "https://zoom.us/j/2", start: "2026-12-29T15:05:00Z", end: "2026-12-29T15:30:00Z", myResponse: "declined"),
+            Event(id: "nolink", summary: "Walk", start: "2026-12-29T15:02:00Z", end: "2026-12-29T15:30:00Z"),
+            Event(id: "soon", summary: "Standup", conferenceUrl: "https://meet.google.com/aaa-bbbb-ccc", start: "2026-12-29T15:10:00Z", end: "2026-12-29T15:30:00Z"),
+            Event(id: "later", summary: "Retro", conferenceUrl: "https://zoom.us/j/3", start: "2026-12-29T15:45:00Z", end: "2026-12-29T16:15:00Z"),
+        ]
+        XCTAssertEqual(events.joinableImminentMeeting(at: now, within: 15 * 60, calendar: cal)?.id, "soon")
+
+        let inProgress = [
+            Event(id: "live", summary: "Live", conferenceUrl: "https://zoom.us/j/4", start: "2026-12-29T14:45:00Z", end: "2026-12-29T15:15:00Z"),
+        ] + events
+        XCTAssertEqual(inProgress.joinableImminentMeeting(at: now, within: 15 * 60, calendar: cal)?.id, "live")
+        XCTAssertNil([events[4]].joinableImminentMeeting(at: now, within: 15 * 60, calendar: cal))
+    }
 }

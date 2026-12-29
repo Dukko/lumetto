@@ -738,20 +738,34 @@ struct WeekView: View {
         let isCompact = height < 36 || denseColumn
         let showTime = height >= 42 && !narrow && !denseColumn
         let showLocation = height >= 68 && !narrow && !denseColumn && !(event.location ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let joinURL = (!isPast && !event.isDeclined && !event.isOOO) ? event.meetingURL : nil
+        let showJoinPill = joinURL != nil && !narrow && !denseColumn && height >= 30
+        let showJoinText = showJoinPill && height >= 44
 
-        return Button { mobile.route = .event(event) } label: {
+        let baseTile = Button { mobile.route = .event(event) } label: {
             VStack(alignment: .leading, spacing: 1.5) {
-                Group {
-                    if narrow || denseColumn {
-                        Text(event.summary ?? "Untitled")
-                    } else {
-                        GlyphTitle(title: event.summary ?? "Untitled")
+                HStack(alignment: .top, spacing: 3) {
+                    Group {
+                        if narrow || denseColumn {
+                            Text(event.summary ?? "Untitled")
+                        } else {
+                            GlyphTitle(title: event.summary ?? "Untitled")
+                        }
+                    }
+                    .font(isCompact ? .caption2.weight(.semibold) : .caption.weight(.semibold))
+                    .lineLimit(height >= 64 ? 3 : (height >= 42 ? 2 : 1))
+                    .allowsTightening(true)
+                    .multilineTextAlignment(.leading)
+
+                    if joinURL != nil && !showJoinPill {
+                        Spacer(minLength: 2)
+                        Image(systemName: "video.fill")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(Color.brass)
+                    } else if showJoinPill {
+                        Spacer(minLength: showJoinText ? 44 : 22)
                     }
                 }
-                .font(isCompact ? .caption2.weight(.semibold) : .caption.weight(.semibold))
-                .lineLimit(height >= 64 ? 3 : (height >= 42 ? 2 : 1))
-                .allowsTightening(true)
-                .multilineTextAlignment(.leading)
 
                 if showTime, let start = event.startDate {
                     Text(timeRangeLabel(start: start, end: event.endDate, compact: height < 56))
@@ -793,6 +807,31 @@ struct WeekView: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens event details")
         .contextMenu { eventContextMenu(event) }
+
+        return ZStack(alignment: .topTrailing) {
+            if let url = event.meetingURL {
+                baseTile.accessibilityAction(named: event.meetingJoinLabel) { openURL(url) }
+            } else {
+                baseTile
+            }
+            if let url = joinURL, showJoinPill {
+                Button { openURL(url) } label: {
+                    HStack(spacing: 2.5) {
+                        Image(systemName: "video.fill").font(.system(size: 8.5, weight: .semibold))
+                        if showJoinText {
+                            Text("Join").font(.system(size: 10, weight: .semibold))
+                        }
+                    }
+                    .foregroundStyle(Color.canvas)
+                    .padding(.horizontal, showJoinText ? 6 : 5)
+                    .padding(.vertical, 3)
+                    .background(Color.brass, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(3)
+                .accessibilityLabel(event.meetingJoinLabel)
+            }
+        }
     }
 
     /// Renders 1 or more timed reminders sharing a slot as full-width stacked rows (never squished side-by-side).
@@ -947,7 +986,10 @@ struct WeekView: View {
         CopyButtons(event: event)
         HideButtons(event: event)
         if let url = event.meetingURL {
-            Button("Join video meeting", systemImage: "video") { openURL(url) }
+            Button(event.meetingJoinLabel, systemImage: "video.fill") { openURL(url) }
+            Button("Copy Meeting Link", systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = url.absoluteString
+            }
         }
         if !event.isReadOnly {
             Button("Move 15 minutes later", systemImage: "clock") { push(event, minutes: 15) }

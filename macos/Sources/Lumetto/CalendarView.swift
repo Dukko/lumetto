@@ -356,6 +356,7 @@ struct CalendarView: View {
         if store.lampFocus {
             LampFocusBanner()
         }
+        LiveMeetingStrip()
         let problem = store.data.errors?["calendar"]
         let sources = store.data.calendar?.sources.map { Array($0.values) } ?? []
         if let message = store.error ?? problem.map({ "Calendar sync issue: \($0)" })
@@ -865,6 +866,7 @@ private struct GridBlock: View {
     let slim: Bool
     let dimmedByLamp: Bool
     @EnvironmentObject var store: Store
+    @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     // Gesture state snaps back by itself if a drag is cancelled without ending.
     @GestureState private var moving = CGSize.zero
@@ -923,18 +925,23 @@ private struct GridBlock: View {
         }
     }
 
-    private func eventBlock(_ event: Event) -> some View {
+    @ViewBuilder private func eventBlock(_ event: Event) -> some View {
         let past = (event.endDate ?? .now) < .now
         let tall = yFor(placed.end) - yFor(placed.start) >= 38
-        return VStack(alignment: .leading, spacing: 2) {
+        let joinURL = (!past && !event.isDeclined && !event.isOOO) ? event.meetingURL : nil
+        let showJoinText = joinURL != nil && tall && columnWidth >= 120
+        let block = VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
                 if event.isOOO { Text("OOO").font(.caption2.bold()).fixedSize() }
                 if event.copies != nil { ColorTabs(event: event) }
                 else if !event.isOOO { Circle().fill(event.tint).frame(width: 6, height: 6) }
                 if event.isHiddenPreview == true { Image(systemName: "eye.slash") }
                 GlyphTitle(title: event.summary ?? "").fontWeight(.semibold).lineLimit(tall ? 2 : 1)
-                if event.meetingURL != nil { Image(systemName: "video") }
+                if joinURL == nil && event.meetingURL != nil { Image(systemName: "video").foregroundStyle(.secondary) }
                 if event.isReadOnly { Image(systemName: "lock") }
+                if joinURL != nil {
+                    Spacer(minLength: showJoinText ? 48 : 22)
+                }
             }
             if tall, let s = event.startDate, let e = event.endDate {
                 Text("\(time(s)) – \(time(e))" + (event.meetingURL == nil && !(event.location ?? "").isEmpty ? " · \(event.location!)" : ""))
@@ -968,6 +975,26 @@ private struct GridBlock: View {
         .contentShape(Rectangle())
         .onTapGesture { store.editor = .event(event) }
         .gesture(move(event), including: event.isReadOnly ? .subviews : .all)
+        .overlay(alignment: .topTrailing) {
+            if let url = joinURL, moving == .zero {
+                Button { openURL(url) } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "video.fill").font(.system(size: 9, weight: .semibold))
+                        if showJoinText {
+                            Text("Join").font(.caption2.weight(.semibold))
+                        }
+                    }
+                    .foregroundStyle(Color.canvas)
+                    .padding(.horizontal, showJoinText ? 6 : 5)
+                    .padding(.vertical, 2.5)
+                    .background(Color.brass, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(4)
+                .help(event.meetingJoinLabel)
+                .accessibilityLabel(event.meetingJoinLabel)
+            }
+        }
         .inviteStyle(event)
         .help(event.summary ?? "")
         .contextMenu { EventMenu(event: event) }
@@ -976,6 +1003,12 @@ private struct GridBlock: View {
         .accessibilityLabel(spoken(event))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { store.editor = .event(event) }
+
+        if let url = event.meetingURL {
+            block.accessibilityAction(named: event.meetingJoinLabel) { openURL(url) }
+        } else {
+            block
+        }
     }
 
     private func spoken(_ event: Event) -> String {

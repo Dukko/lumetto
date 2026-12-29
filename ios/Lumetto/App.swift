@@ -418,7 +418,12 @@ struct NextUp: View {
                     }
                     .buttonStyle(.plain)
                     if let url = event.meetingURL {
-                        Button("Join") { openURL(url) }.buttonStyle(.borderedProminent).controlSize(.small)
+                        Button { openURL(url) } label: {
+                            Label(event.meetingShortJoinLabel, systemImage: "video.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.brass)
+                        .controlSize(.small)
                     }
                 }
                 .padding(.horizontal, 16)

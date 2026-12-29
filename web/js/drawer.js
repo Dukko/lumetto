@@ -1,4 +1,4 @@
-import { esc, extractMeetingUrl, safeHref } from "./calendar.js";
+import { esc, getMeetingInfo, safeHref } from "./calendar.js";
 import { getIconEntry, normalizeIconKey, resolveIconSymbol, searchIconGroups } from "./icons.js";
 import { mountObsidianSection } from "./obsidian.js";
 
@@ -258,7 +258,7 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
       : (isNew ? (initialSummary || (isOoo ? "Out of Office" : "")) : (curEvent.summary || ""));
     const defaultLocation = draft?.location !== null && draft?.location !== undefined ? draft.location : (curEvent?.location || "");
     const defaultDesc = draft?.desc !== null && draft?.desc !== undefined ? draft.desc : (curEvent?.description || "");
-    const meetUrl = curEvent && !isOoo ? extractMeetingUrl(curEvent) : null;
+    const meetInfo = curEvent && !isOoo ? getMeetingInfo(curEvent) : null;
     const canRsvp = !isNew && !isOoo && Boolean(curEvent?.myResponse) && curEvent.account !== "icloud" && curEvent.source !== "disconnected" && !readOnly;
     const attendees = !isNew && !isOoo && Array.isArray(curEvent?.attendees) ? curEvent.attendees : [];
     const rsvpStatusMeta = {
@@ -340,7 +340,15 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
       ${modeTabsHtml}
       ${multiCalHtml}
       ${curHidden ? `<div class="notice-banner"><span>This event is hidden from your calendar view. It still exists on your calendar.</span></div>` : ""}
-      ${meetUrl ? `<a class="btn-primary" href="${esc(meetUrl)}" target="_blank" rel="noreferrer" style="text-decoration:none;align-self:flex-start">Join video meeting</a>` : ""}
+      ${meetInfo ? `
+      <div class="meet-join-card">
+        <a class="btn-primary meet-join-primary" href="${esc(meetInfo.url)}" target="_blank" rel="noopener noreferrer">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+          <span>${esc(meetInfo.label)}</span>
+        </a>
+        ${meetInfo.host ? `<span class="meet-join-host">${esc(meetInfo.host)}</span>` : ""}
+        <button type="button" class="btn-ghost meet-copy-btn" id="evCopyMeetBtn">Copy link</button>
+      </div>` : ""}
       ${rsvpHtml}
       ${linkedTimeblock?.cardId ? `
       <div class="tb-linked-strip">
@@ -649,6 +657,22 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
     }
 
     bodyEl.querySelector("#evCancelBtn").addEventListener("click", onClose);
+    bodyEl.querySelector("#evCopyMeetBtn")?.addEventListener("click", async (e) => {
+      if (!meetInfo) return;
+      const btn = e.currentTarget;
+      try {
+        await navigator.clipboard.writeText(meetInfo.url);
+        btn.textContent = "Copied";
+        window.setTimeout(() => {
+          if (btn.isConnected) btn.textContent = "Copy link";
+        }, 1500);
+      } catch {
+        btn.textContent = "Failed";
+        window.setTimeout(() => {
+          if (btn.isConnected) btn.textContent = "Copy link";
+        }, 1500);
+      }
+    });
     bodyEl.querySelector("#evDeleteBtn")?.addEventListener("click", async () => {
       const ok = await confirmDialog({
         title: "Delete event?",

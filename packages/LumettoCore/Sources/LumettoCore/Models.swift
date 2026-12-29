@@ -239,6 +239,7 @@ public struct Event: Codable, Identifiable, Hashable, Sendable {
     public var summary: String?
     public var location: String?
     public var description: String?
+    public var conferenceUrl: String?
     public var start: String?
     public var end: String?
     public var allDay: Bool?
@@ -322,15 +323,70 @@ public struct Event: Codable, Identifiable, Hashable, Sendable {
         let end = ooo ? last : Calendar.current.date(byAdding: .day, value: 1, to: last)!
         return (DateParser.day.string(from: first), DateParser.day.string(from: end))
     }
-    public var meetingURL: URL? { Event.meetingLink(in: "\(location ?? "") \(description ?? "")") }
+    private var directMeetingURL: URL? {
+        if let raw = conferenceUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty,
+           raw.lowercased().hasPrefix("http://") || raw.lowercased().hasPrefix("https://"),
+           let url = URL(string: raw) {
+            return url
+        }
+        return Event.meetingLink(in: "\(location ?? "") \(description ?? "")")
+    }
+
+    public var meetingURL: URL? {
+        if let direct = directMeetingURL { return direct }
+        return copies?.lazy.compactMap(\.directMeetingURL).first
+    }
+
+    public var meetingProvider: String? {
+        meetingURL.flatMap(Event.meetingProvider(for:))
+    }
+
+    public var meetingJoinLabel: String {
+        meetingProvider.map { "Join \($0)" } ?? "Join Meeting"
+    }
+
+    public var meetingShortJoinLabel: String {
+        meetingProvider.map { "Join \($0)" } ?? "Join"
+    }
+
+    public static func meetingProvider(for url: URL) -> String? {
+        guard let host = url.host?.lowercased() else { return nil }
+        let path = url.path.lowercased()
+        func matches(_ domain: String) -> Bool {
+            host == domain || host.hasSuffix(".\(domain)")
+        }
+        if matches("zoom.us") || matches("zoom.com") || matches("zoomgov.com") { return "Zoom" }
+        if host == "meet.google.com" { return "Meet" }
+        if host == "teams.microsoft.com" || host == "teams.live.com" { return "Teams" }
+        if matches("webex.com") { return "Webex" }
+        if host == "facetime.apple.com" { return "FaceTime" }
+        if host == "meet.jit.si" { return "Jitsi" }
+        if matches("whereby.com") { return "Whereby" }
+        if matches("gotomeeting.com") || host == "meet.goto.com" { return "GoTo" }
+        if matches("ringcentral.com") { return "RingCentral" }
+        if host == "chime.aws" { return "Chime" }
+        if matches("bluejeans.com") { return "BlueJeans" }
+        if host == "app.slack.com" && path.hasPrefix("/huddle") { return "Slack" }
+        if matches("gather.town") { return "Gather" }
+        if host == "around.co" { return "Around" }
+        if host == "cal.com" && path.hasPrefix("/video") { return "Cal" }
+        if host == "discord.gg" || host == "discord.com" { return "Discord" }
+        return nil
+    }
 
     /// The first video call address in some text.
     public static func meetingLink(in text: String) -> URL? {
-        let pattern = #"https?://(?:meet\.google\.com|(?:[\w-]+\.)*zoom\.us|teams\.microsoft\.com)/[^\s<>"')]+"#
-        guard let range = text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
-        return URL(string: String(text[range]))
+        let normalized = text.replacingOccurrences(of: "&amp;", with: "&")
+        let pattern = #"https?://(?:meet\.google\.com|(?:[\w-]+\.)*zoom\.(?:us|com)|(?:[\w-]+\.)*zoomgov\.com|teams\.(?:microsoft|live)\.com|(?:[\w-]+\.)*webex\.com|meet\.jit\.si|(?:[\w-]+\.)*whereby\.com|(?:app\.)?gather\.town|around\.co|facetime\.apple\.com|(?:[\w-]+\.)*bluejeans\.com|(?:global\.)?gotomeeting\.com|meet\.goto\.com|chime\.aws|(?:[\w-]+\.)*ringcentral\.com|app\.slack\.com/huddle|cal\.com/video)/[^\s<>"')\]]+"#
+        guard let range = normalized.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        var raw = String(normalized[range])
+        while let last = raw.last, ".,;:!?])".contains(last) {
+            raw.removeLast()
+        }
+        return URL(string: raw)
     }
-    public init(id: String, account: String? = nil, sourceTitle: String? = nil, calendarId: String? = nil, calendarName: String? = nil, color: String? = nil, summary: String? = nil, location: String? = nil, description: String? = nil, start: String? = nil, end: String? = nil, allDay: Bool? = nil, eventType: String? = nil, transparency: String? = nil, outOfOfficeProperties: OOOProperties? = nil, readOnly: Bool? = nil, myResponse: String? = nil, organizer: EventPerson? = nil, attendees: [EventPerson]? = nil, recurringEventId: String? = nil, isLumettoMirror: Bool? = nil, copies: [Event]? = nil, isHiddenPreview: Bool? = nil, externalID: String? = nil) {
+    public init(id: String, account: String? = nil, sourceTitle: String? = nil, calendarId: String? = nil, calendarName: String? = nil, color: String? = nil, summary: String? = nil, location: String? = nil, description: String? = nil, conferenceUrl: String? = nil, start: String? = nil, end: String? = nil, allDay: Bool? = nil, eventType: String? = nil, transparency: String? = nil, outOfOfficeProperties: OOOProperties? = nil, readOnly: Bool? = nil, myResponse: String? = nil, organizer: EventPerson? = nil, attendees: [EventPerson]? = nil, recurringEventId: String? = nil, isLumettoMirror: Bool? = nil, copies: [Event]? = nil, isHiddenPreview: Bool? = nil, externalID: String? = nil) {
         self.id = id
         self.account = account
         self.sourceTitle = sourceTitle
@@ -340,6 +396,7 @@ public struct Event: Codable, Identifiable, Hashable, Sendable {
         self.summary = summary
         self.location = location
         self.description = description
+        self.conferenceUrl = conferenceUrl
         self.start = start
         self.end = end
         self.allDay = allDay

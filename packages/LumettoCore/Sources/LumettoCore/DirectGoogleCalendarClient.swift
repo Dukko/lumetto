@@ -730,6 +730,21 @@ public final class DirectGoogleCalendarClient: @unchecked Sendable {
         let end = (endDict["date"] as? String) ?? (endDict["dateTime"] as? String)
         let notes = item["description"] as? String
         let isMirror = (notes ?? "").localizedCaseInsensitiveContains(BusyMirrorEngine.noteMarker)
+        var conferenceUrl: String?
+        if let entryPoints = (item["conferenceData"] as? [String: Any])?["entryPoints"] as? [[String: Any]] {
+            for entry in entryPoints {
+                guard (entry["entryPointType"] as? String) == "video",
+                      let uri = (entry["uri"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      uri.lowercased().hasPrefix("http://") || uri.lowercased().hasPrefix("https://") else { continue }
+                conferenceUrl = uri
+                break
+            }
+        }
+        if conferenceUrl == nil,
+           let hangout = (item["hangoutLink"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           hangout.lowercased().hasPrefix("http://") || hangout.lowercased().hasPrefix("https://") {
+            conferenceUrl = hangout
+        }
         return Event(
             id: id,
             account: account.accountSlug,
@@ -739,6 +754,7 @@ public final class DirectGoogleCalendarClient: @unchecked Sendable {
             summary: (item["summary"] as? String) ?? "Untitled",
             location: item["location"] as? String,
             description: notes,
+            conferenceUrl: conferenceUrl,
             start: start,
             end: end,
             allDay: allDay,

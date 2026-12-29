@@ -503,10 +503,63 @@ function fmtHourGutter(hour) {
   return d.toLocaleTimeString([], { hour: "numeric" });
 }
 
+const MEETING_LINK_RE = /https?:\/\/(?:meet\.google\.com|(?:[\w-]+\.)*zoom\.(?:us|com)|(?:[\w-]+\.)*zoomgov\.com|teams\.(?:microsoft|live)\.com|(?:[\w-]+\.)*webex\.com|meet\.jit\.si|(?:[\w-]+\.)*whereby\.com|(?:app\.)?gather\.town|around\.co|facetime\.apple\.com|(?:[\w-]+\.)*bluejeans\.com|(?:global\.)?gotomeeting\.com|meet\.goto\.com|chime\.aws|(?:[\w-]+\.)*ringcentral\.com|app\.slack\.com\/huddle|cal\.com\/video)\/[^\s<>"')\]]+/i;
+
+function getMeetingProvider(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname.toLowerCase();
+    const matches = (d) => host === d || host.endsWith(`.${d}`);
+    if (matches("zoom.us") || matches("zoom.com") || matches("zoomgov.com")) return "Zoom";
+    if (host === "meet.google.com") return "Meet";
+    if (host === "teams.microsoft.com" || host === "teams.live.com") return "Teams";
+    if (matches("webex.com")) return "Webex";
+    if (host === "facetime.apple.com") return "FaceTime";
+    if (host === "meet.jit.si") return "Jitsi";
+    if (matches("whereby.com")) return "Whereby";
+    if (matches("gotomeeting.com") || host === "meet.goto.com") return "GoTo";
+    if (matches("ringcentral.com")) return "RingCentral";
+    if (host === "chime.aws") return "Chime";
+    if (matches("bluejeans.com")) return "BlueJeans";
+    if (host === "app.slack.com" && path.startsWith("/huddle")) return "Slack";
+    if (matches("gather.town")) return "Gather";
+    if (host === "around.co") return "Around";
+    if (host === "cal.com" && path.startsWith("/video")) return "Cal";
+    if (host === "discord.gg" || host === "discord.com") return "Discord";
+  } catch { /* ignore invalid URL */ }
+  return null;
+}
+
 export function extractMeetingUrl(ev) {
-  const hay = `${ev?.location || ""} ${ev?.description || ""}`;
-  const m = hay.match(/https?:\/\/(?:meet\.google\.com|[\w.-]*zoom\.us|teams\.microsoft\.com)\/[^\s<>"')]+/i);
-  return m ? m[0] : null;
+  if (!ev) return null;
+  const candidates = [ev, ...(Array.isArray(ev._groupEvents) ? ev._groupEvents : [])];
+  for (const cand of candidates) {
+    if (!cand) continue;
+    const conf = String(cand.conferenceUrl || "").trim();
+    if (/^https?:\/\//i.test(conf)) return conf;
+    const hay = `${cand.location || ""} ${cand.description || ""}`.replaceAll("&amp;", "&");
+    const m = hay.match(MEETING_LINK_RE);
+    if (m) {
+      return m[0].replace(/[.,;:!?)\]]+$/, "");
+    }
+  }
+  return null;
+}
+
+export function getMeetingInfo(ev) {
+  const url = extractMeetingUrl(ev);
+  if (!url) return null;
+  const provider = getMeetingProvider(url);
+  let host = "";
+  try { host = new URL(url).hostname; } catch { /* ignore */ }
+  return {
+    url,
+    provider,
+    label: provider ? `Join ${provider}` : "Join Meeting",
+    shortLabel: provider ? `Join ${provider}` : "Join",
+    host,
+  };
 }
 
 function localGmtLabel() {
@@ -994,9 +1047,12 @@ function buildTimedColumnsHtml({
         const colorStyle = evHex ? `--ev-color:${esc(evHex)};` : "";
         const isPast = entry.realEnd < now;
         const roCls = ev.readOnly ? "read-only" : "";
-        const meetUrl = extractMeetingUrl(ev);
-        const meetIcon = meetUrl
-          ? `<span class="gi-meet-icon" title="Video meeting link"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></span>`
+        const meetInfo = !isOoo ? getMeetingInfo(ev) : null;
+        const videoSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>`;
+        const meetIcon = meetInfo
+          ? (!isPast && ev.myResponse !== "declined"
+              ? `<a class="gi-join-btn${height < 36 ? " is-compact" : ""}" href="${esc(meetInfo.url)}" target="_blank" rel="noopener noreferrer" data-join-link="1" title="${esc(meetInfo.label)}" aria-label="${esc(meetInfo.label)}">${videoSvg}${height >= 36 ? `<span>Join</span>` : ""}</a>`
+              : `<span class="gi-meet-icon" title="${esc(meetInfo.label)}">${videoSvg}</span>`)
           : "";
         const rsvpCls = rsvpClasses(ev);
         const rsvpBadge = !isOoo && ev.myResponse === "needsAction"
@@ -1036,7 +1092,7 @@ function buildTimedColumnsHtml({
               <span class="gi-title">${esc(ev.summary)}</span>
               ${meetIcon}
             </div>
-            ${height >= 36 ? `<div class="gi-time">${esc(fmtRange(entry.realStart, entry.realEnd))}${ev.location && !meetUrl ? ` · ${esc(ev.location)}` : ""}${warnHtml}</div>` : ""}
+            ${height >= 36 ? `<div class="gi-time">${esc(fmtRange(entry.realStart, entry.realEnd))}${ev.location && !meetInfo ? ` · ${esc(ev.location)}` : ""}${warnHtml}</div>` : ""}
             ${!ev.readOnly ? `<div class="gi-resize" data-resize-ev="${esc(ev.id)}" aria-hidden="true"></div>` : ""}
           </div>
         `;
@@ -1224,6 +1280,7 @@ function bindPointerInteractions(mountEl, {
   // Move / Resize existing events
   mountEl.querySelectorAll(".grid-item[data-ev-id]").forEach((node) => {
     node.addEventListener("keydown", (ke) => {
+      if (ke.target.closest("[data-join-link]")) return;
       if (ke.key !== "Enter" && ke.key !== " ") return;
       ke.preventDefault();
       const evId = node.getAttribute("data-ev-id");
@@ -1233,6 +1290,7 @@ function bindPointerInteractions(mountEl, {
       if (ev) onSelectEvent(ev);
     });
     node.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("[data-join-link]")) return;
       if (e.button !== 0) return;
       const evId = node.getAttribute("data-ev-id");
       const evAcct = node.getAttribute("data-ev-account");

@@ -400,6 +400,7 @@ public final class LocalCalendarService: @unchecked Sendable {
         let slug = CalendarAccountSlug.make(from: sourceTitle, sourceIdentifier: e.calendar.source.sourceIdentifier)
         let isMirror = (e.notes ?? "").localizedCaseInsensitiveContains(BusyMirrorEngine.noteMarker)
         let transparency = e.availability == .free ? "transparent" : "opaque"
+        let conferenceUrl = e.url.flatMap { Event.meetingLink(in: $0.absoluteString) != nil ? $0.absoluteString : nil }
         return Event(
             id: id,
             account: slug,
@@ -409,6 +410,7 @@ public final class LocalCalendarService: @unchecked Sendable {
             summary: e.title,
             location: e.location,
             description: e.notes,
+            conferenceUrl: conferenceUrl,
             start: start,
             end: end,
             allDay: e.isAllDay,

@@ -8,6 +8,7 @@ import {
   extractMeetingUrl,
   formatRangeHeading,
   getExternalDrag,
+  getMeetingInfo,
   localDayKey,
   parseDate,
   renderCalendarGrid,
@@ -191,6 +192,7 @@ const el = {
   hiddenEventsSection: document.getElementById("hiddenEventsSection"),
   refreshBtn: document.getElementById("refreshBtn"),
   calLoadingBar: document.getElementById("calLoadingBar"),
+  meetingJoinBar: document.getElementById("meetingJoinBar"),
   calendarNoticeBar: document.getElementById("calendarNoticeBar"),
   calendarMount: document.getElementById("calendarMount"),
   railSummary: document.getElementById("railSummary"),
@@ -970,9 +972,72 @@ function jumpToDate(dt) {
   navigateCalendar(dt);
 }
 
+function renderMeetingJoinBar() {
+  if (!el.meetingJoinBar) return;
+  if (!state.data) {
+    el.meetingJoinBar.hidden = true;
+    return;
+  }
+  const now = new Date();
+  const nowMs = now.getTime();
+  const leadMs = 15 * 60 * 1000;
+  const todayKey = localDayKey(now);
+  const candidates = collapseDuplicateEvents(visibleEvents())
+    .filter((ev) => {
+      if (!ev || ev.allDay || ev._isHiddenPreview || ev.eventType === "outOfOffice" || ev.myResponse === "declined") return false;
+      const s = parseDate(ev.start);
+      const e = parseDate(ev.end) || (s ? new Date(s.getTime() + 3600000) : null);
+      if (!s || !e) return false;
+      if (localDayKey(s) !== todayKey || e.getTime() <= nowMs) return false;
+      if (s.getTime() - nowMs > leadMs) return false;
+      return Boolean(getMeetingInfo(ev));
+    })
+    .sort((a, b) => (parseDate(a.start)?.getTime() || 0) - (parseDate(b.start)?.getTime() || 0));
+
+  const next = candidates[0];
+  if (!next) {
+    el.meetingJoinBar.hidden = true;
+    el.meetingJoinBar.innerHTML = "";
+    return;
+  }
+  const info = getMeetingInfo(next);
+  const s = parseDate(next.start);
+  const e = parseDate(next.end) || new Date(s.getTime() + 3600000);
+  const isLive = s.getTime() <= nowMs;
+  const mins = Math.max(1, Math.ceil((s.getTime() - nowMs) / 60000));
+  const endFmt = e.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const statusText = isLive ? `Now · until ${endFmt}` : `Starts in ${mins} min`;
+  const videoSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>`;
+
+  el.meetingJoinBar.hidden = false;
+  el.meetingJoinBar.innerHTML = `
+    <div class="meeting-join-meta">
+      <span class="meeting-join-dot${isLive ? " is-live" : ""}" aria-hidden="true"></span>
+      <button type="button" class="meeting-join-title-btn" id="mjOpenEventBtn" title="Open event details">${esc(next.summary || "Untitled meeting")}</button>
+      <span class="meeting-join-status tnum">${esc(statusText)}</span>
+    </div>
+    <div class="meeting-join-actions">
+      <button type="button" class="pane-action" id="mjCopyLinkBtn" title="Copy meeting link">Copy link</button>
+      <a class="btn-primary meeting-join-cta" href="${esc(info.url)}" target="_blank" rel="noopener noreferrer">${videoSvg}<span>${esc(info.shortLabel)}</span></a>
+    </div>
+  `;
+  el.meetingJoinBar.querySelector("#mjOpenEventBtn")?.addEventListener("click", () => openEventEditor(next));
+  el.meetingJoinBar.querySelector("#mjCopyLinkBtn")?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(info.url);
+      toast("Meeting link copied");
+    } catch {
+      toast("Could not copy meeting link", { type: "error" });
+    }
+  });
+}
+
 function renderAll({ skipTasksRail = false } = {}) {
   renderTopControls();
-  if (!state.data) return;
+  if (!state.data) {
+    renderMeetingJoinBar();
+    return;
+  }
 
   renderSidebarSync(state.data.status);
   renderVisibilityPickers();
@@ -1032,6 +1097,8 @@ function renderAll({ skipTasksRail = false } = {}) {
   } else {
     el.calendarNoticeBar.hidden = true;
   }
+
+  renderMeetingJoinBar();
 
   renderCalendarGrid(el.calendarMount, {
     anchorDate: state.anchorDate,
@@ -1508,14 +1575,25 @@ async function handleSetCardDueDays(card, daysFromToday) {
 function handleContextMenuEvent(e, ev) {
   const members = Array.isArray(ev._groupEvents) && ev._groupEvents.length > 1 ? ev._groupEvents : [ev];
   const primary = members[0];
-  const meetUrl = extractMeetingUrl(primary);
+  const meetInfo = getMeetingInfo(ev);
   const canRsvp = Boolean(primary.myResponse) && !primary.readOnly && primary.account !== "icloud" && primary.source !== "disconnected";
   const existingKeys = new Set(members.map((m) => `${m.account}/${m.calendarId || "primary"}`));
   const copyTargets = getWritableGoogleCalendars().filter((c) => !existingKeys.has(`${c.account}/${c.id || "primary"}`));
 
   const items = [];
-  if (meetUrl) {
-    items.push({ label: "Join video meeting", onClick: () => window.open(meetUrl, "_blank", "noopener,noreferrer") });
+  if (meetInfo) {
+    items.push({ label: meetInfo.label, onClick: () => window.open(meetInfo.url, "_blank", "noopener,noreferrer") });
+    items.push({
+      label: "Copy meeting link",
+      onClick: async () => {
+        try {
+          await navigator.clipboard.writeText(meetInfo.url);
+          toast("Meeting link copied");
+        } catch {
+          toast("Could not copy meeting link", { type: "error" });
+        }
+      },
+    });
   }
   items.push({ label: "Open details", onClick: () => openEventEditor(ev) });
   if (primary.eventType !== "outOfOffice") {
@@ -2362,11 +2440,6 @@ async function handleOpenConnections(newlyCreatedToken = null) {
   el.drawerTitle.textContent = "Settings & Connections";
   el.drawerBody.innerHTML = `<div class="skeleton-stack"><div class="skel-row"></div><div class="skel-row tall"></div></div>`;
   showDrawer();
-  let status;
-  let tokenResp;
-  let mirrorConfig;
-  let autoPrepConfig;
-  let aiStatus;
   let status, tokenResp, mirrorConfig, autoPrepConfig, granolaConfig, aiStatus;
   try {
     [status, tokenResp, mirrorConfig, autoPrepConfig, granolaConfig, aiStatus] = await Promise.all([
@@ -4000,6 +4073,7 @@ loadData().then(() => maybeShowWhatsNew());
 connectEventStream();
 setInterval(() => {
   const res = updateCalendarNowLine(el.calendarMount);
+  renderMeetingJoinBar();
   if (res?.dayChanged && !getExternalDrag()) loadData(false);
 }, 60000);
 setInterval(() => {

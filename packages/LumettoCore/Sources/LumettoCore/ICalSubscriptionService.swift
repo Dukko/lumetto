@@ -90,6 +90,7 @@ public enum ICalParser {
         var description: String?
         var location: String?
         var url: String?
+        var conferenceUrl: String?
         var status: String?
         var transparency: String?
         var dtStart: DateValue?
@@ -206,6 +207,8 @@ public enum ICalParser {
                 current?.location = unescape(value)
             case "URL":
                 current?.url = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            case "X-GOOGLE-CONFERENCE":
+                current?.conferenceUrl = value.trimmingCharacters(in: .whitespacesAndNewlines)
             case "STATUS":
                 current?.status = value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
             case "TRANSP":
@@ -357,6 +360,9 @@ public enum ICalParser {
 
         let cleanLoc = raw.location?.trimmingCharacters(in: .whitespacesAndNewlines)
         let transp = raw.transparency == "TRANSPARENT" ? "transparent" : "opaque"
+        let cleanConf = raw.conferenceUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let conferenceUrl = (cleanConf?.isEmpty == false ? cleanConf : nil)
+            ?? raw.url.flatMap { Event.meetingLink(in: $0)?.absoluteString }
 
         return Event(
             id: eventId,
@@ -367,6 +373,7 @@ public enum ICalParser {
             summary: raw.summary?.isEmpty == false ? raw.summary : "Untitled",
             location: cleanLoc?.isEmpty == true ? nil : cleanLoc,
             description: notes.isEmpty ? nil : notes,
+            conferenceUrl: conferenceUrl,
             start: startStr,
             end: endStr,
             allDay: allDay,

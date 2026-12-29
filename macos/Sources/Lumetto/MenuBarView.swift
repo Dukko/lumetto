@@ -78,7 +78,13 @@ struct MenuBarView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
                     if let url = event.meetingURL {
-                        Button("Join") { openURL(url) }.buttonStyle(.borderedProminent).controlSize(.small)
+                        Button { openURL(url) } label: {
+                            Label(event.meetingShortJoinLabel, systemImage: "video.fill")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.brass)
+                        .controlSize(.small)
                     }
                 }
             } else {

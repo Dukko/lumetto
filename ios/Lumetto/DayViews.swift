@@ -571,7 +571,10 @@ struct DayGrid: View {
 
     private func tile(_ event: Event, height: CGFloat) -> some View {
         let lampDim = store.lampFocus && !LampFocusWindow.contains(event: event)
-        return Button { mobile.route = .event(event) } label: {
+        let past = (event.endDate ?? .distantFuture) < .now
+        let joinURL = (!past && !event.isDeclined && !event.isOOO) ? event.meetingURL : nil
+        let showJoinText = joinURL != nil && height >= 34
+        let baseButton = Button { mobile.route = .event(event) } label: {
             HStack(alignment: .top, spacing: 5) {
                 if event.copies == nil {
                     Circle().fill(event.tint).frame(width: 6, height: 6)
@@ -594,7 +597,11 @@ struct DayGrid: View {
                         Text(s.clock).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
-                Spacer(minLength: 0)
+                if joinURL != nil {
+                    Spacer(minLength: showJoinText ? 54 : 26)
+                } else {
+                    Spacer(minLength: 0)
+                }
             }
             .padding(.horizontal, 6).padding(.vertical, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -622,12 +629,40 @@ struct DayGrid: View {
             CopyButtons(event: event)
             HideButtons(event: event)
             if let url = event.meetingURL {
-                Button("Join video meeting", systemImage: "video") { openURL(url) }
+                Button(event.meetingJoinLabel, systemImage: "video.fill") { openURL(url) }
+                Button("Copy Meeting Link", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = url.absoluteString
+                }
             }
             if !event.isReadOnly {
                 Button("Move 15 minutes later", systemImage: "clock") { push(event, minutes: 15) }
                 Button("Move 1 hour later", systemImage: "clock") { push(event, minutes: 60) }
                 Button("Move to next day", systemImage: "calendar") { push(event, days: 1) }
+            }
+        }
+
+        return ZStack(alignment: height >= 34 ? .topTrailing : .trailing) {
+            if let url = event.meetingURL {
+                baseButton.accessibilityAction(named: event.meetingJoinLabel) { openURL(url) }
+            } else {
+                baseButton
+            }
+            if let url = joinURL {
+                Button { openURL(url) } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "video.fill").font(.system(size: 10, weight: .semibold))
+                        if showJoinText {
+                            Text("Join").font(.caption2.weight(.semibold))
+                        }
+                    }
+                    .foregroundStyle(Color.canvas)
+                    .padding(.horizontal, showJoinText ? 7 : 6)
+                    .padding(.vertical, showJoinText ? 4 : 3)
+                    .background(Color.brass, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(4)
+                .accessibilityLabel(event.meetingJoinLabel)
             }
         }
     }

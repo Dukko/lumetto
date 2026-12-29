@@ -79,6 +79,7 @@ struct EventSheet: View {
     @State private var confirmDelete = false
     @State private var saving = false
     @State private var asking = false
+    @State private var copiedLink = false
 
     private var dirty: Bool {
         editing && !NSDictionary(dictionary: draft.body(ooo: current.isOOO))
@@ -154,7 +155,40 @@ struct EventSheet: View {
                     .foregroundStyle(event.tint)
             }
             if let url = event.meetingURL {
-                Button("Join video meeting", systemImage: "video.fill") { openURL(url) }.bold()
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Button {
+                            openURL(url)
+                        } label: {
+                            Label(event.meetingJoinLabel, systemImage: "video.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.brass)
+
+                        Button {
+                            UIPasteboard.general.string = url.absoluteString
+                            mobile.ticks += 1
+                            copiedLink = true
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(1500))
+                                copiedLink = false
+                            }
+                        } label: {
+                            Label(copiedLink ? "Copied" : "Copy", systemImage: copiedLink ? "checkmark" : "doc.on.doc")
+                                .font(.subheadline)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    if let host = url.host, !host.isEmpty {
+                        Text(host)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.vertical, 2)
             }
             if let location = event.location, !location.isEmpty, !location.hasPrefix("http") {
                 Button(location, systemImage: "mappin.and.ellipse") {

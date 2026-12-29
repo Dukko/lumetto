@@ -909,6 +909,77 @@ struct LampFocusBanner: View {
     }
 }
 
+#if os(macOS)
+/// Calm brass-tinted strip offering one-click Join for a meeting happening now or starting within 15 minutes.
+struct LiveMeetingStrip: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.openURL) private var openURL
+    @StateObject private var copied = Box(false)
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let now = context.date
+            if let event = store.events.joinableImminentMeeting(at: now, within: 15 * 60),
+               let url = event.meetingURL,
+               let start = event.startDate,
+               let end = event.endDate {
+                let live = start <= now
+                let mins = max(1, Int((start.timeIntervalSince(now) / 60).rounded(.up)))
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(Color.brass)
+                        .frame(width: 7, height: 7)
+                    Button {
+                        store.editor = .event(event)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(event.summary ?? "Untitled meeting")
+                                .fontWeight(.semibold)
+                                .lineLimit(1)
+                            Text(live ? "Now · until \(end.clock)" : "Starts in \(mins) min")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Spacer(minLength: 8)
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                        copied.value = true
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(1500))
+                            copied.value = false
+                        }
+                    } label: {
+                        Image(systemName: copied.value ? "checkmark" : "doc.on.doc")
+                            .foregroundStyle(copied.value ? Color.brass : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(copied.value ? "Copied meeting link" : "Copy meeting link")
+                    .accessibilityLabel(copied.value ? "Copied meeting link" : "Copy meeting link")
+                    Button {
+                        openURL(url)
+                    } label: {
+                        Label(event.meetingShortJoinLabel, systemImage: "video.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.brass)
+                    .controlSize(.small)
+                    .help(event.meetingJoinLabel)
+                }
+                .font(.caption)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.brass.opacity(0.11))
+            }
+        }
+    }
+}
+#endif
+
 /// Quiet warm desk-lamp empty state when nothing remains due today.
 struct AllClearLampView: View {
     var title: String = "All clear for today"

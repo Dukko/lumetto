@@ -8,7 +8,11 @@ struct EventMenu: View {
 
     var body: some View {
         if let url = event.meetingURL {
-            Button("Join Video Meeting", systemImage: "video") { openURL(url) }
+            Button(event.meetingJoinLabel, systemImage: "video.fill") { openURL(url) }
+            Button("Copy Meeting Link", systemImage: "doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            }
         }
         Button("Open", systemImage: "info.circle") { store.editor = .event(event) }
         if !event.isOOO {

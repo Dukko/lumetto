@@ -239,9 +239,11 @@ private struct EventEditor: View {
     @Binding var index: Int
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @StateObject private var draft: Box<EventDraft>
     @StateObject private var confirmDelete = Box(false)
     @StateObject private var confirmDiscard = Box(false)
+    @StateObject private var copiedLink = Box(false)
 
     init(event: Event, shown: Event, index: Binding<Int>) {
         self.event = event
@@ -285,7 +287,40 @@ private struct EventEditor: View {
             if store.isHidden(event) {
                 Text("Hidden from Lumetto. It is still on your calendar.").foregroundStyle(.secondary)
             }
-            if let url = event.meetingURL { Link("Join video meeting", destination: url) }
+            if let url = event.meetingURL {
+                HStack(spacing: 8) {
+                    Button {
+                        openURL(url)
+                    } label: {
+                        Label(event.meetingJoinLabel, systemImage: "video.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.brass)
+
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                        copiedLink.value = true
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(1500))
+                            copiedLink.value = false
+                        }
+                    } label: {
+                        Label(copiedLink.value ? "Copied" : "Copy link", systemImage: copiedLink.value ? "checkmark" : "doc.on.doc")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Spacer(minLength: 0)
+
+                    if let host = url.host, !host.isEmpty {
+                        Text(host)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
             InviteSection(event: event)
             if let block = store.timeblock(for: event) {
                 LinkedItemSection(block: block, open: { store.editor = .card($0) },
