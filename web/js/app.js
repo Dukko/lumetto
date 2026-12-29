@@ -366,6 +366,11 @@ function isCalendarVisible(account, calendarId, calendarName = "") {
   return account === "icloud" ? false : cid === "primary";
 }
 
+function isCalendarShown(account, calendarId, calendarName = "") {
+  const acct = normalizeEventAccount(account);
+  return Boolean(state.visibleSources[acct]) && isCalendarVisible(acct, calendarId || "primary", calendarName || "");
+}
+
 function isTaskListVisible(kind, idOrName) {
   if (!idOrName) return true;
   const key = `${kind}/${idOrName}`;
@@ -2220,6 +2225,7 @@ async function handleOpenConnections(newlyCreatedToken = null) {
       enabled: state.alertsEnabled,
       leadMinutes: state.alertsLead,
       mutedCalendars: state.mutedCalendars,
+      isCalendarShown: (cal) => isCalendarShown(cal.account, cal.id || "primary", cal.name || ""),
     },
     calendars: state.calendars,
     onUpdateAlerts: async ({ enabled, leadMinutes }) => {
@@ -2507,6 +2513,7 @@ async function handleOpenCalendarManager() {
     bodyEl: el.drawerBody,
     calendars: state.calendars,
     mutedCalendars: state.mutedCalendars,
+    isCalendarShown: (cal) => isCalendarShown(cal.account, cal.id || "primary", cal.name || ""),
     onToggleMute: (calKey, muted) => {
       if (muted) state.mutedCalendars[calKey] = true;
       else delete state.mutedCalendars[calKey];
@@ -3644,6 +3651,7 @@ function checkUpcomingMeetingAlerts() {
   let changed = false;
   for (const ev of events) {
     if (ev.allDay || ev.myResponse === "declined" || isEventHidden(ev)) continue;
+    if (!isCalendarShown(ev.account, ev.calendarId || "primary", ev.calendarName || "")) continue;
     const calKey = `${ev.account || "personal"}/${ev.calendarId || "primary"}`;
     if (state.mutedCalendars?.[calKey]) continue;
     const s = parseDate(ev.start);

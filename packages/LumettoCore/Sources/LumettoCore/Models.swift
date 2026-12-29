@@ -388,14 +388,20 @@ extension Event {
         "cal:\(account ?? "personal"):\(calendarId ?? "primary")"
     }
 
-    /// True if this event (or at least one collapsed copy of it) belongs to a calendar
+    /// True if this event (or at least one collapsed copy of it) belongs to a visible calendar
     /// whose notifications are enabled (not in `mutedCalendarKeys`).
-    public func isAlertAllowed(mutedCalendarKeys: Set<String>) -> Bool {
-        guard !mutedCalendarKeys.isEmpty else { return true }
+    public func isAlertAllowed(
+        mutedCalendarKeys: Set<String>,
+        isCalendarVisible: (String?, String?) -> Bool = { _, _ in true }
+    ) -> Bool {
         if let copies, !copies.isEmpty {
-            return copies.contains { !mutedCalendarKeys.contains(Self.calendarKey($0.account, $0.calendarId)) }
+            return copies.contains { copy in
+                isCalendarVisible(copy.account, copy.calendarId)
+                    && !mutedCalendarKeys.contains(Self.calendarKey(copy.account, copy.calendarId))
+            }
         }
-        return !mutedCalendarKeys.contains(Self.calendarKey(account, calendarId))
+        return isCalendarVisible(account, calendarId)
+            && !mutedCalendarKeys.contains(Self.calendarKey(account, calendarId))
     }
 
     /// Spoken summary shared by macOS and iOS VoiceOver labels.

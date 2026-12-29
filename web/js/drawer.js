@@ -1346,6 +1346,7 @@ export function openCalendarManagerDrawer({
   bodyEl,
   calendars = [],
   mutedCalendars = {},
+  isCalendarShown = null,
   onToggleMute = null,
   onCreateCalendar,
   onSubscribeCalendar,
@@ -1371,6 +1372,7 @@ export function openCalendarManagerDrawer({
         const canEdit = acct !== "icloud" && !c.readOnly;
         const canDelete = acct !== "icloud" && !isPrimary;
         const muted = Boolean(mutedCalendars?.[key]);
+        const shown = typeof isCalendarShown === "function" ? Boolean(isCalendarShown(c)) : true;
         const roleBadge = acct === "icloud"
           ? "Read-only"
           : isPrimary
@@ -1382,7 +1384,9 @@ export function openCalendarManagerDrawer({
                 : "Subscribed";
         const safeColor = /^#[0-9a-fA-F]{6}$/.test(c.color || "") ? c.color : (acct === "work" ? "#c76565" : acct === "personal" ? "#6ba07d" : "#8d9be0");
         const muteBtn = onToggleMute
-          ? `<button type="button" class="pane-action" data-cm-mute="${esc(key)}" title="${muted ? "Unmute alerts for this calendar" : "Mute alerts for this calendar"}" aria-pressed="${muted}">${muted ? "Muted" : "Alerts on"}</button>`
+          ? (shown
+              ? `<button type="button" class="pane-action" data-cm-mute="${esc(key)}" title="${muted ? "Unmute alerts for this calendar" : "Mute alerts for this calendar"}" aria-pressed="${muted}">${muted ? "Muted" : "Alerts on"}</button>`
+              : `<button type="button" class="pane-action" disabled title="Hidden calendars automatically have alerts off">Hidden · Off</button>`)
           : "";
         return `
           <div class="cal-mgr-row" data-cm-row="${esc(key)}">
@@ -1952,17 +1956,21 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
             ? "Permission granted."
             : "You'll be asked for notification permission when enabled.";
       const muted = alertSettings.mutedCalendars || {};
-      const calRows = (calendars || []).map((c) => {
+      const isShown = typeof alertSettings.isCalendarShown === "function" ? alertSettings.isCalendarShown : () => true;
+      const orderedCalendars = [...(calendars || [])].sort((a, b) => Number(Boolean(isShown(b))) - Number(Boolean(isShown(a))));
+      const calRows = orderedCalendars.map((c) => {
         const cid = c.id || "primary";
         const key = `${c.account}/${cid}`;
         const acctLabel = c.account === "work" ? "Work" : c.account === "icloud" ? "iCloud" : "Personal";
+        const shown = Boolean(isShown(c));
+        const checked = shown && !muted[key];
         return `
-          <label class="sync-switch-row">
+          <label class="sync-switch-row" style="${shown ? "" : "opacity:0.6"}">
             <span class="sync-switch-meta">
               <strong>${esc(c.name || cid)}</strong>
-              <span>${esc(acctLabel)}</span>
+              <span>${esc(acctLabel)}${shown ? "" : " · Hidden"}</span>
             </span>
-            <input type="checkbox" data-alert-cal="${esc(key)}" ${muted[key] ? "" : "checked"}>
+            <input type="checkbox" data-alert-cal="${esc(key)}" ${checked ? "checked" : ""} ${shown ? "" : "disabled"}>
           </label>`;
       }).join("");
       return `
@@ -1984,6 +1992,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
           </select>
         </div>
         ${calRows ? `<div class="sync-switch-list">${calRows}</div>` : `<span class="hint">No calendars loaded yet.</span>`}
+        <span class="hint">Hidden calendars automatically have alerts off.</span>
       </div>
     </div>`;
     })() : ""}

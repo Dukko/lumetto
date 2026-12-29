@@ -336,7 +336,7 @@ private struct CalendarChoices: View {
     }
 
     @ViewBuilder private func mutedBadge(for calendar: CalendarInfo) -> some View {
-        if !store.isNotificationsEnabled(for: calendar) {
+        if store.isCalendarVisible(calendar) && store.isCalendarMuted(calendar) {
             Image(systemName: "bell.slash")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -345,7 +345,7 @@ private struct CalendarChoices: View {
     }
 
     private func muteMenuButton(for calendar: CalendarInfo) -> some View {
-        let muted = !store.isNotificationsEnabled(for: calendar)
+        let muted = store.isCalendarMuted(calendar)
         return Button(
             muted ? "Enable Notifications" : "Mute Notifications",
             systemImage: muted ? "bell" : "bell.slash"
@@ -378,15 +378,19 @@ private struct CalendarChoices: View {
                     Button("Edit") { activeSheet = .edit(calendar) }.tint(.blue)
                 }
                 .contextMenu {
-                    muteMenuButton(for: calendar)
-                    Divider()
+                    if store.isCalendarVisible(calendar) {
+                        muteMenuButton(for: calendar)
+                        Divider()
+                    }
                     Button("Edit Calendar…", systemImage: "pencil") { activeSheet = .edit(calendar) }
                     Button("Delete Calendar…", systemImage: "trash", role: .destructive) { pendingDelete = calendar }
                 }
         } else {
             row
                 .contextMenu {
-                    muteMenuButton(for: calendar)
+                    if store.isCalendarVisible(calendar) {
+                        muteMenuButton(for: calendar)
+                    }
                 }
         }
     }
@@ -429,8 +433,10 @@ private struct CalendarChoices: View {
                         Button("Edit") { activeSheet = .edit(cal) }.tint(.blue)
                     }
                     .contextMenu {
-                        muteMenuButton(for: cal)
-                        Divider()
+                        if store.isCalendarVisible(cal) {
+                            muteMenuButton(for: cal)
+                            Divider()
+                        }
                         Button("Edit Subscription…", systemImage: "pencil") { activeSheet = .edit(cal) }
                         Button("Refresh Subscriptions", systemImage: "arrow.triangle.2.circlepath") {
                             Task { await store.refreshSubscribedCalendars() }
@@ -467,7 +473,9 @@ private struct CalendarChoices: View {
                     CalendarColorPicker(account: calendar.account, calendar: calendar)
                 }
                 .contextMenu {
-                    muteMenuButton(for: calendar)
+                    if store.isCalendarVisible(calendar) {
+                        muteMenuButton(for: calendar)
+                    }
                 }
             }
         } footer: {
@@ -495,8 +503,10 @@ private struct CalendarChoices: View {
                     Button("Edit") { activeSheet = .edit(calendar) }.tint(.blue)
                 }
                 .contextMenu {
-                    muteMenuButton(for: calendar)
-                    Divider()
+                    if store.isCalendarVisible(calendar) {
+                        muteMenuButton(for: calendar)
+                        Divider()
+                    }
                     Button("Edit Calendar…", systemImage: "pencil") { activeSheet = .edit(calendar) }
                     if calendar.canUnsubscribeInGoogle {
                         Button("Unsubscribe…", systemImage: "trash", role: .destructive) { pendingDelete = calendar }

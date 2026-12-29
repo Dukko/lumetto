@@ -468,11 +468,13 @@ struct AlertChoices: View {
 
     private var groups: [CalendarAccountGroup] { store.alertCalendarGroups }
     private var allAlertCalendars: [CalendarInfo] { groups.flatMap(\.calendars) }
-    private var mutedCount: Int { allAlertCalendars.filter { !store.isNotificationsEnabled(for: $0) }.count }
+    private var visibleAlertCalendars: [CalendarInfo] { allAlertCalendars.filter { store.isCalendarVisible($0) } }
+    private var mutedCount: Int { visibleAlertCalendars.filter { !store.isNotificationsEnabled(for: $0) }.count }
     private var calendarSummary: String {
         if allAlertCalendars.isEmpty { return "None loaded" }
+        if visibleAlertCalendars.isEmpty { return "All hidden" }
         if mutedCount == 0 { return "All on" }
-        if mutedCount == allAlertCalendars.count { return "All off" }
+        if mutedCount == visibleAlertCalendars.count { return "All off" }
         return "\(mutedCount) muted"
     }
 
@@ -514,7 +516,7 @@ struct AlertChoices: View {
 
     #if os(macOS)
     @ViewBuilder private var macOSCalendarAlertSections: some View {
-        let allCals = allAlertCalendars
+        let visibleCals = visibleAlertCalendars
         let anyMuted = mutedCount > 0
         if groups.isEmpty {
             Section("Calendar notifications") {
@@ -524,11 +526,15 @@ struct AlertChoices: View {
             .disabled(!events)
         } else {
             ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                let ordered = group.calendars.filter { store.isCalendarVisible($0) }
+                    + group.calendars.filter { !store.isCalendarVisible($0) }
                 Section {
-                    ForEach(group.calendars) { cal in
+                    ForEach(ordered) { cal in
+                        let visible = store.isCalendarVisible(cal)
                         Toggle(isOn: Binding(
                             get: { store.isNotificationsEnabled(for: cal) },
                             set: { enabled in
+                                guard visible else { return }
                                 store.setNotificationsEnabled(enabled, for: cal)
                                 Task { await alerts.plan() }
                             }
@@ -536,24 +542,26 @@ struct AlertChoices: View {
                             HStack(spacing: 8) {
                                 Circle()
                                     .fill(store.color(account: cal.account, calendar: cal.id))
+                                    .opacity(visible ? 1 : 0.45)
                                     .frame(width: 8, height: 8)
                                 Text(cal.name)
-                                if !store.isShown(Store.calendarKey(cal.account, cal.id)) {
+                                if !visible {
                                     Text("Hidden")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
                             }
                         }
+                        .disabled(!visible)
                     }
                 } header: {
                     HStack {
                         Text(group.title)
                         Spacer()
-                        if index == 0 && !allCals.isEmpty {
+                        if index == 0 && !visibleCals.isEmpty {
                             Button(anyMuted ? "Enable All" : "Mute All") {
                                 let target = anyMuted
-                                for cal in allCals {
+                                for cal in visibleCals {
                                     store.setNotificationsEnabled(target, for: cal)
                                 }
                                 Task { await alerts.plan() }
@@ -564,7 +572,7 @@ struct AlertChoices: View {
                     }
                 } footer: {
                     if index == groups.count - 1 {
-                        Text("Notifications are disabled per calendar on this Mac. Muted calendars still appear on your schedule.")
+                        Text("Hidden calendars automatically have notifications off. Muted calendars still appear on your schedule.")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -582,7 +590,8 @@ struct CalendarAlertChoices: View {
 
     private var groups: [CalendarAccountGroup] { store.alertCalendarGroups }
     private var allCals: [CalendarInfo] { groups.flatMap(\.calendars) }
-    private var anyMuted: Bool { allCals.contains { !store.isNotificationsEnabled(for: $0) } }
+    private var visibleCals: [CalendarInfo] { allCals.filter { store.isCalendarVisible($0) } }
+    private var anyMuted: Bool { visibleCals.contains { !store.isNotificationsEnabled(for: $0) } }
 
     var body: some View {
         Form {
@@ -593,11 +602,15 @@ struct CalendarAlertChoices: View {
                 }
             } else {
                 ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                    let ordered = group.calendars.filter { store.isCalendarVisible($0) }
+                        + group.calendars.filter { !store.isCalendarVisible($0) }
                     Section {
-                        ForEach(group.calendars) { cal in
+                        ForEach(ordered) { cal in
+                            let visible = store.isCalendarVisible(cal)
                             Toggle(isOn: Binding(
                                 get: { store.isNotificationsEnabled(for: cal) },
                                 set: { enabled in
+                                    guard visible else { return }
                                     store.setNotificationsEnabled(enabled, for: cal)
                                     Task { await alerts.plan() }
                                 }
@@ -605,10 +618,11 @@ struct CalendarAlertChoices: View {
                                 HStack(spacing: 10) {
                                     Circle()
                                         .fill(store.color(account: cal.account, calendar: cal.id))
+                                        .opacity(visible ? 1 : 0.45)
                                         .frame(width: 10, height: 10)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(cal.name)
-                                        if !store.isShown(Store.calendarKey(cal.account, cal.id)) {
+                                        if !visible {
                                             Text("Hidden from calendar")
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
@@ -616,12 +630,13 @@ struct CalendarAlertChoices: View {
                                     }
                                 }
                             }
+                            .disabled(!visible)
                         }
                     } header: {
                         Text(group.title)
                     } footer: {
                         if index == groups.count - 1 {
-                            Text("Muted calendars won't send event notifications on this device. They still appear on your schedule.")
+                            Text("Hidden calendars automatically have notifications off. Muted calendars still appear on your schedule.")
                         }
                     }
                 }
@@ -630,11 +645,11 @@ struct CalendarAlertChoices: View {
         .navigationTitle("Calendar Alerts")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !allCals.isEmpty {
+            if !visibleCals.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     Button(anyMuted ? "Enable All" : "Mute All") {
                         let target = anyMuted
-                        for cal in allCals {
+                        for cal in visibleCals {
                             store.setNotificationsEnabled(target, for: cal)
                         }
                         Task { await alerts.plan() }

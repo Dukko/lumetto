@@ -502,20 +502,31 @@ final class Store: ObservableObject {
         for key in keys { next[key] = nil }
         hiddenEvents = next
     }
+    /// Whether an account/calendar pair is currently toggled on (neither its account/source nor the calendar itself is hidden).
+    func isCalendarVisible(account: String?, calendarId: String?) -> Bool {
+        if isLocalMode {
+            let acct = account ?? "local"
+            guard !hiddenAccounts.contains(acct) else { return false }
+            return isShown(Store.calendarKey(acct, calendarId))
+        }
+        if account == SubscribedCalendar.accountSlug {
+            return !hiddenAccounts.contains(SubscribedCalendar.accountSlug)
+                && isShown(Store.calendarKey(SubscribedCalendar.accountSlug, calendarId))
+        }
+        if account == ICloudCalendars.account {
+            return useICloud && isShown(Store.calendarKey(account, calendarId))
+        }
+        let source: Source = account == "work" ? .work : .personal
+        return !hidden.contains(source) && isShown(Store.calendarKey(account, calendarId))
+    }
+
+    func isCalendarVisible(_ calendar: CalendarInfo) -> Bool {
+        isCalendarVisible(account: calendar.account, calendarId: calendar.id)
+    }
+
     /// Whether its account and calendar are switched on.
     func isVisible(_ event: Event) -> Bool {
-        if isLocalMode {
-            let acct = event.account ?? "local"
-            guard !hiddenAccounts.contains(acct) else { return false }
-            return isShown(Store.calendarKey(acct, event.calendarId))
-        }
-        if event.account == SubscribedCalendar.accountSlug {
-            return !hiddenAccounts.contains(SubscribedCalendar.accountSlug)
-                && isShown(Store.calendarKey(SubscribedCalendar.accountSlug, event.calendarId))
-        }
-        let source = event.account == ICloudCalendars.account
-            ? useICloud : !hidden.contains(event.account == "work" ? .work : .personal)
-        return source && isShown(Store.calendarKey(event.account, event.calendarId))
+        isCalendarVisible(account: event.account, calendarId: event.calendarId)
     }
 
     /// Dynamic calendar groups derived from `EKCalendar.source.title` in Local-First mode,
@@ -637,8 +648,16 @@ final class Store: ObservableObject {
         if shown == Store.startsHidden(key) { hiddenLists.insert(key) } else { hiddenLists.remove(key) }
     }
 
+    func isCalendarMuted(for account: String?, calendarId: String?) -> Bool {
+        mutedCalendars.contains(Store.calendarKey(account, calendarId))
+    }
+
+    func isCalendarMuted(_ calendar: CalendarInfo) -> Bool {
+        isCalendarMuted(for: calendar.account, calendarId: calendar.id)
+    }
+
     func isNotificationsEnabled(for account: String?, calendarId: String?) -> Bool {
-        !mutedCalendars.contains(Store.calendarKey(account, calendarId))
+        isCalendarVisible(account: account, calendarId: calendarId) && !isCalendarMuted(for: account, calendarId: calendarId)
     }
 
     func isNotificationsEnabled(for calendar: CalendarInfo) -> Bool {
@@ -659,7 +678,9 @@ final class Store: ObservableObject {
     }
 
     func shouldAlert(for event: Event) -> Bool {
-        event.isAlertAllowed(mutedCalendarKeys: mutedCalendars)
+        event.isAlertAllowed(mutedCalendarKeys: mutedCalendars) { account, calendarId in
+            isCalendarVisible(account: account, calendarId: calendarId)
+        }
     }
 
     /// All known calendars grouped by account for per-calendar notification settings.
@@ -685,19 +706,7 @@ final class Store: ObservableObject {
 
     /// Number of known calendars currently excluded from the calendar grid.
     var hiddenCalendarCount: Int {
-        alertCalendarGroups.flatMap(\.calendars).filter { cal in
-            if isLocalMode {
-                return hiddenAccounts.contains(cal.account) || !isShown(Store.calendarKey(cal.account, cal.id))
-            }
-            if cal.account == SubscribedCalendar.accountSlug {
-                return hiddenAccounts.contains(SubscribedCalendar.accountSlug) || !isShown(Store.calendarKey(cal.account, cal.id))
-            }
-            if cal.account == ICloudCalendars.account {
-                return !useICloud || !isShown(Store.calendarKey(cal.account, cal.id))
-            }
-            let source: Source = cal.account == "work" ? .work : .personal
-            return hidden.contains(source) || !isShown(Store.calendarKey(cal.account, cal.id))
-        }.count
+        alertCalendarGroups.flatMap(\.calendars).filter { !isCalendarVisible($0) }.count
     }
 
     /// Offline, or on a server without this, the list stays as it was.

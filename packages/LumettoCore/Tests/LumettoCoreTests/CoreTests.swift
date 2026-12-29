@@ -459,6 +459,34 @@ final class CarPlayCoreTests: XCTestCase {
         XCTAssertFalse(fallback.isAlertAllowed(mutedCalendarKeys: mutedFallback))
     }
 
+    func testEventAlertAllowedRespectsHiddenCalendarsAndCollapsedCopies() {
+        let primary = Event(id: "1", account: "work", calendarId: "primary", summary: "1:1")
+        let hidden = Event(id: "2", account: "work", calendarId: "hidden", summary: "Hidden Event")
+        let visibleMuted = Event(id: "3", account: "work", calendarId: "muted", summary: "Muted Event")
+
+        let isVisible: (String?, String?) -> Bool = { account, calendarId in
+            !(account == "work" && calendarId == "hidden")
+        }
+
+        // Hidden calendar returns false even when mutedCalendarKeys is empty.
+        XCTAssertFalse(hidden.isAlertAllowed(mutedCalendarKeys: [], isCalendarVisible: isVisible))
+        // Visible unmuted calendar returns true.
+        XCTAssertTrue(primary.isAlertAllowed(mutedCalendarKeys: [], isCalendarVisible: isVisible))
+
+        var hiddenAndVisibleUnmuted = hidden
+        hiddenAndVisibleUnmuted.copies = [hidden, primary]
+        XCTAssertTrue(hiddenAndVisibleUnmuted.isAlertAllowed(mutedCalendarKeys: [], isCalendarVisible: isVisible))
+
+        var hiddenAndVisibleMuted = hidden
+        hiddenAndVisibleMuted.copies = [hidden, visibleMuted]
+        let mutedSet: Set<String> = [Event.calendarKey("work", "muted")]
+        XCTAssertFalse(hiddenAndVisibleMuted.isAlertAllowed(mutedCalendarKeys: mutedSet, isCalendarVisible: isVisible))
+
+        var allHidden = hidden
+        allHidden.copies = [hidden, Event(id: "4", account: "work", calendarId: "hidden", summary: "Hidden Copy")]
+        XCTAssertFalse(allHidden.isAlertAllowed(mutedCalendarKeys: [], isCalendarVisible: isVisible))
+    }
+
     func testCaptureItemRequestIncludesCalendarIDWhenSet() {
         var item = CaptureItem(kind: .event, title: "Planning", start: now, account: "icloud")
         XCTAssertNil(item.request.body["calendarId"])
