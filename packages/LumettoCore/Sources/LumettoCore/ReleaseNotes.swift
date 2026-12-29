@@ -68,9 +68,24 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 15
+    public static let currentBuild: Int = 16
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.0-b16",
+            displayVersion: "1.0 (16)",
+            build: 16,
+            tag: "v1.0-b16",
+            date: "2026-12-29",
+            headline: nil,
+            subtitle: nil,
+            highlights: [],
+            added: [
+                "Show dated cards on calendar timeline without calendar event duplication",
+            ],
+            fixed: [],
+            changed: []
+        ),
         ReleaseEntry(
             id: "v1.0-b15",
             displayVersion: "1.0 (15)",

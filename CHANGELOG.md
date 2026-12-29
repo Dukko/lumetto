@@ -4,6 +4,11 @@ All notable changes to Lumetto are documented in this file.
 
 Pre-launch TestFlight builds stay on marketing version `1.0` (`1.0.0`) with an explicit, incrementing build number tracked in `VERSION` (tagged `v1.0-b<build>`). Post-launch releases follow Semantic Versioning (`1.0.x`, `1.1.0`, … tagged `vX.Y.Z`).
 
+## [1.0 (16)] - 2026-12-29 (`v1.0-b16`)
+
+### Added
+- feat(trello): show dated cards on calendar timeline without calendar event duplication
+
 ## [1.0 (15)] - 2026-12-28 (`v1.0-b15`)
 
 ### Added
