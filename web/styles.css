@@ -944,6 +944,7 @@ a {
   transition: opacity 120ms var(--ease);
 }
 .cal-source-row:hover .row-ooo-btn,
+.cal-source-row:focus-within .row-ooo-btn,
 .row-ooo-btn:focus-visible { opacity: 1; }
 
 /* Nested calendar & task list pickers */
@@ -2316,7 +2317,22 @@ body.is-dragging .allday-span-bar { pointer-events: none; }
   transition: opacity 120ms var(--ease);
 }
 .task-row:hover .task-jump-btn,
+.task-row:focus-within .task-jump-btn,
 .task-jump-btn:focus-visible { opacity: 1; }
+
+.chip-text-btn,
+.task-body-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.chip-text-btn { min-width: 0; }
+.task-body-btn { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.sub-cal-label { flex: 1; min-width: 0; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .kind-pill {
   font-size: 11px;
@@ -3581,14 +3597,14 @@ dialog.confirm-dialog::backdrop { background: var(--scrim-bg); backdrop-filter: 
   .app-shell { grid-template-columns: 1fr; }
   .app-rail { display: none; }
   .mobile-only-btn { display: grid; }
-  .mobile-tabs { display: flex; }
+  .mobile-tabs { display: flex; order: 3; border-top: 1px solid var(--border); border-bottom: none; padding-bottom: env(safe-area-inset-bottom, 0); }
   .workspace, .workspace.no-left, .workspace.no-right, .workspace.no-left.no-right,
   .workspace.agent-open, .workspace.no-left.agent-open, .workspace.no-right.agent-open, .workspace.no-left.no-right.agent-open { grid-template-columns: 1fr; }
   .calendar-pane, .tasks-rail, .left-sidebar, .agent-sidebar { display: none; border-right: none; border-left: none; }
   .workspace .calendar-pane.active-mobile,
   .workspace .tasks-rail.active-mobile,
   .workspace .left-sidebar.active-mobile,
-  .workspace .agent-sidebar.active-mobile { display: flex !important; }
+  .workspace .agent-sidebar.active-mobile:not([hidden]) { display: flex !important; }
   .workspace .tasks-rail.mobile-drawer-open {
     position: fixed;
     top: 0;
@@ -3599,10 +3615,33 @@ dialog.confirm-dialog::backdrop { background: var(--scrim-bg); backdrop-filter: 
     display: flex !important;
     box-shadow: var(--shadow-drawer);
   }
-  .topbar { padding: 6px 10px; flex-wrap: wrap; }
+  .topbar { padding: 6px 10px; flex-wrap: wrap; gap: 6px; }
+  .topbar-right { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
   .range-heading { font-size: 14.5px; }
   .capacity-pill, .week-pill, .cmd-dock-wrap, .day-custom-select, #toggleLeftBtn, #toggleRightBtn { display: none; }
   .field-row { grid-template-columns: 1fr; }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .row-ooo-btn,
+  .task-jump-btn { opacity: 1; }
+}
+
+@media (max-width: 780px), (pointer: coarse) {
+  .mobile-tab { min-height: 44px; }
+  .icon-btn.sm,
+  .nav-today-btn,
+  .mc-nav-btn,
+  .mc-day,
+  .rsvp-btn,
+  .btn-primary,
+  .drawer-head .icon-btn {
+    min-height: 40px;
+    min-width: 40px;
+  }
+  .task-check { width: 22px; height: 22px; }
+  .chip-check { width: 18px; height: 18px; }
+  .cal-color-swatch { width: 18px; height: 18px; }
 }
 
 /* AI Agent Sidebar */
@@ -3614,7 +3653,6 @@ dialog.confirm-dialog::backdrop { background: var(--scrim-bg); backdrop-filter: 
   min-height: 0;
   overflow: hidden;
 }
-.agent-sidebar[hidden] { display: none; }
 
 .agent-head {
   padding: 12px 12px 10px;

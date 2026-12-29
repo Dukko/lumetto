@@ -291,12 +291,12 @@ export function createAgentSidebar({ mountEl, onOpenSettings, onActionApplied, g
         ${errBanner}
       </div>
 
-      <div class="agent-messages" id="agentMessages">
+      <div class="agent-messages" id="agentMessages" aria-live="polite" aria-relevant="additions">
         ${renderMessagesHtml()}
       </div>
 
       <form class="agent-composer" id="agentForm">
-        <textarea id="agentInput" rows="1" placeholder="${status && !status.configured ? "Configure BYOK AI first…" : "Ask about your day, tasks, or notes…"}" ${status && !status.configured ? "disabled" : ""}></textarea>
+        <textarea id="agentInput" rows="1" aria-label="Message Assistant" placeholder="${status && !status.configured ? "Configure BYOK AI first…" : "Ask about your day, tasks, or notes…"}" ${status && !status.configured ? "disabled" : ""}></textarea>
         ${streaming
           ? `<button type="button" class="btn-ghost agent-send-btn" id="agentStopBtn">Stop</button>`
           : `<button type="submit" class="btn-primary agent-send-btn" id="agentSendBtn" ${status && !status.configured ? "disabled" : ""}>Send</button>`}

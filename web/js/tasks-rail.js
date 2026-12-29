@@ -217,8 +217,8 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
     const checkCls = `task-check ${it.kind === "trello" ? "trello" : ""} ${dueInfo?.isOverdue ? "overdue" : ""} ${it.done ? "checked" : ""}`;
     return `
       <div class="task-row ${it.done ? "done" : ""}" draggable="true" data-drag-kind="${it.kind}" data-drag-id="${esc(it.id)}" data-drag-title="${esc(it.title)}">
-        <button type="button" class="${checkCls}" draggable="false" data-task-toggle="${it.kind}:${esc(it.id)}" aria-label="Toggle ${esc(it.title)}">${it.done ? checkSvg() : ""}</button>
-        <div class="task-body" role="button" tabindex="0" data-task-open="${it.kind}:${esc(it.id)}">
+        <button type="button" class="${checkCls}" draggable="false" data-task-toggle="${it.kind}:${esc(it.id)}" aria-pressed="${Boolean(it.done)}" aria-label="Toggle ${esc(it.title)}">${it.done ? checkSvg() : ""}</button>
+        <button type="button" class="task-body task-body-btn" data-task-open="${it.kind}:${esc(it.id)}">
           <span class="task-title">${it.kind === "reminder" ? renderIconHtml(it.title, iconPrefs) : ""}${esc(it.title)}</span>
           <span class="task-meta">
             <span class="kind-pill ${it.kind}">${it.kind === "trello" ? "Trello" : "Rem"}</span>
@@ -227,7 +227,7 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
             ${it.flagged ? `<span class="flag-badge">Flagged</span>` : ""}
           </span>
           ${progressHtml}
-        </div>
+        </button>
         ${jumpHtml}
       </div>
     `;
@@ -311,7 +311,7 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
   // Drag start -> drop onto Calendar days, headers, or mini-calendar!
   container.querySelectorAll(".task-row[draggable='true']").forEach((row) => {
     row.addEventListener("dragstart", (e) => {
-      if (e.target.closest("button")) {
+      if (e.target.closest(".task-check, .task-jump-btn")) {
         e.preventDefault();
         return;
       }

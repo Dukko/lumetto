@@ -41,7 +41,7 @@
       </button>
 
       <div class="rail-nav-group">
-        <button class="rail-icon-btn active" id="railCalBtn" type="button" title="Calendar (\ to toggle sidebar)" aria-label="Calendar">
+        <button class="rail-icon-btn active" id="railCalBtn" type="button" title="Calendar (\ to toggle sidebar)" aria-label="Calendar" aria-expanded="true" aria-controls="leftSidebar">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
         </button>
 
@@ -49,7 +49,7 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
         </button>
 
-        <button class="rail-icon-btn" id="openAgentBtn" type="button" title="Assistant (A)" aria-label="Toggle Assistant">
+        <button class="rail-icon-btn" id="openAgentBtn" type="button" title="Assistant (A)" aria-label="Toggle Assistant" aria-expanded="false" aria-controls="agentSidebar">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"/></svg>
         </button>
       </div>
@@ -74,7 +74,7 @@
     <div class="app-main">
       <header class="topbar">
         <div class="topbar-left">
-          <button class="icon-btn sm" id="toggleLeftBtn" type="button" aria-label="Toggle sidebar" title="Toggle sidebar (\)">
+          <button class="icon-btn sm" id="toggleLeftBtn" type="button" aria-label="Toggle sidebar" title="Toggle sidebar (\)" aria-expanded="true" aria-controls="leftSidebar">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
           </button>
 
@@ -91,7 +91,7 @@
             </button>
           </div>
 
-          <span class="capacity-pill tnum" id="capacityPill">Loading…</span>
+          <span class="capacity-pill tnum" id="capacityPill" aria-live="polite">Loading…</span>
         </div>
 
         <div class="topbar-right">
@@ -119,6 +119,9 @@
             <svg class="icon-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
             <svg class="icon-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           </button>
+          <button class="icon-btn sm mobile-only-btn" id="mobileSettingsBtn" type="button" aria-label="Settings and connections" title="Settings">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
 
           <button class="icon-btn sm" id="refreshBtn" type="button" aria-label="Refresh all sources" title="Refresh (R)">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
@@ -129,17 +132,17 @@
             New
           </button>
 
-          <button class="icon-btn sm" id="toggleRightBtn" type="button" aria-label="Toggle tasks rail" title="Toggle tasks rail (.)">
+          <button class="icon-btn sm" id="toggleRightBtn" type="button" aria-label="Toggle tasks rail" title="Toggle tasks rail (.)" aria-expanded="true" aria-controls="tasksRail">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="15" y1="4" x2="15" y2="20"/></svg>
           </button>
         </div>
       </header>
 
       <div class="mobile-tabs" role="tablist" aria-label="Workspace view">
-        <button class="mobile-tab" data-mobile-pane="sidebar" type="button" role="tab">Calendars</button>
-        <button class="mobile-tab active" data-mobile-pane="calendar" type="button" role="tab">Calendar</button>
-        <button class="mobile-tab" data-mobile-pane="tasks" type="button" role="tab">Tasks</button>
-        <button class="mobile-tab" data-mobile-pane="agent" type="button" role="tab">Assistant</button>
+        <button class="mobile-tab" data-mobile-pane="sidebar" type="button" role="tab" aria-selected="false" aria-controls="leftSidebar">Calendars</button>
+        <button class="mobile-tab active" data-mobile-pane="calendar" type="button" role="tab" aria-selected="true" aria-controls="calendarPane">Calendar</button>
+        <button class="mobile-tab" data-mobile-pane="tasks" type="button" role="tab" aria-selected="false" aria-controls="tasksRail">Tasks</button>
+        <button class="mobile-tab" data-mobile-pane="agent" type="button" role="tab" aria-selected="false" aria-controls="agentSidebar">Assistant</button>
       </div>
 
       <main class="workspace" id="workspace">
@@ -237,7 +240,7 @@
         </aside>
 
         <section class="calendar-pane active-mobile" id="calendarPane" aria-label="Draggable calendar">
-          <div class="calendar-notice-bar" id="calendarNoticeBar" hidden></div>
+          <div class="calendar-notice-bar" id="calendarNoticeBar" role="status" aria-live="polite" hidden></div>
           <div class="cal-edge-cue left" id="calEdgeLeft" data-active="false" aria-hidden="true">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
           </div>
@@ -265,7 +268,7 @@
           <div class="rail-head">
             <div class="rail-title-row">
               <h2>Tasks</h2>
-              <span class="rail-sub tnum" id="railSummary">0 dated · 0 undated</span>
+              <span class="rail-sub tnum" id="railSummary" aria-live="polite">0 dated · 0 undated</span>
             </div>
             <div class="rail-head-actions">
               <button type="button" class="pane-action rail-organize-btn" id="organizeDayBtn" title="Organize my day">Organize</button>

@@ -299,8 +299,8 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
           </div>
           ${curEvent.recurringEventId ? `
           <div class="rsvp-scope" role="group" aria-label="RSVP scope">
-            <button type="button" class="rsvp-scope-btn ${rsvpScope === "this" ? "active" : ""}" data-rsvp-scope="this" ${rsvpBusy ? "disabled" : ""}>This event</button>
-            <button type="button" class="rsvp-scope-btn ${rsvpScope === "all" ? "active" : ""}" data-rsvp-scope="all" ${rsvpBusy ? "disabled" : ""}>All events</button>
+            <button type="button" class="rsvp-scope-btn ${rsvpScope === "this" ? "active" : ""}" data-rsvp-scope="this" aria-pressed="${rsvpScope === "this"}" ${rsvpBusy ? "disabled" : ""}>This event</button>
+            <button type="button" class="rsvp-scope-btn ${rsvpScope === "all" ? "active" : ""}" data-rsvp-scope="all" aria-pressed="${rsvpScope === "all"}" ${rsvpBusy ? "disabled" : ""}>All events</button>
           </div>` : ""}
           ${guestHtml}
         </div>`
@@ -370,8 +370,8 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
             : `<div class="notice-banner"><strong>Read-only calendar</strong><span>${esc(curEvent?.calendarName || "This calendar")} does not grant edit access, so this event cannot be edited, dragged, or deleted.</span></div>`) : ""}
       ${isNew && !readOnly ? `
       <div class="seg" role="group" aria-label="Event type" style="align-self:flex-start">
-        <button type="button" class="seg-btn ${!isOoo ? "active" : ""}" data-ev-type="default">Standard Event</button>
-        <button type="button" class="seg-btn ${isOoo ? "active" : ""}" data-ev-type="outOfOffice">Out of Office (Work)</button>
+        <button type="button" class="seg-btn ${!isOoo ? "active" : ""}" data-ev-type="default" aria-pressed="${!isOoo}">Standard Event</button>
+        <button type="button" class="seg-btn ${isOoo ? "active" : ""}" data-ev-type="outOfOffice" aria-pressed="${isOoo}">Out of Office (Work)</button>
       </div>` : ""}
       ${isOoo ? `<div class="notice-banner"><span>Creates a Google Workspace <strong>Out of Office</strong> block on your Work calendar that can automatically decline conflicting meetings.</span></div>` : ""}
       <form id="evForm" class="field" style="gap:12px">
@@ -482,7 +482,7 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
             <div class="icon-picker-controls">
               <button type="button" class="pane-action" data-icon-pick="__auto__">Automatic</button>
               <button type="button" class="pane-action" data-icon-pick="">No icon</button>
-              <input type="search" id="evIconSearch" placeholder="Search icons…" value="${esc(iconQuery)}">
+              <input type="search" id="evIconSearch" aria-label="Search icons" placeholder="Search icons…" value="${esc(iconQuery)}">
             </div>
             <div class="icon-picker-results" id="evIconResults"></div>
           </div>` : ""}
@@ -826,15 +826,15 @@ function mountChunkScheduler(container, {
       </div>
       <div class="tb-chunk-grid">
         <div class="field">
-          <label>Total hours</label>
-          <input type="number" data-tb-hours min="0.25" max="40" step="0.25" value="2">
+          <label for="tbHours">Total hours</label>
+          <input id="tbHours" type="number" data-tb-hours min="0.25" max="40" step="0.25" value="2">
           <div class="tb-presets">
             ${[1, 2, 4, 6].map((h) => `<button type="button" class="tb-preset-btn" data-tb-preset="${h}">${h}h</button>`).join("")}
           </div>
         </div>
         <div class="field">
-          <label>Min chunk</label>
-          <select data-tb-min>
+          <label for="tbMin">Min chunk</label>
+          <select id="tbMin" data-tb-min>
             <option value="15">15m</option>
             <option value="30" selected>30m</option>
             <option value="45">45m</option>
@@ -843,8 +843,8 @@ function mountChunkScheduler(container, {
           </select>
         </div>
         <div class="field">
-          <label>Max chunk</label>
-          <select data-tb-max>
+          <label for="tbMax">Max chunk</label>
+          <select id="tbMax" data-tb-max>
             <option value="60">1h</option>
             <option value="90">1h 30m</option>
             <option value="120" selected>2h</option>
@@ -852,14 +852,14 @@ function mountChunkScheduler(container, {
           </select>
         </div>
         <div class="field">
-          <label>Calendar</label>
-          <select data-tb-account>
+          <label for="tbAccount">Calendar</label>
+          <select id="tbAccount" data-tb-account>
             ${renderWritableCalendarOptions(writableCalendars, defaultAccount, { showHours: true })}
           </select>
         </div>
         <div class="field tb-span-2">
-          <label>Deadline (optional)</label>
-          <input type="date" data-tb-deadline value="${esc(dlVal)}">
+          <label for="tbDeadline">Deadline (optional)</label>
+          <input id="tbDeadline" type="date" data-tb-deadline value="${esc(dlVal)}">
         </div>
       </div>
       <div class="obs-action-btns" style="margin-top:8px">
@@ -1768,7 +1768,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
         </div>
       </div>` : ""}
       <form id="apiTokenForm" class="token-create-row">
-        <input id="apiTokenName" type="text" required placeholder="e.g., iPhone App or Shortcuts">
+        <input id="apiTokenName" type="text" aria-label="New API token name" required placeholder="e.g., iPhone App or Shortcuts">
         <button type="submit" class="btn-primary">Create</button>
       </form>
       <div class="token-list">

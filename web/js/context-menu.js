@@ -11,8 +11,9 @@ function escHtml(str) {
 
 let activeMenuEl = null;
 let cleanupListeners = null;
+let previousFocusEl = null;
 
-export function closeContextMenu() {
+export function closeContextMenu({ restoreFocus = true } = {}) {
   if (cleanupListeners) {
     cleanupListeners();
     cleanupListeners = null;
@@ -21,6 +22,10 @@ export function closeContextMenu() {
     activeMenuEl.remove();
     activeMenuEl = null;
   }
+  if (restoreFocus && previousFocusEl && previousFocusEl.isConnected) {
+    previousFocusEl.focus();
+  }
+  previousFocusEl = null;
 }
 
 const CHEVRON_RIGHT_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>`;
@@ -84,7 +89,10 @@ function buildMenuList(menuEl, items) {
         }
       };
 
-      wrap.addEventListener("pointerenter", openSub);
+      wrap.addEventListener("pointerenter", (e) => {
+        if (e.pointerType && e.pointerType !== "mouse") return;
+        openSub();
+      });
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         if (sub.hidden) openSub();
@@ -127,8 +135,11 @@ function buildMenuList(menuEl, items) {
 }
 
 export function showContextMenu(clientX, clientY, items) {
-  closeContextMenu();
+  previousFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const savedTrigger = previousFocusEl;
+  closeContextMenu({ restoreFocus: false });
   if (!items || !items.length) return;
+  previousFocusEl = savedTrigger;
 
   const menu = document.createElement("div");
   menu.className = "ctx-menu";
@@ -138,6 +149,8 @@ export function showContextMenu(clientX, clientY, items) {
   buildMenuList(menu, items);
   document.body.appendChild(menu);
   activeMenuEl = menu;
+  const firstBtn = menu.querySelector("button.ctx-item:not(:disabled)");
+  setTimeout(() => firstBtn?.focus(), 0);
 
   // Clamp inside viewport with 8px margin
   const r = menu.getBoundingClientRect();
@@ -164,11 +177,47 @@ export function showContextMenu(clientX, clientY, items) {
       closeContextMenu();
       return;
     }
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault();
+    if (e.key === "Tab") {
+      closeContextMenu();
+      return;
+    }
     const focused = document.activeElement;
     const scopeMenu = focused?.closest?.(".ctx-submenu, .ctx-menu") || menu;
     const btns = Array.from(scopeMenu.querySelectorAll(":scope > button.ctx-item:not(:disabled), :scope > .ctx-sub-wrap > button.ctx-item:not(:disabled)"));
+    if (e.key === "ArrowRight") {
+      const subWrap = focused?.closest?.(".ctx-sub-wrap");
+      const sub = subWrap?.querySelector(":scope > .ctx-submenu");
+      if (sub) {
+        e.preventDefault();
+        sub.hidden = false;
+        focused.setAttribute("aria-expanded", "true");
+        sub.querySelector("button.ctx-item:not(:disabled)")?.focus();
+      }
+      return;
+    }
+    if (e.key === "ArrowLeft") {
+      const curSub = focused?.closest?.(".ctx-submenu");
+      if (curSub) {
+        e.preventDefault();
+        curSub.hidden = true;
+        const parentBtn = curSub.closest(".ctx-sub-wrap")?.querySelector(":scope > button");
+        parentBtn?.setAttribute("aria-expanded", "false");
+        parentBtn?.focus();
+      }
+      return;
+    }
+    if (e.key === "Home" && btns.length) {
+      e.preventDefault();
+      btns[0].focus();
+      return;
+    }
+    if (e.key === "End" && btns.length) {
+      e.preventDefault();
+      btns[btns.length - 1].focus();
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
     if (!btns.length) return;
     const idx = btns.indexOf(focused);
     const nextIdx = e.key === "ArrowDown"

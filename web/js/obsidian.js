@@ -599,11 +599,11 @@ export function openVaultDrawer({
   bodyEl.innerHTML = `
     ${onBack ? `<button type="button" class="pane-action obs-back-btn" id="vaultBackBtn">${formatBackBtnHtml("Back")}</button>` : ""}
     <div class="field" style="gap:8px">
-      <input type="search" id="vaultSearchInput" placeholder="Search vault notes…" value="${esc(query)}" autofocus>
-      <div class="seg" id="vaultScopeTabs" ${query.trim() ? "" : "hidden"}>
-        <button type="button" class="seg-btn active" data-vscope="all">All</button>
-        <button type="button" class="seg-btn" data-vscope="meetings">Meetings</button>
-        <button type="button" class="seg-btn" data-vscope="notes">Notes</button>
+      <input type="search" id="vaultSearchInput" aria-label="Search Markdown Vault notes" placeholder="Search vault notes…" value="${esc(query)}" autofocus>
+      <div class="seg" id="vaultScopeTabs" role="group" aria-label="Search scope" ${query.trim() ? "" : "hidden"}>
+        <button type="button" class="seg-btn active" data-vscope="all" aria-pressed="true">All</button>
+        <button type="button" class="seg-btn" data-vscope="meetings" aria-pressed="false">Meetings</button>
+        <button type="button" class="seg-btn" data-vscope="notes" aria-pressed="false">Notes</button>
       </div>
     </div>
     <div class="obs-results" id="vaultResults">
@@ -678,6 +678,7 @@ export function openVaultDrawer({
           if (!errBanner) {
             errBanner = document.createElement("div");
             errBanner.id = "vaultPinError";
+            errBanner.setAttribute("role", "alert");
             errBanner.className = "notice-banner error";
             resultsEl.prepend(errBanner);
           }
@@ -811,7 +812,11 @@ export function openVaultDrawer({
   bodyEl.querySelectorAll("[data-vscope]").forEach((btn) => {
     btn.addEventListener("click", () => {
       scope = btn.getAttribute("data-vscope");
-      bodyEl.querySelectorAll("[data-vscope]").forEach((b) => b.classList.toggle("active", b === btn));
+      bodyEl.querySelectorAll("[data-vscope]").forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
       renderView();
     });
   });

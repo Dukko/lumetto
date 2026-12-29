@@ -233,12 +233,45 @@ function closeMobileDrawers({ keepScrim = false } = {}) {
   }
 }
 
+let lastDrawerTrigger = null;
+let drawerTrapHandler = null;
+
+function getFocusableIn(root) {
+  return Array.from(root.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'))
+    .filter((node) => !node.hidden && node.offsetParent !== null);
+}
+
 function showDrawer() {
+  if (el.drawer.hidden) {
+    lastDrawerTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
   closeMobileDrawers({ keepScrim: true });
   el.drawerBody._lumettoDirtyCheck = null;
   el.scrim.hidden = false;
   el.drawer.hidden = false;
   el.shell.classList.add("drawer-open");
+  el.shell.inert = true;
+  if (!drawerTrapHandler) {
+    drawerTrapHandler = (e) => {
+      if (e.key !== "Tab" || el.drawer.hidden || el.omnibar?.open || document.getElementById("confirmDialog")?.open) return;
+      const items = getFocusableIn(el.drawer);
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", drawerTrapHandler, true);
+  }
+  setTimeout(() => {
+    const items = getFocusableIn(el.drawerBody);
+    (items[0] || document.getElementById("drawerCloseBtn"))?.focus();
+  }, 15);
 }
 
 function closeDrawer() {
@@ -247,6 +280,15 @@ function closeDrawer() {
   el.scrim.hidden = true;
   el.drawer.hidden = true;
   el.shell.classList.remove("drawer-open");
+  el.shell.inert = false;
+  if (drawerTrapHandler) {
+    window.removeEventListener("keydown", drawerTrapHandler, true);
+    drawerTrapHandler = null;
+  }
+  if (lastDrawerTrigger && lastDrawerTrigger.isConnected) {
+    lastDrawerTrigger.focus();
+  }
+  lastDrawerTrigger = null;
 }
 
 async function requestCloseDrawer(opts) {
@@ -637,12 +679,13 @@ function renderVisibilityPickers() {
         const displayColor = customHex || origHex || fallbackSwatch;
         const inputHex = customHex || origHex || fallbackHex;
         const isOpen = state.openColorPicker === key;
+        const cbId = `cal-vis-${acct}-${key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
         return `
           <div class="sub-cal-item">
             <div class="sub-cal-row" title="${esc(c.name)}">
-              <input type="checkbox" data-cal-vis="${esc(acct)}" data-cal-key="${esc(key)}" ${checked ? "checked" : ""} aria-label="Show ${esc(c.name)}">
+              <input id="${esc(cbId)}" type="checkbox" data-cal-vis="${esc(acct)}" data-cal-key="${esc(key)}" ${checked ? "checked" : ""}>
               <button type="button" class="cal-color-swatch" data-cal-swatch="${esc(key)}" style="background:${esc(displayColor)}" title="Change color for ${esc(c.name)}" aria-label="Change color for ${esc(c.name)}"></button>
-              <span data-cal-label="${esc(key)}">${esc(c.name)}</span>
+              <label for="${esc(cbId)}" class="sub-cal-label" data-cal-label="${esc(key)}">${esc(c.name)}</label>
             </div>
             ${isOpen ? `
             <div class="cal-color-editor">
@@ -863,13 +906,20 @@ function renderTopControls() {
   el.workspace.classList.toggle("no-left", !state.leftOpen);
   el.workspace.classList.toggle("no-right", !state.rightOpen);
   el.workspace.classList.toggle("agent-open", state.agentOpen);
-  if (el.agentSidebar) el.agentSidebar.hidden = !state.agentOpen;
+  const mobileAgentActive = window.matchMedia("(max-width: 780px)").matches && el.agentSidebar?.classList.contains("active-mobile");
+  if (el.agentSidebar) el.agentSidebar.hidden = !(state.agentOpen || mobileAgentActive);
   el.openAgentBtn?.classList.toggle("active", state.agentOpen);
+  el.openAgentBtn?.setAttribute("aria-expanded", String(state.agentOpen));
+  document.getElementById("railCalBtn")?.setAttribute("aria-expanded", String(state.leftOpen));
+  document.getElementById("toggleLeftBtn")?.setAttribute("aria-expanded", String(state.leftOpen));
+  document.getElementById("toggleRightBtn")?.setAttribute("aria-expanded", String(state.rightOpen));
   el.rangeHeading.textContent = formatRangeHeading(state.anchorDate, state.dayCount);
   el.weekPill.textContent = `W${isoWeekNumber(state.anchorDate)}`;
 
   document.querySelectorAll("[data-day-count]").forEach((btn) => {
-    btn.classList.toggle("active", Number(btn.getAttribute("data-day-count")) === state.dayCount);
+    const on = Number(btn.getAttribute("data-day-count")) === state.dayCount;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", String(on));
   });
 
   document.querySelectorAll("[data-source-toggle]").forEach((btn) => {
@@ -2963,7 +3013,11 @@ function bindEvents() {
   document.querySelectorAll("[data-rail-source]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.railSource = btn.getAttribute("data-rail-source");
-      document.querySelectorAll("[data-rail-source]").forEach((b) => b.classList.toggle("active", b === btn));
+      document.querySelectorAll("[data-rail-source]").forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
       renderTasksRailOnly();
     });
   });
@@ -3035,21 +3089,37 @@ function bindEvents() {
     }
   });
 
-  document.querySelectorAll("[data-mobile-pane]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const target = btn.getAttribute("data-mobile-pane");
-      closeMobileDrawers();
-      document.querySelectorAll("[data-mobile-pane]").forEach((b) => b.classList.toggle("active", b === btn));
-      document.getElementById("calendarPane").classList.toggle("active-mobile", target === "calendar");
-      el.tasksRail?.classList.toggle("active-mobile", target === "tasks");
-      el.leftSidebar?.classList.toggle("active-mobile", target === "sidebar");
-      el.agentSidebar?.classList.toggle("active-mobile", target === "agent");
-      if (target === "agent") {
-        if (el.agentSidebar) el.agentSidebar.hidden = false;
-        if (!agentController.hasLoaded()) agentController.refresh();
-      }
+  const mobileTabBtns = Array.from(document.querySelectorAll("[data-mobile-pane]"));
+  const activateMobilePane = (btn) => {
+    const target = btn.getAttribute("data-mobile-pane");
+    closeMobileDrawers();
+    mobileTabBtns.forEach((b) => {
+      const on = b === btn;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", String(on));
+    });
+    document.getElementById("calendarPane").classList.toggle("active-mobile", target === "calendar");
+    el.tasksRail?.classList.toggle("active-mobile", target === "tasks");
+    el.leftSidebar?.classList.toggle("active-mobile", target === "sidebar");
+    el.agentSidebar?.classList.toggle("active-mobile", target === "agent");
+    if (el.agentSidebar) {
+      el.agentSidebar.hidden = !(target === "agent" || (state.agentOpen && !window.matchMedia("(max-width: 780px)").matches));
+    }
+    if (target === "agent" && agentController && !agentController.hasLoaded()) {
+      agentController.refresh();
+    }
+  };
+  mobileTabBtns.forEach((btn, idx) => {
+    btn.addEventListener("click", () => activateMobilePane(btn));
+    btn.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      const next = mobileTabBtns[(idx + (e.key === "ArrowRight" ? 1 : -1) + mobileTabBtns.length) % mobileTabBtns.length];
+      activateMobilePane(next);
+      next.focus();
     });
   });
+  document.getElementById("mobileSettingsBtn")?.addEventListener("click", () => handleOpenConnections());
 
   document.getElementById("brandHomeBtn")?.addEventListener("click", () => {
     navigateCalendar(startOfToday(), { scrollToNow: true });
@@ -3119,6 +3189,10 @@ function bindEvents() {
       return;
     }
     state.rightOpen = !state.rightOpen;
+    if (state.rightOpen && window.innerWidth <= 1240 && state.agentOpen) {
+      state.agentOpen = false;
+      localStorage.setItem("lumetto.agentOpen", "0");
+    }
     localStorage.setItem("lumetto.rightOpen", state.rightOpen ? "1" : "0");
     renderTopControls();
   });
@@ -3344,6 +3418,10 @@ function bindEvents() {
       renderTopControls();
     } else if (e.key === ".") {
       state.rightOpen = !state.rightOpen;
+      if (state.rightOpen && window.innerWidth <= 1240 && state.agentOpen) {
+        state.agentOpen = false;
+        localStorage.setItem("lumetto.agentOpen", "0");
+      }
       localStorage.setItem("lumetto.rightOpen", state.rightOpen ? "1" : "0");
       renderTopControls();
     } else if (e.key === "[" || (e.shiftKey && e.key === "ArrowLeft")) {
@@ -3536,7 +3614,9 @@ window.addEventListener("resize", () => {
 
 function syncContextModeButtons() {
   document.querySelectorAll("[data-ctx-mode]").forEach((btn) => {
-    btn.classList.toggle("active", btn.getAttribute("data-ctx-mode") === state.contextMode);
+    const on = btn.getAttribute("data-ctx-mode") === state.contextMode;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", String(on));
   });
 }
 

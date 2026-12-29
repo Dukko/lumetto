@@ -745,9 +745,9 @@ function buildAllDayTrayHtml({
         if (!rd || localDayKey(rd) !== key) continue;
         chips.push(`
           <div class="allday-chip reminder ${rem.completed ? "done" : ""}" draggable="true" data-drag-kind="reminder" data-drag-id="${esc(rem.id)}" data-drag-title="${esc(rem.title)}">
-            <button type="button" class="chip-check ${rem.completed ? "checked" : ""}" draggable="false" data-rem-toggle="${esc(rem.id)}" aria-label="Toggle reminder ${esc(rem.title)}"></button>
+            <button type="button" class="chip-check ${rem.completed ? "checked" : ""}" draggable="false" data-rem-toggle="${esc(rem.id)}" aria-pressed="${Boolean(rem.completed)}" aria-label="Toggle reminder ${esc(rem.title)}"></button>
             ${renderIconHtml(rem.title, iconPrefs)}
-            <span class="chip-text" data-rem-id="${esc(rem.id)}" title="${esc(rem.title)}">${esc(rem.title)}</span>
+            <button type="button" class="chip-text chip-text-btn" data-rem-id="${esc(rem.id)}" title="${esc(rem.title)}">${esc(rem.title)}</button>
           </div>
         `);
       }
@@ -762,8 +762,8 @@ function buildAllDayTrayHtml({
         const ratio = card.checkTotal ? ` ${card.checkDone}/${card.checkTotal}` : "";
         chips.push(`
           <div class="allday-chip trello ${isDone ? "done" : ""}" draggable="true" data-drag-kind="trello" data-drag-id="${esc(card.id)}" data-drag-title="${esc(card.name)}" title="${esc(card.boardName + " · " + card.name)}">
-            <button type="button" class="chip-check sq ${card.dueComplete ? "checked" : ""}" draggable="false" data-card-toggle="${esc(card.id)}" aria-label="Toggle card ${esc(card.name)}"></button>
-            <span class="chip-text" data-card-id="${esc(card.id)}">${esc(card.name)}${ratio ? ` <span class="tnum">(${esc(ratio.trim())})</span>` : ""}</span>
+            <button type="button" class="chip-check sq ${card.dueComplete ? "checked" : ""}" draggable="false" data-card-toggle="${esc(card.id)}" aria-pressed="${Boolean(card.dueComplete)}" aria-label="Toggle card ${esc(card.name)}"></button>
+            <button type="button" class="chip-text chip-text-btn" data-card-id="${esc(card.id)}">${esc(card.name)}${ratio ? ` <span class="tnum">(${esc(ratio.trim())})</span>` : ""}</button>
           </div>
         `);
       }
@@ -917,6 +917,16 @@ function buildTimedColumnsHtml({
         const titleAttr = members
           ? `${ev.summary} (${members.map((m) => m.calendarName || m.account).join(" · ")})`
           : `${ev.summary} (${acctWord})`;
+        const rsvpWord = ev.myResponse === "tentative" ? "Maybe" : ev.myResponse === "declined" ? "Declined" : ev.myResponse === "needsAction" ? "Awaiting reply" : "";
+        const ariaParts = [
+          ev.summary || "Untitled event",
+          fmtRange(entry.realStart, entry.realEnd),
+          members ? members.map((m) => m.calendarName || m.account).join(", ") : (ev.calendarName || acctWord),
+          rsvpWord,
+          ev.location || "",
+          ev.readOnly ? "read-only" : "",
+        ].filter(Boolean);
+        const ariaLabel = ariaParts.join(", ");
         const evWarnKey = `${ev.account}:${ev.calendarId || ""}:${ev.id}`;
         const warnLabels = timedWarns.get(evWarnKey) || [];
         const warnHtml = warnLabels.length && height >= 44
@@ -924,7 +934,7 @@ function buildTimedColumnsHtml({
           : "";
         const dimCls = isEventDimmedForMode(ev, contextMode) ? "context-dimmed" : "";
         itemsHtml += `
-          <div class="grid-item ${cls} ${members ? "is-collapsed" : ""} ${ev._isHiddenPreview ? "is-hidden-preview" : ""} ${dimCls} ${colorCls} ${rsvpCls} ${roCls} ${isPast ? "past" : ""}" style="${posStyle}${colorStyle}" tabindex="0" role="button" aria-label="${esc(titleAttr)}" data-ev-id="${esc(ev.id)}" data-ev-account="${esc(ev.account)}" data-ev-cal="${esc(ev.calendarId || "")}" data-day-key="${key}" title="${esc(titleAttr)}">
+          <div class="grid-item ${cls} ${members ? "is-collapsed" : ""} ${ev._isHiddenPreview ? "is-hidden-preview" : ""} ${dimCls} ${colorCls} ${rsvpCls} ${roCls} ${isPast ? "past" : ""}" style="${posStyle}${colorStyle}" tabindex="0" role="button" aria-label="${esc(ariaLabel)}" data-ev-id="${esc(ev.id)}" data-ev-account="${esc(ev.account)}" data-ev-cal="${esc(ev.calendarId || "")}" data-day-key="${key}" title="${esc(titleAttr)}">
             <div class="gi-top">
               ${leadHtml}
               ${hiddenHtml}
@@ -941,9 +951,9 @@ function buildTimedColumnsHtml({
         itemsHtml += `
           <div class="grid-item reminder ${rem.completed ? "done" : ""}" style="${posStyle}" draggable="true" data-drag-kind="reminder" data-drag-id="${esc(rem.id)}" data-drag-title="${esc(rem.title)}" title="${esc(rem.title)}">
             <div class="gi-top">
-              <button type="button" class="chip-check ${rem.completed ? "checked" : ""}" draggable="false" data-rem-toggle="${esc(rem.id)}" aria-label="Toggle reminder ${esc(rem.title)}"></button>
+              <button type="button" class="chip-check ${rem.completed ? "checked" : ""}" draggable="false" data-rem-toggle="${esc(rem.id)}" aria-pressed="${Boolean(rem.completed)}" aria-label="Toggle reminder ${esc(rem.title)}"></button>
               ${renderIconHtml(rem.title, iconPrefs)}
-              <span class="gi-title" data-rem-id="${esc(rem.id)}">${esc(rem.title)}</span>
+              <button type="button" class="gi-title chip-text-btn" data-rem-id="${esc(rem.id)}">${esc(rem.title)}</button>
             </div>
           </div>
         `;

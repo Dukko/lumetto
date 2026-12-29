@@ -89,7 +89,7 @@ export function renderMiniCalendar(mountEl, {
       .join(" ");
 
     cellsHtml += `
-      <button type="button" class="${cls}" data-mc-date="${key}" aria-label="${esc(d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }))}">
+      <button type="button" class="${cls}" data-mc-date="${key}"${isToday ? ' aria-current="date"' : ""} aria-label="${esc(d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }))}">
         <span class="mc-num tnum">${d.getDate()}</span>
         ${hasDot ? `<span class="mc-dot" aria-hidden="true"></span>` : ""}
       </button>
