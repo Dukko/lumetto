@@ -664,4 +664,31 @@ final class CarPlayCoreTests: XCTestCase {
         )
         XCTAssertFalse(TrelloCalendarFilter.isRepresentedByEvent(card: card, due: due, visibleEvents: [unrelatedEv], timeblocks: [], calendar: cal))
     }
+
+    func testOrganizeApplyPartitionAndWorkHours() {
+        let fmt = ISO8601DateFormatter()
+        let t1 = fmt.date(from: "2026-12-29T14:00:00Z")!
+        let t2 = fmt.date(from: "2026-12-29T16:00:00Z")!
+        let t3 = fmt.date(from: "2026-12-29T17:00:00Z")!
+        let items = [
+            OrganizeApplyItem(source: "trello", taskId: "card-1", title: "Spec (2/2)", start: t2, end: t3, startRaw: "2026-12-29T16:00:00Z", endRaw: "2026-12-29T17:00:00Z"),
+            OrganizeApplyItem(source: "trello", taskId: "card-1", title: "Spec (1/2)", start: t1, end: t2, startRaw: "2026-12-29T14:00:00Z", endRaw: "2026-12-29T16:00:00Z"),
+            OrganizeApplyItem(source: "trello", taskId: "   ", title: "Orphan Trello Card", start: t1, end: t2, startRaw: "2026-12-29T14:00:00Z", endRaw: "2026-12-29T16:00:00Z"),
+            OrganizeApplyItem(source: nil, taskId: nil, title: "Default Source Card", start: t1, end: t2, startRaw: "2026-12-29T14:00:00Z", endRaw: "2026-12-29T16:00:00Z"),
+            OrganizeApplyItem(source: "reminder", taskId: "rem-1", title: "Call Dentist", start: t2, end: t3, startRaw: "2026-12-29T16:00:00Z", endRaw: "2026-12-29T17:00:00Z"),
+        ]
+        let partition = OrganizeApplyPartition.split(items)
+        XCTAssertEqual(partition.trelloUpdates, [TrelloDueTarget(cardId: "card-1", start: t1, startRaw: "2026-12-29T14:00:00Z")])
+        XCTAssertEqual(partition.missingTrelloCardTitles, ["Orphan Trello Card", "Default Source Card"])
+        XCTAssertEqual(partition.eventBlocks.map(\.title), ["Call Dentist"])
+
+        XCTAssertEqual(OrganizeWorkHours.defaultStart, 9)
+        XCTAssertEqual(OrganizeWorkHours.defaultEnd, 16)
+        XCTAssertEqual(OrganizeWorkHours.clamped(start: 9, end: 16).start, 9)
+        XCTAssertEqual(OrganizeWorkHours.clamped(start: 9, end: 16).end, 16)
+        XCTAssertEqual(OrganizeWorkHours.clamped(start: 2, end: 25).start, 5)
+        XCTAssertEqual(OrganizeWorkHours.clamped(start: 2, end: 25).end, 22)
+        XCTAssertEqual(OrganizeWorkHours.clamped(start: 16, end: 12).start, 16)
+        XCTAssertEqual(OrganizeWorkHours.clamped(start: 16, end: 12).end, 17)
+    }
 }

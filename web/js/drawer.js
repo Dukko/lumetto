@@ -967,8 +967,8 @@ function mountChunkScheduler(container, {
     const maxChunkMinutes = Math.max(minChunkMinutes, Number(container.querySelector("[data-tb-max]").value) || 120);
     const { account, calendarId } = parseCalendarChoice(container.querySelector("[data-tb-account]")?.value || defaultAccount);
     const deadline = container.querySelector("[data-tb-deadline]").value || null;
-    const workStart = account === "personal" ? 8 : 9;
-    const workEnd = account === "personal" ? 20 : 16;
+    const workStart = isCard ? 9 : (account === "personal" ? 8 : 9);
+    const workEnd = isCard ? 16 : (account === "personal" ? 20 : 16);
     resultsEl.innerHTML = `<span class="hint">Finding open chunks across your calendar…</span>`;
     try {
       const res = await onPlanChunks({
@@ -981,7 +981,7 @@ function mountChunkScheduler(container, {
         workEnd,
         days: 14,
         deadline,
-        includeWeekends: account === "personal",
+        includeWeekends: !isCard && account === "personal",
       });
       plannedChunks = [...(res.chunks || [])];
       planMeta = { requestedMinutes: res.requestedMinutes || totalMinutes, minChunk: minChunkMinutes };
@@ -2431,8 +2431,18 @@ function mountOrganizePlanner(container, {
   let lookaheadDays = 14;
   let sources = "all";
   let includeUndated = true;
+  const savedWorkStart = Number(localStorage.getItem("lumetto.organizeWorkStart"));
+  const savedWorkEnd = Number(localStorage.getItem("lumetto.organizeWorkEnd"));
+  let workStart = Number.isFinite(savedWorkStart) && savedWorkStart >= 5 && savedWorkStart <= 21 ? Math.round(savedWorkStart) : 9;
+  let workEnd = Number.isFinite(savedWorkEnd) && savedWorkEnd > workStart && savedWorkEnd <= 22 ? Math.round(savedWorkEnd) : Math.max(workStart + 1, 16);
   let lastPlan = null;
   let selectedIdx = new Set();
+
+  const fmtHourOpt = (h) => (h === 0 ? "12 AM" : h < 12 ? `${h} AM` : h === 12 ? "12 PM" : `${h - 12} PM`);
+  const workStartOpts = Array.from({ length: 7 }, (_, i) => i + 6)
+    .map((h) => `<option value="${h}"${h === workStart ? " selected" : ""}>${fmtHourOpt(h)}</option>`).join("");
+  const workEndOpts = Array.from({ length: 9 }, (_, i) => i + 12)
+    .map((h) => `<option value="${h}"${h === workEnd ? " selected" : ""}>${fmtHourOpt(h)}</option>`).join("");
 
   const rangeFieldsHtml = windowMode
     ? `<div class="field">
@@ -2446,6 +2456,14 @@ function mountOrganizePlanner(container, {
     : `<div class="field">
           <label for="orgDate">Target day</label>
           <input type="date" id="orgDate" value="">
+        </div>
+        <div class="field">
+          <label for="orgWorkStart">Work start</label>
+          <select id="orgWorkStart">${workStartOpts}</select>
+        </div>
+        <div class="field">
+          <label for="orgWorkEnd">Work end</label>
+          <select id="orgWorkEnd">${workEndOpts}</select>
         </div>`;
 
   container.innerHTML = `
@@ -2500,10 +2518,19 @@ function mountOrganizePlanner(container, {
   const winStartInput = container.querySelector("#orgWinStart");
   const winEndInput = container.querySelector("#orgWinEnd");
 
+  const workStartSelect = container.querySelector("#orgWorkStart");
+  const workEndSelect = container.querySelector("#orgWorkEnd");
+
+  const isAllTrelloSelected = () => {
+    const chosen = (lastPlan?.blocks || []).filter((_, idx) => selectedIdx.has(idx));
+    return chosen.length > 0 && chosen.every((b) => String(b.source || "trello").toLowerCase() === "trello");
+  };
+
   const updateApplyBtn = () => {
     const n = selectedIdx.size;
     applyBtn.disabled = n === 0;
-    applyBtn.textContent = n ? `Book selected (${n})` : "Book selected";
+    const verb = isAllTrelloSelected() ? "Schedule" : "Book";
+    applyBtn.textContent = n ? `${verb} selected (${n})` : "Schedule selected";
   };
 
   const renderPlan = () => {
@@ -2580,8 +2607,16 @@ function mountOrganizePlanner(container, {
       } else {
         targetDate = useCurrentDate ? (dateInput?.value || "") : "";
         payload.date = targetDate || null;
-        payload.workStart = account === "personal" ? 8 : 9;
-        payload.workEnd = account === "personal" ? 20 : 16;
+        if (workStartSelect && workEndSelect) {
+          workStart = Math.max(5, Math.min(21, Number(workStartSelect.value) || 9));
+          workEnd = Math.max(workStart + 1, Math.min(22, Number(workEndSelect.value) || 16));
+          workStartSelect.value = String(workStart);
+          workEndSelect.value = String(workEnd);
+          localStorage.setItem("lumetto.organizeWorkStart", String(workStart));
+          localStorage.setItem("lumetto.organizeWorkEnd", String(workEnd));
+        }
+        payload.workStart = workStart;
+        payload.workEnd = workEnd;
       }
       lastPlan = await onPlan(payload);
       if (!windowMode && lastPlan?.date && dateInput && !dateInput.value) dateInput.value = lastPlan.date;
@@ -2598,6 +2633,8 @@ function mountOrganizePlanner(container, {
   container.querySelector("#orgSources").addEventListener("change", () => runPlan({ useCurrentDate: true }));
   container.querySelector("#orgUndated").addEventListener("change", () => runPlan({ useCurrentDate: true }));
   dateInput?.addEventListener("change", () => runPlan({ useCurrentDate: true }));
+  workStartSelect?.addEventListener("change", () => runPlan({ useCurrentDate: true }));
+  workEndSelect?.addEventListener("change", () => runPlan({ useCurrentDate: true }));
   winStartInput?.addEventListener("change", () => runPlan({ useCurrentDate: true }));
   winEndInput?.addEventListener("change", () => runPlan({ useCurrentDate: true }));
   container.querySelector("#orgCloseBtn").addEventListener("click", onClose);
@@ -2613,7 +2650,7 @@ function mountOrganizePlanner(container, {
         taskId: b.taskId,
       }));
     applyBtn.disabled = true;
-    applyBtn.textContent = "Booking…";
+    applyBtn.textContent = isAllTrelloSelected() ? "Scheduling…" : "Booking…";
     try {
       await onApply({ account, calendarId, blocks: chosen });
     } catch (err) {

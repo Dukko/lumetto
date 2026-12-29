@@ -1703,7 +1703,7 @@ function openEventEditor(ev = null, opts = {}) {
       .map(([k]) => k),
     onOrganizeWindow: (payload) => api.organizeDay(payload),
     onApplyOrganizeWindow: async (payload) => {
-      const res = await api.applyOrganizeDay({
+      const res = await applyOrganizedBlocks({
         account: payload.account,
         calendarId: payload.calendarId || "primary",
         blocks: payload.blocks,
@@ -1816,12 +1816,70 @@ function openReminderEditor(rem, { focusScheduler = false } = {}) {
   });
 }
 
+async function applyOrganizedBlocks({ account, calendarId, blocks }) {
+  const trelloTargets = new Map();
+  const reminderBlocks = [];
+  const errors = [];
+
+  for (const b of blocks || []) {
+    const src = String(b.source || "trello").toLowerCase();
+    if (src === "trello") {
+      const cid = String(b.taskId || "").trim();
+      if (!cid) {
+        errors.push(`Missing Trello card ID for "${b.title || "task"}"`);
+        continue;
+      }
+      const existing = trelloTargets.get(cid);
+      if (!existing || new Date(b.start) < new Date(existing)) {
+        trelloTargets.set(cid, b.start);
+      }
+    } else {
+      reminderBlocks.push(b);
+    }
+  }
+
+  const updatedCards = [];
+  for (const [cardId, earliestStart] of trelloTargets.entries()) {
+    try {
+      await api.updateCard(cardId, { due: earliestStart });
+      updatedCards.push({ cardId, due: earliestStart });
+    } catch (err) {
+      errors.push(err.message || `Failed to schedule Trello card ${cardId}`);
+    }
+  }
+
+  let created = [];
+  if (reminderBlocks.length > 0) {
+    const res = await api.applyOrganizeDay({
+      account,
+      calendarId: calendarId || "primary",
+      blocks: reminderBlocks,
+    });
+    created = res.created || [];
+    errors.push(...(res.errors || []));
+  }
+  return { created, updatedCards, errors };
+}
+
 async function handleBookBatchChunks(payload) {
+  if (payload.cardId) {
+    const chunks = payload.chunks || [];
+    if (!chunks.length) {
+      toast("No time slots selected.", { type: "error" });
+      return;
+    }
+    const earliest = [...chunks].sort((a, b) => new Date(a.start) - new Date(b.start))[0];
+    await api.updateCard(payload.cardId, { due: earliest.start });
+    toast("Scheduled Trello task on timeline");
+    closeDrawer();
+    await loadData(true);
+    return;
+  }
   const res = await api.createTimeblocksBatch({
     title: payload.title,
     account: payload.account,
     calendarId: payload.calendarId || "primary",
-    cardId: payload.cardId || null,
+    cardId: null,
     reminderId: payload.reminderId || null,
     chunks: payload.chunks,
   });
@@ -1849,7 +1907,7 @@ function handleOpenOrganizeDay() {
     hiddenTaskLists,
     onPlan: (payload) => api.organizeDay(payload),
     onApply: async (payload) => {
-      const res = await api.applyOrganizeDay({
+      const res = await applyOrganizedBlocks({
         account: payload.account,
         calendarId: payload.calendarId || "primary",
         blocks: payload.blocks,

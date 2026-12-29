@@ -266,3 +266,96 @@ public enum TrelloCalendarFilter: Sendable {
         return false
     }
 }
+
+/// Default and clamped working hours for Organize my day (avoids expanding to evenings for personal accounts).
+public enum OrganizeWorkHours: Sendable {
+    public static let defaultStart = 9
+    public static let defaultEnd = 16
+
+    public static func clamped(start: Int, end: Int) -> (start: Int, end: Int) {
+        let s = max(5, min(21, start))
+        let e = max(s + 1, min(22, end))
+        return (s, e)
+    }
+}
+
+public struct OrganizeApplyItem: Equatable, Sendable {
+    public var source: String?
+    public var taskId: String?
+    public var title: String
+    public var start: Date
+    public var end: Date
+    public var startRaw: String
+    public var endRaw: String
+
+    public init(
+        source: String?,
+        taskId: String?,
+        title: String,
+        start: Date,
+        end: Date,
+        startRaw: String,
+        endRaw: String
+    ) {
+        self.source = source
+        self.taskId = taskId
+        self.title = title
+        self.start = start
+        self.end = end
+        self.startRaw = startRaw
+        self.endRaw = endRaw
+    }
+}
+
+public struct TrelloDueTarget: Equatable, Sendable {
+    public var cardId: String
+    public var start: Date
+    public var startRaw: String
+
+    public init(cardId: String, start: Date, startRaw: String) {
+        self.cardId = cardId
+        self.start = start
+        self.startRaw = startRaw
+    }
+}
+
+/// Partitions planned blocks so Trello items never route into calendar event creation.
+public struct OrganizeApplyPartition: Equatable, Sendable {
+    public var trelloUpdates: [TrelloDueTarget]
+    public var eventBlocks: [OrganizeApplyItem]
+    public var missingTrelloCardTitles: [String]
+
+    public static func split(_ items: [OrganizeApplyItem]) -> OrganizeApplyPartition {
+        var trelloByCard: [String: TrelloDueTarget] = [:]
+        var eventBlocks: [OrganizeApplyItem] = []
+        var missingTitles: [String] = []
+
+        for item in items {
+            let source = (item.source ?? "trello").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if source == "trello" {
+                let cid = (item.taskId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if cid.isEmpty {
+                    missingTitles.append(item.title)
+                } else if let existing = trelloByCard[cid] {
+                    if item.start < existing.start {
+                        trelloByCard[cid] = TrelloDueTarget(cardId: cid, start: item.start, startRaw: item.startRaw)
+                    }
+                } else {
+                    trelloByCard[cid] = TrelloDueTarget(cardId: cid, start: item.start, startRaw: item.startRaw)
+                }
+            } else {
+                eventBlocks.append(item)
+            }
+        }
+
+        let sortedTrello = trelloByCard.values.sorted {
+            if $0.start != $1.start { return $0.start < $1.start }
+            return $0.cardId < $1.cardId
+        }
+        return OrganizeApplyPartition(
+            trelloUpdates: sortedTrello,
+            eventBlocks: eventBlocks,
+            missingTrelloCardTitles: missingTitles
+        )
+    }
+}
