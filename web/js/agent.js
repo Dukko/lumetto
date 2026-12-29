@@ -194,7 +194,7 @@ export function createAgentSidebar({ mountEl, onOpenSettings, onActionApplied, g
       }
       return `
         <div class="agent-empty-state">
-          <strong>Lumetto Agent</strong>
+          <strong>Assistant</strong>
           <p>Checks your calendar, free slots, tasks, and Markdown vault notes. Writes always ask before running.</p>
           <div class="agent-starters">
             ${STARTER_PROMPTS.map((p) => `<button type="button" class="agent-starter-chip" data-agent-prompt="${esc(p)}">${esc(p)}</button>`).join("")}
@@ -266,7 +266,7 @@ export function createAgentSidebar({ mountEl, onOpenSettings, onActionApplied, g
     mountEl.innerHTML = `
       <div class="agent-head">
         <div class="agent-title-row">
-          <h2>Agent</h2>
+          <h2>Assistant</h2>
           <div class="agent-head-actions">
             <button type="button" class="icon-btn sm" id="agentRefreshBtn" title="Refresh models &amp; usage" aria-label="Refresh AI models and usage">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
@@ -277,7 +277,7 @@ export function createAgentSidebar({ mountEl, onOpenSettings, onActionApplied, g
             <button type="button" class="icon-btn sm" id="agentSettingsBtn" title="AI settings" aria-label="Open AI settings">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             </button>
-            <button type="button" class="icon-btn sm" id="agentCloseBtn" title="Close AI Agent" aria-label="Close AI Agent">
+            <button type="button" class="icon-btn sm" id="agentCloseBtn" title="Close Assistant" aria-label="Close Assistant">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </button>
           </div>

@@ -362,18 +362,18 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
       </div>` : "")}
       ${initialNote ? `<div class="notice-banner"><span>${esc(initialNote)}</span></div>` : ""}
       ${readOnly ? (curEvent?.source === "disconnected"
-        ? `<div class="notice-banner"><strong>Read-only via disconnected</strong><span>Connect Google OAuth for ${esc(baseAccount === "work" ? "Work" : "Personal")} in Connections to edit or delete this event.</span></div>`
+        ? `<div class="notice-banner"><strong>Read-only event</strong><span>Connect Google Calendar for ${esc(baseAccount === "work" ? "Work" : "Personal")} in Settings to edit or delete this event.</span></div>`
         : curEvent?.source === "skykeep"
           ? `<div class="notice-banner"><strong>Read-only via SkyKeep</strong><span>${esc(curEvent?.calendarName || "iCloud")} events are read-only in the web UI (SkyKeep CLI does not support editing or deleting calendar events).</span></div>`
           : curEvent?.source === "eventkit"
-            ? `<div class="notice-banner"><strong>Read-only via EventKit</strong><span>${esc(curEvent?.calendarName || "iCloud")} events are read-only in the web UI (Apple Reminders (EventKit) does not support editing or deleting events).</span></div>`
+            ? `<div class="notice-banner"><strong>Read-only calendar</strong><span>iCloud calendars via EventKit are read-only in the web app.</span></div>`
             : `<div class="notice-banner"><strong>Read-only calendar</strong><span>${esc(curEvent?.calendarName || "This calendar")} does not grant edit access, so this event cannot be edited, dragged, or deleted.</span></div>`) : ""}
       ${isNew && !readOnly ? `
       <div class="seg" role="group" aria-label="Event type" style="align-self:flex-start">
         <button type="button" class="seg-btn ${!isOoo ? "active" : ""}" data-ev-type="default">Standard Event</button>
         <button type="button" class="seg-btn ${isOoo ? "active" : ""}" data-ev-type="outOfOffice">Out of Office (Work)</button>
       </div>` : ""}
-      ${isOoo ? `<div class="notice-banner"><span>Creates a Google Workspace <strong>Out of Office</strong> block on <code></code> that can automatically decline conflicting meetings.</span></div>` : ""}
+      ${isOoo ? `<div class="notice-banner"><span>Creates a Google Workspace <strong>Out of Office</strong> block on your Work calendar that can automatically decline conflicting meetings.</span></div>` : ""}
       <form id="evForm" class="field" style="gap:12px">
         <div class="field">
           <label for="evSummary">Title</label>
@@ -982,7 +982,7 @@ function mountChunkScheduler(container, {
   });
 }
 
-export function openReminderDrawer({ titleEl, bodyEl, reminder, lists, writableCalendars = [], onSave, onDelete, onToggle, onPlanChunks, onBookBatch, onClose }) {
+export function openReminderDrawer({ titleEl, bodyEl, reminder, lists, writableCalendars = [], focusScheduler = false, onSave, onDelete, onToggle, onPlanChunks, onBookBatch, onClose }) {
   titleEl.textContent = reminder.title;
   const listOpts = (lists || [])
     .map((l) => `<option value="${esc(l.id)}" ${l.id === reminder.listId ? "selected" : ""}>${esc(l.title)}</option>`)
@@ -1056,6 +1056,14 @@ export function openReminderDrawer({ titleEl, bodyEl, reminder, lists, writableC
     onPlanChunks,
     onBookBatch,
   });
+
+  if (focusScheduler) {
+    setTimeout(() => {
+      const m = bodyEl.querySelector("#remChunkMount");
+      m?.scrollIntoView({ behavior: "smooth", block: "start" });
+      m?.querySelector("[data-tb-hours]")?.focus();
+    }, 60);
+  }
 
   const dueInput = bodyEl.querySelector("#remDue");
   const allDayInput = bodyEl.querySelector("#remAllDay");
@@ -1152,7 +1160,7 @@ export function openReminderDrawer({ titleEl, bodyEl, reminder, lists, writableC
   });
 }
 
-export function openCardDrawer({ titleEl, bodyEl, card, boards, writableCalendars = [], onOpenObsidianNote, onFindObsidianPin, onObsidianError, onFindFreeSlots, onBookSlot, onPlanChunks, onBookBatch, onSave, onArchive, onToggleCheckItem, onClose }) {
+export function openCardDrawer({ titleEl, bodyEl, card, boards, writableCalendars = [], focusScheduler = false, onOpenObsidianNote, onFindObsidianPin, onObsidianError, onFindFreeSlots, onBookSlot, onPlanChunks, onBookBatch, onSave, onArchive, onToggleCheckItem, onClose }) {
   const isNew = !card;
   titleEl.textContent = isNew ? "New Trello card" : card.name;
   const listOptions = boards
@@ -1239,6 +1247,13 @@ export function openCardDrawer({ titleEl, bodyEl, card, boards, writableCalendar
       onFindSingleSlot: onFindFreeSlots,
       onBookSingleSlot: (slot) => onBookSlot?.(card, slot),
     });
+    if (focusScheduler) {
+      setTimeout(() => {
+        const m = bodyEl.querySelector("#cardChunkMount");
+        m?.scrollIntoView({ behavior: "smooth", block: "start" });
+        m?.querySelector("[data-tb-hours]")?.focus();
+      }, 60);
+    }
     const itemKey = `card:${card.id}`;
     mountObsidianSection(bodyEl.querySelector("#cardObsidianMount"), {
       itemKey,
@@ -1317,7 +1332,7 @@ function formatHourOption(h) {
   return h < 12 ? `${h} AM` : `${h - 12} PM`;
 }
 
-export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, reminderLists = [], vaultUsageSync = true, onUpdateSetting, onToggleVaultSync, onTogglePrefSync, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep }) {
+export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, reminderLists = [], vaultUsageSync = true, onUpdateSetting, onToggleVaultSync, onTogglePrefSync, onOpenShortcuts, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep }) {
   titleEl.textContent = "Settings & Connections";
   const g = status.google || {};
   const t = status.trello || {};
@@ -1580,6 +1595,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
     <div class="conn-section">
       <div class="conn-head">
         <h3>Display &amp; Defaults</h3>
+        <span class="status-tag live" id="dsSavedBadge" hidden>Saved</span>
       </div>
       <div class="field" style="gap:9px">
         <div class="field-row">
@@ -1642,6 +1658,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
             ${(reminderLists || []).filter((l) => l.title).map((l) => `<option value="${esc(l.title)}" ${displaySettings.defaultReminderList === l.title ? "selected" : ""}>${esc(l.title)}</option>`).join("")}
           </select>
         </div>
+        <button type="button" class="btn-ghost" id="dsOpenShortcutsBtn" style="align-self:flex-start">Keyboard shortcuts (?)</button>
       </div>
     </div>` : ""}
 
@@ -1649,7 +1666,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
     <div class="conn-section">
       <div class="conn-head">
         <h3>Preference Sync (this browser)</h3>
-        <span class="status-tag tnum ${Object.values(prefSync).some(Boolean) ? "live" : ""}">${Object.values(prefSync).filter(Boolean).length} / ${Object.keys(prefSync).length} on</span>
+        <span class="status-tag tnum ${Object.values(prefSync).some(Boolean) ? "live" : ""}" id="prefSyncCountBadge">${Object.values(prefSync).filter(Boolean).length} / ${Object.keys(prefSync).length} on</span>
       </div>
       <p class="conn-help">These switches stay in this browser only. Turning a group on adopts server values and uploads local choices only for unset items; turning it off keeps local choices as they are.</p>
       <div class="sync-switch-list">
@@ -1677,6 +1694,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
           </span>
           <input type="checkbox" data-vault-sync ${vaultUsageSync ? "checked" : ""}>
         </label>
+        <button type="button" class="btn-ghost" id="dsOpenShortcutsBtn" style="align-self:flex-start">Keyboard shortcuts (?)</button>
       </div>
     </div>` : ""}
     </div>
@@ -1697,6 +1715,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
     });
   });
 
+  bodyEl.querySelector("#dsOpenShortcutsBtn")?.addEventListener("click", () => onOpenShortcuts?.());
   bodyEl.querySelector("#dsTheme")?.addEventListener("change", (e) => onUpdateSetting?.("appearance", "theme", e.target.value));
   bodyEl.querySelector("#dsHourHeight")?.addEventListener("change", (e) => onUpdateSetting?.("layout", "hourHeight", Number(e.target.value)));
   bodyEl.querySelector("#dsFirstHour")?.addEventListener("change", (e) => onUpdateSetting?.("layout", "firstHour", Number(e.target.value)));

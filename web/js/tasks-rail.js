@@ -58,6 +58,7 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
   onToggleCardDone,
   onSelectCard,
   onOpenConnections,
+  onClearContextMode = null,
   onContextMenuReminder = null,
   onContextMenuCard = null,
 }) {
@@ -232,7 +233,11 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
     `;
   };
 
-  let html = notices.join("");
+  const ctxLabels = { work: "Work", focus: "Focus", home: "Personal" };
+  const modeBannerHtml = contextMode && contextMode !== "all"
+    ? `<div class="active-mode-chip"><span>Filtered by <strong>${esc(ctxLabels[contextMode] || contextMode)}</strong> mode</span><button type="button" class="pane-action" data-action="clear-ctx-mode">Clear</button></div>`
+    : "";
+  let html = modeBannerHtml + notices.join("");
 
   if (undatedOnly) {
     html += `<div class="group-head"><span>Undated</span><span class="tnum">${undated.length}</span></div>`;
@@ -299,6 +304,7 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
   container.innerHTML = html;
 
   container.querySelector('[data-action="open-conn"]')?.addEventListener("click", onOpenConnections);
+  container.querySelector('[data-action="clear-ctx-mode"]')?.addEventListener("click", () => onClearContextMode?.());
   container.querySelector("#undatedToggleBtn")?.addEventListener("click", onToggleUndated);
   container.querySelector("#showMoreUndatedBtn")?.addEventListener("click", onShowMoreUndated);
 

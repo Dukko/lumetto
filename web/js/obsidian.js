@@ -595,7 +595,7 @@ export function openVaultDrawer({
   let timer = null;
   let viewSeq = 0;
 
-  titleEl.textContent = pinTarget ? `Pin note — ${pinTarget.label}` : "Obsidian Vault";
+  titleEl.textContent = pinTarget ? `Pin note — ${pinTarget.label}` : "Markdown Vault";
   bodyEl.innerHTML = `
     ${onBack ? `<button type="button" class="pane-action obs-back-btn" id="vaultBackBtn">${formatBackBtnHtml("Back")}</button>` : ""}
     <div class="field" style="gap:8px">

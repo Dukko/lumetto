@@ -33,6 +33,25 @@ function startOfToday() {
 }
 
 const PREF_GROUPS = ["calendars", "calendarColors", "hiddenEvents", "taskLists", "icons", "appearance", "layout", "newItems"];
+const PREF_GROUP_LABELS = {
+  calendars: "Calendars",
+  calendarColors: "Calendar colors",
+  hiddenEvents: "Hidden events",
+  taskLists: "Task lists",
+  icons: "Icons",
+  appearance: "Appearance",
+  layout: "Layout",
+  newItems: "New items",
+};
+
+function humanizeError(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "Could not sync right now. Try refreshing.";
+  if (/401|expired|unauth|invalid_grant/i.test(s)) return "Authentication expired. Reconnect in Settings.";
+  if (/502|503|504|failed to fetch|network/i.test(s)) return "Could not reach the server. Check your connection and retry.";
+  if (/disconnected/i.test(s)) return "Account disconnected. Sign in with Google in Settings.";
+  return s;
+}
 const DEFAULT_PREF_SYNC = { calendars: true, calendarColors: true, hiddenEvents: true, taskLists: true, icons: true, appearance: false, layout: false, newItems: false };
 const COLOR_PRESETS = ["#b85346", "#d97575", "#1e6f68", "#0b8043", "#4d7ba8", "#7c5cbf", "#c47d1a", "#6e6a62"];
 
@@ -129,6 +148,7 @@ const state = {
   calendarFetchSeq: 0,
   calendarBusy: false,
   lastCapacityLabel: "",
+  lastSyncedAt: null,
 };
 
 const el = {
@@ -574,7 +594,7 @@ async function togglePrefSyncGroup(group, enabled) {
     }
     saveLocalPrefsState();
     renderAll();
-    toast(`Sync enabled for ${group}`);
+    toast(`Sync enabled for ${PREF_GROUP_LABELS[group] || group}`);
   } catch (err) {
     toast(err.message, { type: "error" });
   }
@@ -815,7 +835,10 @@ function renderSidebarSync(status) {
   const liveCount = items.filter(([, ok]) => ok).length;
   const allLive = liveCount === items.length;
   if (el.sidebarSyncSummary) {
-    el.sidebarSyncSummary.textContent = `${liveCount} / ${items.length} live`;
+    const timePart = state.lastSyncedAt
+      ? ` · Synced ${state.lastSyncedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+      : "";
+    el.sidebarSyncSummary.textContent = `${liveCount} / ${items.length} live${timePart}`;
   }
   for (const dot of [el.sidebarSyncDot, el.railConnDot]) {
     if (!dot) continue;
@@ -908,22 +931,30 @@ function renderAll({ skipTasksRail = false } = {}) {
   const nonIcloudErrors = Object.entries(calErrors).filter(([k]) => k !== "icloud");
   const icloudErr = calErrors.icloud || state.icloudCalendarError || null;
   if (nonIcloudErrors.length) {
-    const msg = nonIcloudErrors.map(([k, v]) => `${k}: ${v}`).join("; ");
+    const msg = nonIcloudErrors.map(([k, v]) => `${k === "work" ? "Work" : k === "personal" ? "Personal" : k}: ${humanizeError(v)}`).join(" · ");
     el.calendarNoticeBar.hidden = false;
-    el.calendarNoticeBar.innerHTML = `<span>Calendar sync issue: ${esc(msg)}${icloudErr ? ` · iCloud: ${esc(icloudErr)}` : ""}</span><button type="button" class="pane-action" id="calNoticeConn">Connections</button>`;
+    el.calendarNoticeBar.innerHTML = `<span>Calendar sync issue: ${esc(msg)}${icloudErr ? ` · iCloud: ${esc(humanizeError(icloudErr))}` : ""}</span><div class="notice-actions"><button type="button" class="pane-action" id="calNoticeRetry">Retry</button><button type="button" class="pane-action" id="calNoticeConn">Settings</button></div>`;
+    el.calendarNoticeBar.querySelector("#calNoticeRetry")?.addEventListener("click", () => forceRefresh({ showFeedback: true }));
     el.calendarNoticeBar.querySelector("#calNoticeConn")?.addEventListener("click", () => handleOpenConnections());
   } else if (state.data.errors?.calendar && !icloudErr) {
     el.calendarNoticeBar.hidden = false;
-    el.calendarNoticeBar.innerHTML = `<span>Calendar sync issue: ${esc(state.data.errors.calendar)}</span><button type="button" class="pane-action" id="calNoticeConn">Connections</button>`;
+    el.calendarNoticeBar.innerHTML = `<span>Calendar sync issue: ${esc(humanizeError(state.data.errors.calendar))}</span><div class="notice-actions"><button type="button" class="pane-action" id="calNoticeRetry">Retry</button><button type="button" class="pane-action" id="calNoticeConn">Settings</button></div>`;
+    el.calendarNoticeBar.querySelector("#calNoticeRetry")?.addEventListener("click", () => forceRefresh({ showFeedback: true }));
     el.calendarNoticeBar.querySelector("#calNoticeConn")?.addEventListener("click", () => handleOpenConnections());
   } else if (icloudErr) {
     el.calendarNoticeBar.hidden = false;
-    el.calendarNoticeBar.innerHTML = `<span>iCloud calendars: ${esc(icloudErr)}</span><button type="button" class="pane-action" id="calNoticeConn">Connections</button>`;
+    el.calendarNoticeBar.innerHTML = `<span>iCloud calendars: ${esc(humanizeError(icloudErr))}</span><div class="notice-actions"><button type="button" class="pane-action" id="calNoticeRetry">Retry</button><button type="button" class="pane-action" id="calNoticeConn">Settings</button></div>`;
+    el.calendarNoticeBar.querySelector("#calNoticeRetry")?.addEventListener("click", () => forceRefresh({ showFeedback: true }));
     el.calendarNoticeBar.querySelector("#calNoticeConn")?.addEventListener("click", () => handleOpenConnections());
   } else if (sources.includes("disconnected")) {
     el.calendarNoticeBar.hidden = false;
-    el.calendarNoticeBar.innerHTML = `<span>Showing read-only events via local <strong>disconnected</strong>. Connect Google OAuth to drag/edit events and set Work Out of Office.</span><button type="button" class="pane-action" id="calNoticeConn">Connect</button>`;
+    el.calendarNoticeBar.innerHTML = `<span>Showing read-only events. Connect Google Calendar in Settings to edit or drag events.</span><button type="button" class="pane-action" id="calNoticeConn">Settings</button>`;
     el.calendarNoticeBar.querySelector("#calNoticeConn")?.addEventListener("click", () => handleOpenConnections());
+  } else if (state.contextMode !== "all") {
+    const modeNames = { work: "Work", focus: "Focus", home: "Personal" };
+    el.calendarNoticeBar.hidden = false;
+    el.calendarNoticeBar.innerHTML = `<span>Highlighting <strong>${esc(modeNames[state.contextMode] || state.contextMode)}</strong> mode events and filtering tasks.</span><button type="button" class="pane-action" id="calNoticeClearMode">Show all</button>`;
+    el.calendarNoticeBar.querySelector("#calNoticeClearMode")?.addEventListener("click", () => setContextMode("all"));
   } else {
     el.calendarNoticeBar.hidden = true;
   }
@@ -1020,6 +1051,7 @@ function renderTasksRailOnly() {
     onToggleCardDone: handleToggleCardDone,
     onSelectCard: openCardEditor,
     onOpenConnections: () => handleOpenConnections(),
+    onClearContextMode: () => setContextMode("all"),
     onContextMenuReminder: handleContextMenuReminder,
     onContextMenuCard: handleContextMenuCard,
   });
@@ -1508,7 +1540,7 @@ function handleContextMenuReminder(e, rem) {
   const items = [
     { label: rem.completed ? "Reopen" : "Mark complete", onClick: () => handleToggleReminder(rem) },
     { label: "Edit details", onClick: () => openReminderEditor(rem) },
-    { label: "Auto-schedule chunks…", onClick: () => openReminderEditor(rem) },
+    { label: "Auto-schedule chunks…", onClick: () => openReminderEditor(rem, { focusScheduler: true }) },
     {
       label: "Time-block on calendar",
       onClick: () => {
@@ -1557,7 +1589,7 @@ function handleContextMenuCard(e, card) {
   const items = [
     { label: card.dueComplete ? "Reopen" : "Mark complete", onClick: () => handleToggleCardDone(card) },
     { label: "Open details", onClick: () => openCardEditor(card) },
-    { label: "Auto-schedule chunks…", onClick: () => openCardEditor(card) },
+    { label: "Auto-schedule chunks…", onClick: () => openCardEditor(card, { focusScheduler: true }) },
     { divider: true },
     { label: "Due today", onClick: () => handleSetCardDueDays(card, 0) },
     { label: "Due tomorrow", onClick: () => handleSetCardDueDays(card, 1) },
@@ -1678,7 +1710,7 @@ function openEventEditor(ev = null, opts = {}) {
   });
 }
 
-function openReminderEditor(rem) {
+function openReminderEditor(rem, { focusScheduler = false } = {}) {
   showDrawer();
   openReminderDrawer({
     titleEl: el.drawerTitle,
@@ -1686,6 +1718,7 @@ function openReminderEditor(rem) {
     reminder: rem,
     lists: state.data.reminders?.lists || [],
     writableCalendars: getWritableGoogleCalendars(),
+    focusScheduler,
     onSave: async (payload, orig) => {
       try {
         await api.patchReminder(orig.id, payload);
@@ -1748,7 +1781,7 @@ function handleOpenOrganizeDay() {
   });
 }
 
-function openCardEditor(card = null) {
+function openCardEditor(card = null, { focusScheduler = false } = {}) {
   const boards = state.data?.trello?.boards || [];
   if (!boards.length) {
     toast("Connect Trello to manage cards.", { type: "error" });
@@ -1761,6 +1794,7 @@ function openCardEditor(card = null) {
     card,
     boards,
     writableCalendars: getWritableGoogleCalendars(),
+    focusScheduler,
     onOpenObsidianNote: (path, pinTarget) => handleOpenObsidianNote(path, pinTarget, () => openCardEditor(card)),
     onFindObsidianPin: (pinTarget, query) => handleOpenVault({ initialQuery: query, pinTarget, onBack: () => openCardEditor(card) }),
     onObsidianError: (msg) => toast(msg, { type: "error" }),
@@ -2160,7 +2194,17 @@ async function handleOpenConnections(newlyCreatedToken = null) {
       }
       setLocalPrefsBatch(batch);
       renderAll();
+      if (grp === "layout" && key === "openHour") {
+        scrollCalendarToHour(state.openHour);
+      }
+      const badge = el.drawerBody.querySelector("#dsSavedBadge");
+      if (badge) {
+        badge.hidden = false;
+        clearTimeout(badge._hideTimer);
+        badge._hideTimer = setTimeout(() => { if (badge.isConnected) badge.hidden = true; }, 1800);
+      }
     },
+    onOpenShortcuts: () => openShortcutsDrawer(),
     onToggleVaultSync: (on) => {
       state.vaultUsageSync = Boolean(on);
       saveLayoutAndDefaultsLS();
@@ -2288,18 +2332,20 @@ function wireQuickCapturePreview() {
 
 function openShortcutsDrawer() {
   const rows = [
-    ["Cmd/Ctrl + K", "Open quick capture / command bar"],
+    ["Cmd/Ctrl + K", "Quick capture"],
     ["N or C", "New event"],
     ["O", "New Work Out of Office"],
-    ["S or /", "Search Obsidian Vault"],
-    ["A", "Toggle AI Agent sidebar"],
+    ["F", "Search events/tasks & jump to date"],
+    ["G", "Got Time? availability finder"],
+    ["S or /", "Search Markdown Vault"],
+    ["A", "Toggle Assistant sidebar"],
     ["T", "Jump to Today"],
     ["1 / 3 / 5 / 7", "Switch day view (D=1, W=7)"],
     ["[ / ]", "Page backward / forward by range"],
     ["J / K or ← / →", "Shift by 1 day"],
     ["\\", "Toggle left sidebar"],
     [".", "Toggle tasks rail"],
-    ["R", "Force refresh"],
+    ["R", "Force refresh calendars & tasks"],
     ["?", "Show keyboard shortcuts"],
     ["Esc", "Close active drawer or panel"],
   ];
@@ -2333,6 +2379,19 @@ function openOmnibar(defaultType = "quick") {
   wireQuickCapturePreview();
   if (!el.omnibar.open) el.omnibar.showModal();
   setTimeout(() => el.omnibar.querySelector("#obTitle")?.focus(), 20);
+}
+
+function scrollCalendarToHour(openHour) {
+  if (openHour < 0) {
+    scrollCalendarToNow();
+    return;
+  }
+  const bodyScroll = el.calendarMount?.querySelector(".cal-body-scroll");
+  if (!bodyScroll) return;
+  const clamped = Math.max(state.firstHour, Math.min(state.lastHour - 1, openHour));
+  const targetTop = Math.max(0, (clamped - state.firstHour) * state.hourHeight);
+  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  bodyScroll.scrollTo({ top: targetTop, behavior: reduced ? "auto" : "smooth" });
 }
 
 function scrollCalendarToNow() {
@@ -2459,7 +2518,11 @@ async function loadData(forceRefresh = false) {
       }
       state.data = incoming;
       state.loadedWindows = [{ startMs: fetchStart.getTime(), endMs: fetchEnd.getTime() }];
+      state.lastSyncedAt = new Date();
       renderAll();
+    } else if (forceRefresh) {
+      state.lastSyncedAt = new Date();
+      renderSidebarSync(state.data?.status);
     }
   } catch (err) {
     if (seq === overviewFetchSeq) {
@@ -2505,6 +2568,15 @@ async function loadData(forceRefresh = false) {
     }
   } finally {
     if (seq === overviewFetchSeq) setCalendarLoading(false);
+  }
+}
+
+async function forceRefresh({ showFeedback = true } = {}) {
+  try {
+    await Promise.all([loadCalendarsList(true), loadData(true)]);
+    if (showFeedback) toast("Refreshed calendars & tasks");
+  } catch (err) {
+    if (showFeedback) toast(humanizeError(err?.message), { type: "error" });
   }
 }
 
@@ -2699,10 +2771,8 @@ function bindEvents() {
     localStorage.setItem("lumetto.rightOpen", state.rightOpen ? "1" : "0");
     renderTopControls();
   });
-  el.refreshBtn.addEventListener("click", () => {
-    loadCalendarsList(true);
-    loadData(true);
-  });
+  document.getElementById("openShortcutsBtn")?.addEventListener("click", () => openShortcutsDrawer());
+  el.refreshBtn.addEventListener("click", () => forceRefresh({ showFeedback: true }));
   document.getElementById("openConnectionsBtn").addEventListener("click", () => handleOpenConnections());
   document.getElementById("sidebarSyncBtn")?.addEventListener("click", () => handleOpenConnections());
   document.getElementById("drawerCloseBtn").addEventListener("click", () => requestCloseDrawer());
@@ -2868,7 +2938,7 @@ function bindEvents() {
       toggleAgentSidebar();
     } else if (k === "r") {
       e.preventDefault();
-      loadData(true);
+      forceRefresh({ showFeedback: true });
     } else if (k === "t") {
       navigateCalendar(startOfToday(), { scrollToNow: true });
     } else if (k === "1" || k === "d") {
@@ -2935,7 +3005,7 @@ const agentController = el.agentSidebar
 async function handleAiPrepEvent(ev) {
   if (!ev || !agentController) return;
   if (agentController.isBusy()) {
-    toast("Agent is busy — wait for the current reply to finish.");
+    toast("Assistant is busy — wait for the current reply to finish.");
     return;
   }
   if (!el.drawer.hidden) closeDrawer();
@@ -3081,16 +3151,17 @@ function syncContextModeButtons() {
   });
 }
 
+function setContextMode(next) {
+  if (!["all", "work", "focus", "home"].includes(next)) return;
+  state.contextMode = next;
+  try { localStorage.setItem("lumetto.contextMode", next); } catch { /* ignore */ }
+  syncContextModeButtons();
+  setLocalPref("newItems", "contextMode", next);
+  renderAll();
+}
+
 document.querySelectorAll("[data-ctx-mode]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const next = btn.getAttribute("data-ctx-mode");
-    if (!["all", "work", "focus", "home"].includes(next)) return;
-    state.contextMode = next;
-    try { localStorage.setItem("lumetto.contextMode", next); } catch { /* ignore */ }
-    syncContextModeButtons();
-    setLocalPref("newItems", "contextMode", next);
-    renderAll();
-  });
+  btn.addEventListener("click", () => setContextMode(btn.getAttribute("data-ctx-mode")));
 });
 
 applyTheme(state.themePref);
