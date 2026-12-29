@@ -108,6 +108,8 @@ enum Route: Identifiable {
     case gotTime
     case agent
     case paywall(ProFeature?)
+    case changelog
+    case whatsNew(ReleaseEntry)
 
     var id: String {
         switch self {
@@ -123,6 +125,8 @@ enum Route: Identifiable {
         case .gotTime: "gotTime"
         case .agent: "agent"
         case .paywall(let f): "paywall:" + (f?.rawValue ?? "all")
+        case .changelog: "changelog"
+        case .whatsNew(let r): "whatsNew:\(r.build)"
         }
     }
 
@@ -166,6 +170,7 @@ struct RootView: View {
                 mainTabs
             } else {
                 OnboardingView(isInitialSetup: true) {
+                    WhatsNewState.markSeen()
                     onboardingCompleted = true
                 }
             }
@@ -235,6 +240,13 @@ struct RootView: View {
             await store.enableEventKit(requestIfUndetermined: false)
             await Alerts.shared.plan()
         }
+        .task {
+            try? await Task.sleep(for: .milliseconds(500))
+            if !store.isDemoMode && mobile.route == nil,
+               let release = WhatsNewState.pendingRelease(isFreshInstall: false) {
+                mobile.route = .whatsNew(release)
+            }
+        }
         .task(id: store.dataMode) { await store.followChanges(requestIfUndetermined: false) }
         // Widgets and controls.
         .onOpenURL { if let link = DeepLink($0) { open(link) } }
@@ -294,6 +306,8 @@ struct RootView: View {
 
 struct RouteSheet: View {
     let route: Route
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var mobile: Mobile
 
     var body: some View {
         switch route {
@@ -309,6 +323,46 @@ struct RouteSheet: View {
         case .gotTime: GotTimeSheet()
         case .agent: AgentSheet()
         case .paywall(let f): PaywallSheet(highlightedFeature: f)
+        case .changelog:
+            NavigationStack {
+                ChangelogView(onShowWhatsNew: { mobile.route = .whatsNew($0) })
+                    .navigationTitle("Changelog")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(role: .close) { mobile.route = nil }
+                        }
+                    }
+            }
+        case .whatsNew(let release):
+            NavigationStack {
+                WhatsNewView(
+                    release: release,
+                    onTryAction: { action in
+                        WhatsNewState.markSeen(build: release.build)
+                        mobile.route = nil
+                        if action == "lampFocus" {
+                            mobile.page = .today
+                            if !Calendar.current.isDateInToday(mobile.day) {
+                                mobile.select(.now)
+                            }
+                            if !store.lampFocus {
+                                withAnimation(.snappy) { store.toggleLampFocus() }
+                            }
+                        }
+                    },
+                    onOpenChangelog: {
+                        WhatsNewState.markSeen(build: release.build)
+                        mobile.route = .changelog
+                    },
+                    onDismiss: {
+                        WhatsNewState.markSeen(build: release.build)
+                        mobile.route = nil
+                    }
+                )
+                .navigationTitle("What’s New")
+                .navigationBarTitleDisplayMode(.inline)
+            }
         }
     }
 }

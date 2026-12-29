@@ -126,7 +126,19 @@ struct SettingsSheet: View {
                     Link("Support", destination: EntitlementStore.supportURL)
                     Link("Privacy Policy", destination: EntitlementStore.privacyPolicyURL)
                     Link("Terms of Use", destination: EntitlementStore.termsOfUseURL)
-                    LabeledContent("Version", value: Bundle.main.lumettoVersionDisplay)
+                    NavigationLink {
+                        ChangelogView(onShowWhatsNew: { release in
+                            dismiss()
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(250))
+                                mobile.route = .whatsNew(release)
+                            }
+                        })
+                        .navigationTitle("Changelog")
+                        .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        LabeledContent("Version", value: Bundle.main.lumettoVersionDisplay)
+                    }
                 }
             }
             // An open sheet doesn't pick up the new accent from the view under it.

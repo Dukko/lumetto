@@ -17,6 +17,7 @@ import {
   confirmDialog,
   openCalendarManagerDrawer,
   openCardDrawer,
+  openChangelogDrawer,
   openConnectionsDrawer,
   openEventDrawer,
   openGotTimeDrawer,
@@ -24,6 +25,7 @@ import {
   openReminderDrawer,
   openSearchJumpDrawer,
   renderOmnibarFields,
+  showWhatsNewModal,
 } from "./drawer.js";
 import { normalizeIconKey } from "./icons.js";
 import { isoWeekNumber, renderMiniCalendar } from "./mini-cal.js";
@@ -2419,6 +2421,7 @@ async function handleOpenConnections(newlyCreatedToken = null) {
     },
     onOpenShortcuts: () => openShortcutsDrawer(),
     onOpenCalendarManager: () => handleOpenCalendarManager(),
+    onOpenChangelog: () => handleOpenChangelog(),
     onToggleVaultSync: (on) => {
       state.vaultUsageSync = Boolean(on);
       saveLayoutAndDefaultsLS();
@@ -2606,6 +2609,67 @@ function wireQuickCapturePreview() {
       }
     }, 180);
   });
+}
+
+async function handleOpenChangelog() {
+  el.drawerTitle.textContent = "Changelog";
+  el.drawerBody.innerHTML = `<div class="skeleton-stack"><div class="skel-row"></div><div class="skel-row tall"></div></div>`;
+  showDrawer();
+  try {
+    const data = await api.getChangelog();
+    openChangelogDrawer({
+      titleEl: el.drawerTitle,
+      bodyEl: el.drawerBody,
+      data,
+      onShowWhatsNew: (release) => {
+        showWhatsNewModal({
+          release,
+          onTryAction: (action) => {
+            if (action === "lampFocus") toggleLampFocus(true);
+          },
+          onOpenChangelog: () => handleOpenChangelog(),
+          onDismiss: () => {
+            try { localStorage.setItem("lumetto.lastSeenWhatsNewBuild", String(release.build)); } catch { /* ignore */ }
+          },
+        });
+      },
+    });
+  } catch (err) {
+    el.drawerBody.innerHTML = `<div class="notice-banner error"><strong>Could not load changelog</strong><span>${esc(err.message)}</span></div>`;
+  }
+}
+
+let whatsNewChecked = false;
+async function maybeShowWhatsNew() {
+  if (whatsNewChecked) return;
+  whatsNewChecked = true;
+  try {
+    const data = await api.getChangelog();
+    const rel = data?.latestHighlightRelease;
+    const currentBuild = Number(data?.currentBuild) || 0;
+    if (!rel || !currentBuild) return;
+    const seenRaw = localStorage.getItem("lumetto.lastSeenWhatsNewBuild");
+    if (seenRaw === null) {
+      const hasPriorPrefs = localStorage.getItem("lumetto.localPrefs") !== null || localStorage.getItem("lumetto.theme") !== null;
+      if (!hasPriorPrefs) {
+        localStorage.setItem("lumetto.lastSeenWhatsNewBuild", String(currentBuild));
+        return;
+      }
+    }
+    const lastSeen = Number(seenRaw) || 0;
+    if (Number(rel.build) > lastSeen && Number(rel.build) <= currentBuild) {
+      showWhatsNewModal({
+        release: rel,
+        onTryAction: (action) => {
+          if (action === "lampFocus") toggleLampFocus(true);
+        },
+        onOpenChangelog: () => handleOpenChangelog(),
+        onDismiss: () => {
+          try { localStorage.setItem("lumetto.lastSeenWhatsNewBuild", String(rel.build)); } catch { /* ignore */ }
+        },
+      });
+    }
+  } catch { /* non-blocking */ }
 }
 
 async function handleOpenCalendarManager() {
@@ -3822,7 +3886,7 @@ renderTopControls();
 loadCalendarsList(false);
 syncInitialPreferences();
 syncVaultUsage({ enabled: state.vaultUsageSync });
-loadData();
+loadData().then(() => maybeShowWhatsNew());
 connectEventStream();
 setInterval(() => {
   const res = updateCalendarNowLine(el.calendarMount);

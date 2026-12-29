@@ -11,6 +11,7 @@ Self-contained implementation plans for shipping **Lumetto v1.0** on the Mac & i
 | [003](003-byok-ai-and-generic-vault.md) | BYOK AI (OpenAI/Anthropic/Ollama), Apple Foundation Models & generic Markdown vault | M | 001, 002 | DONE |
 | [004](004-app-store-sandbox-and-submission.md) | Mac App Sandbox, `PrivacyInfo.xcprivacy`, metadata & App Store submission checklist | M | 001–003 | DONE |
 | [005](005-universal-macos-archive.md) | Universal macOS App Store archive (`LumettoMac` target + CloudKit Prod schema) | S | 004 | READY FOR ARCHIVE |
+| [006](006-micro-experiences-changelog-and-whats-new.md) | Micro-experiences, in-app Changelog viewer & What's New splash | M | — | IN PROGRESS (M1) |
 
 ## Free vs. Pro gate keys (keep aligned with `server/entitlements.py`)
 

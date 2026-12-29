@@ -531,6 +531,28 @@ final class CarPlayCoreTests: XCTestCase {
         )
     }
 
+    func testWhatsNewGatingAndReleaseNotesEntries() {
+        XCTAssertFalse(ReleaseNotes.entries.isEmpty)
+        let sample = [
+            ReleaseEntry(id: "b16", displayVersion: "1.0 (16)", build: 16, tag: "v1.0-b16", date: "2026-12-29", fixed: ["Bugfix"]),
+            ReleaseEntry(
+                id: "b15",
+                displayVersion: "1.0 (15)",
+                build: 15,
+                tag: "v1.0-b15",
+                date: "2026-12-28",
+                headline: "Highlights",
+                highlights: [ReleaseHighlight(id: "15-0", icon: "sparkles", title: "New", summary: "Summary")]
+            ),
+        ]
+        // Fresh install never shows splash
+        XCTAssertNil(ReleaseNotes.shouldPresentWhatsNew(currentBuild: 16, lastSeenBuild: 0, isFreshInstall: true, entries: sample))
+        // Upgrade from build 14 shows build 15 (skips highlight-less 16)
+        XCTAssertEqual(ReleaseNotes.shouldPresentWhatsNew(currentBuild: 16, lastSeenBuild: 14, isFreshInstall: false, entries: sample)?.build, 15)
+        // Already seen build 15 stays quiet
+        XCTAssertNil(ReleaseNotes.shouldPresentWhatsNew(currentBuild: 16, lastSeenBuild: 15, isFreshInstall: false, entries: sample))
+    }
+
     func testCaptureItemRequestIncludesCalendarIDWhenSet() {
         var item = CaptureItem(kind: .event, title: "Planning", start: now, account: "icloud")
         XCTAssertNil(item.request.body["calendarId"])

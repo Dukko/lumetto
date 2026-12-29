@@ -34,7 +34,7 @@ from server.integrations.skykeep import (
 )
 from server.integrations.trello import TrelloClient, TrelloError
 from server.sync import sync_hub
-from server.version import APP_BUILD, APP_VERSION, DISPLAY_VERSION
+from server.version import APP_BUILD, APP_VERSION, DISPLAY_VERSION, load_changelog_payload
 
 WEB_DIR = BASE_DIR / "web"
 SERVE_WEB = os.environ.get("LUMETTO_SERVE_WEB", "1").strip().lower() not in ("0", "false", "no")
@@ -87,7 +87,7 @@ async def auth_and_cache_headers(request: Request, call_next):
             request.state.api_token = meta
         else:
             cfg = await asyncio.to_thread(load_config)
-            exempt = path in ("/api/v1/health", "/api/v1/auth/google/callback")
+            exempt = path in ("/api/v1/health", "/api/v1/changelog", "/api/v1/auth/google/callback")
             has_cf_access = bool(
                 cfg.get("trust_cf_access")
                 and request.headers.get("cf-access-authenticated-user-email")
@@ -140,6 +140,7 @@ async def _build_status(
     )
     return {
         "appVersion": DISPLAY_VERSION,
+        "appBuild": APP_BUILD,
         "edition": entitlements.get_entitlements(cfg),
         "accounts": acct_meta,
         "trello": {
@@ -534,6 +535,11 @@ async def health() -> dict[str, Any]:
         "sync": sync_hub.status(include_entries=False),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+
+
+@app.get("/api/v1/changelog", tags=["health"])
+async def get_changelog() -> dict[str, Any]:
+    return load_changelog_payload()
 
 
 @app.get("/api/v1/sync/status", tags=["sync"])

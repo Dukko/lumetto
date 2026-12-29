@@ -2,6 +2,7 @@ import SwiftUI
 
 struct EditorSheet: View {
     let editor: Editor
+    @EnvironmentObject var store: Store
 
     var body: some View {
         switch editor {
@@ -22,6 +23,33 @@ struct EditorSheet: View {
         case .subscribeCalendar: SubscribeCalendarView()
         case .newCalendar: NewCalendarView()
         case .editCalendar(let cal): EditCalendarView(calendar: cal)
+        case .changelog:
+            ChangelogView(
+                onShowWhatsNew: { store.editor = .whatsNew($0) },
+                onClose: { store.editor = nil }
+            )
+            .frame(width: 500, height: 540)
+        case .whatsNew(let release):
+            WhatsNewView(
+                release: release,
+                onTryAction: { action in
+                    WhatsNewState.markSeen(build: release.build)
+                    store.editor = nil
+                    if action == "lampFocus" && !store.lampFocus {
+                        withAnimation(.snappy) { store.toggleLampFocus() }
+                    }
+                },
+                onOpenChangelog: {
+                    WhatsNewState.markSeen(build: release.build)
+                    store.editor = .changelog
+                },
+                onDismiss: {
+                    WhatsNewState.markSeen(build: release.build)
+                    store.editor = nil
+                }
+            )
+            .frame(width: 480)
+            .frame(minHeight: 360, maxHeight: 620)
         }
     }
 }

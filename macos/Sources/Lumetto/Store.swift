@@ -25,6 +25,8 @@ enum Editor: Identifiable {
     case subscribeCalendar
     case newCalendar
     case editCalendar(CalendarInfo)
+    case changelog
+    case whatsNew(ReleaseEntry)
 
     var id: String {
         switch self {
@@ -45,6 +47,8 @@ enum Editor: Identifiable {
         case .subscribeCalendar: "subscribeCalendar"
         case .newCalendar: "newCalendar"
         case .editCalendar(let cal): "editCal:" + cal.account + ":" + cal.id
+        case .changelog: "changelog"
+        case .whatsNew(let r): "whatsNew:\(r.build)"
         }
     }
 }

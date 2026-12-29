@@ -97,6 +97,8 @@ private struct CalendarSettings: View {
     @AppStorage(Prefs.firstHour.key) private var firstHour = Prefs.firstHour.value
     @AppStorage(Prefs.lastHour.key) private var lastHour = Prefs.lastHour.value
     @AppStorage(Prefs.openHour.key) private var openHour = Prefs.openHour.value
+    @StateObject private var showingNotes = Box<Int>(0)
+    @StateObject private var replayRelease = Box<ReleaseEntry?>(nil)
 
     var body: some View {
         Form {
@@ -118,7 +120,23 @@ private struct CalendarSettings: View {
             Toggle("Hide working locations", isOn: $store.hideWorkLocations)
             Toggle("Show completed tasks", isOn: $store.showDone)
             Section("About") {
-                LabeledContent("Version", value: Bundle.main.lumettoVersionDisplay)
+                Button {
+                    showingNotes.value = 1
+                } label: {
+                    HStack {
+                        Text("Version")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text(Bundle.main.lumettoVersionDisplay)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("View Changelog")
             }
             #if DEBUG
             Section {
@@ -135,6 +153,43 @@ private struct CalendarSettings: View {
             #endif
         }
         .formStyle(.grouped)
+        .sheet(isPresented: Binding(
+            get: { showingNotes.value != 0 },
+            set: { if !$0 { showingNotes.value = 0 } }
+        )) {
+            if showingNotes.value == 2, let rel = replayRelease.value {
+                WhatsNewView(
+                    release: rel,
+                    onTryAction: { action in
+                        WhatsNewState.markSeen(build: rel.build)
+                        showingNotes.value = 0
+                        if action == "lampFocus" && !store.lampFocus {
+                            withAnimation(.snappy) { store.toggleLampFocus() }
+                        }
+                    },
+                    onOpenChangelog: {
+                        showingNotes.value = 1
+                    },
+                    onDismiss: {
+                        WhatsNewState.markSeen(build: rel.build)
+                        showingNotes.value = 0
+                    }
+                )
+                .environmentObject(store)
+                .frame(width: 480)
+                .frame(minHeight: 360, maxHeight: 620)
+            } else {
+                ChangelogView(
+                    onShowWhatsNew: { rel in
+                        replayRelease.value = rel
+                        showingNotes.value = 2
+                    },
+                    onClose: { showingNotes.value = 0 }
+                )
+                .environmentObject(store)
+                .frame(width: 500, height: 540)
+            }
+        }
     }
 }
 

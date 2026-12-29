@@ -1,0 +1,28 @@
+{
+  "15": {
+    "headline": "Meet Lamp Focus & What's New",
+    "subtitle": "Warm, calm micro-experiences built for your evening study desk.",
+    "highlights": [
+      {
+        "icon": "lamp.desk.fill",
+        "webIcon": "lamp",
+        "title": "Lamp Focus (Next 3 Hours)",
+        "summary": "Shine a soft brass beam over the next 3 hours and gently dim the rest of your day. Press L or tap the lamp button.",
+        "action": "lampFocus",
+        "actionLabel": "Try Lamp Focus"
+      },
+      {
+        "icon": "sparkles",
+        "webIcon": "spark",
+        "title": "Brass Spark on Completion",
+        "summary": "Checking off a reminder or Trello card flashes a brief warm-brass spark — and rests the desk lamp when your day is clear."
+      },
+      {
+        "icon": "list.bullet.rectangle",
+        "webIcon": "changelog",
+        "title": "In-App Changelog & Unified Builds",
+        "summary": "Tap the Version number in Settings anytime to browse release notes or replay What's New after updates."
+      }
+    ]
+  }
+}

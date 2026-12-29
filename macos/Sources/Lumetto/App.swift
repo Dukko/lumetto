@@ -53,6 +53,7 @@ struct LumettoApp: App {
                 Button("Manage Calendars…") { store.editor = .manageCalendars }
             }
             CommandGroup(replacing: .help) {
+                Button("What’s New & Changelog…") { store.editor = .changelog }
                 Button("Keyboard Shortcuts") { store.editor = .shortcuts }
                 Divider()
                 Button("Lumetto Support") { NSWorkspace.shared.open(EntitlementStore.supportURL) }
@@ -159,6 +160,19 @@ struct ContentView: View {
         }
         .task { await store.refresh() }
         .task { await store.startEventKit() }
+        .task {
+            try? await Task.sleep(for: .milliseconds(600))
+            let defaults = UserDefaults.standard
+            let isFresh = defaults.data(forKey: "calendars") == nil
+                && defaults.object(forKey: "dayCount") == nil
+                && defaults.object(forKey: "theme") == nil
+                && !defaults.bool(forKey: WhatsNewState.launchedKey)
+            defaults.set(true, forKey: WhatsNewState.launchedKey)
+            if !store.isDemoMode && store.editor == nil,
+               let release = WhatsNewState.pendingRelease(isFreshInstall: isFresh) {
+                store.editor = .whatsNew(release)
+            }
+        }
         .task(id: store.dataMode) { await store.followChanges() }
         .onReceive(timer) { _ in
             Task {

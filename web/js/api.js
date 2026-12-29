@@ -106,6 +106,7 @@ export const api = {
   patchPreferences: (items, device = "web") =>
     request("/preferences", { method: "PATCH", body: { device, items } }),
   getEntitlements: () => request("/entitlements"),
+  getChangelog: () => request("/changelog"),
   getConnections: () => request("/settings/connections"),
   saveConnections: (payload) => request("/settings/connections", { method: "POST", body: payload }),
   disconnectGoogle: (account) => request(`/auth/google/disconnect?account=${encodeURIComponent(account)}`, { method: "POST" }),

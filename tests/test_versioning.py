@@ -78,3 +78,17 @@ def test_health_and_connections_expose_version(tmp_path: Path, monkeypatch):
     r_conn = client.get("/api/v1/settings/connections")
     assert r_conn.status_code == 200
     assert r_conn.json()["appVersion"] == DISPLAY_VERSION
+    assert r_conn.json()["appBuild"] == APP_BUILD
+
+    r_cl = client.get("/api/v1/changelog")
+    assert r_cl.status_code == 200
+    cl = r_cl.json()
+    assert cl["currentBuild"] == APP_BUILD
+    assert cl["displayVersion"] == DISPLAY_VERSION
+    assert isinstance(cl["releases"], list) and len(cl["releases"]) >= 1
+
+
+def test_clean_changelog_entry():
+    bv = _load_bump_module()
+    assert bv.clean_changelog_entry("- feat(ux): add Lamp Focus beam") == "Add Lamp Focus beam"
+    assert bv.clean_changelog_entry("fix(alerts): sync hidden calendars") == "Sync hidden calendars"

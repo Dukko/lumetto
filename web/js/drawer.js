@@ -1562,7 +1562,130 @@ export function openCalendarManagerDrawer({
   render();
 }
 
-export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, alertSettings = null, calendars = [], reminderLists = [], vaultUsageSync = true, onUpdateSetting, onUpdateAlerts, onToggleMuteCalendar, onToggleVaultSync, onTogglePrefSync, onOpenShortcuts, onOpenCalendarManager, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep }) {
+const WHATS_NEW_ICONS = {
+  lamp: '<path d="M8 2h8l4 10H4Z"/><path d="M12 12v8"/><path d="M8 22h8"/>',
+  spark: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>',
+  changelog: '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="14" y2="13"/><line x1="7" y1="17" x2="11" y2="17"/>',
+};
+
+export function openChangelogDrawer({ titleEl, bodyEl, data, onShowWhatsNew = null }) {
+  titleEl.textContent = "Changelog";
+  const releases = Array.isArray(data?.releases) ? data.releases : [];
+  const latestHl = data?.latestHighlightRelease || null;
+  const currentBuild = Number(data?.currentBuild) || 0;
+
+  const groupHtml = (label, items, cls) => {
+    if (!Array.isArray(items) || !items.length) return "";
+    return `
+      <div class="changelog-group ${cls}">
+        <div class="changelog-group-label">${esc(label)}</div>
+        <ul>${items.map((line) => `<li>${esc(line)}</li>`).join("")}</ul>
+      </div>`;
+  };
+
+  bodyEl.innerHTML = `
+    <div class="field" style="gap:12px">
+      ${latestHl && onShowWhatsNew ? `
+        <button type="button" class="changelog-replay-card" id="replayWhatsNewBtn">
+          <span class="changelog-replay-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${WHATS_NEW_ICONS.spark}</svg>
+          </span>
+          <span class="changelog-replay-meta">
+            <strong>What’s New in ${esc(latestHl.displayVersion)}</strong>
+            <span>${esc(latestHl.headline || "Replay feature highlights")}</span>
+          </span>
+          <span aria-hidden="true" style="color:var(--text-muted)">›</span>
+        </button>` : ""}
+      ${releases.length ? releases.map((r) => `
+        <article class="changelog-card">
+          <div class="changelog-card-head">
+            <div style="display:flex;align-items:center;gap:8px">
+              <strong>${esc(r.displayVersion)}</strong>
+              ${Number(r.build) === currentBuild ? `<span class="changelog-badge">Current</span>` : ""}
+            </div>
+            <span class="changelog-meta tnum">${esc(r.date)} · ${esc(r.tag)}</span>
+          </div>
+          ${groupHtml("Added", r.added, "is-added")}
+          ${groupHtml("Fixed", r.fixed, "is-fixed")}
+          ${groupHtml("Changed", r.changed, "is-changed")}
+        </article>
+      `).join("") : `<div class="empty-state"><strong>No release notes yet</strong><span>Release notes will appear here after your next build.</span></div>`}
+    </div>
+  `;
+
+  bodyEl.querySelector("#replayWhatsNewBtn")?.addEventListener("click", () => {
+    if (latestHl) onShowWhatsNew?.(latestHl);
+  });
+}
+
+export function showWhatsNewModal({ release, onTryAction = null, onOpenChangelog = null, onDismiss = null }) {
+  if (!release) return;
+  let dlg = document.getElementById("whatsNewDialog");
+  if (!dlg) {
+    dlg = document.createElement("dialog");
+    dlg.id = "whatsNewDialog";
+    dlg.className = "whats-new-dialog";
+    document.body.appendChild(dlg);
+  }
+  const items = Array.isArray(release.highlights) ? release.highlights : [];
+  dlg.innerHTML = `
+    <div class="whats-new-inner">
+      <div class="whats-new-head">
+        <div class="whats-new-lamp-glow" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${WHATS_NEW_ICONS.lamp}</svg>
+        </div>
+        <span class="changelog-badge tnum">${esc(release.displayVersion)}</span>
+        <h2>${esc(release.headline || "What’s New in Lumetto")}</h2>
+        ${release.subtitle ? `<p>${esc(release.subtitle)}</p>` : ""}
+      </div>
+      <div class="whats-new-list">
+        ${items.map((it) => {
+          const svgPath = WHATS_NEW_ICONS[it.webIcon] || WHATS_NEW_ICONS.spark;
+          return `
+            <div class="whats-new-item">
+              <span class="whats-new-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${svgPath}</svg>
+              </span>
+              <div class="whats-new-item-copy">
+                <strong>${esc(it.title)}</strong>
+                <span>${esc(it.summary)}</span>
+                ${it.action && it.actionLabel && onTryAction ? `
+                  <button type="button" class="pane-action whats-new-try-btn" data-wn-action="${esc(it.action)}">${esc(it.actionLabel)}</button>` : ""}
+              </div>
+            </div>`;
+        }).join("")}
+      </div>
+      <div class="whats-new-actions">
+        ${onOpenChangelog ? `<button type="button" class="btn-ghost" id="wnFullChangelogBtn">Full Changelog</button>` : `<div></div>`}
+        <button type="button" class="btn-primary" id="wnContinueBtn">Continue</button>
+      </div>
+    </div>
+  `;
+
+  const finish = (cb) => {
+    if (dlg.open) dlg.close();
+    onDismiss?.();
+    cb?.();
+  };
+  dlg.querySelector("#wnContinueBtn")?.addEventListener("click", () => finish());
+  dlg.querySelector("#wnFullChangelogBtn")?.addEventListener("click", () => finish(onOpenChangelog));
+  dlg.querySelectorAll("[data-wn-action]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const act = btn.getAttribute("data-wn-action");
+      finish(() => onTryAction?.(act));
+    });
+  });
+  dlg.onclick = (e) => {
+    if (e.target === dlg) finish();
+  };
+  dlg.oncancel = (e) => {
+    e.preventDefault();
+    finish();
+  };
+  if (!dlg.open) dlg.showModal();
+}
+
+export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, alertSettings = null, calendars = [], reminderLists = [], vaultUsageSync = true, onUpdateSetting, onUpdateAlerts, onToggleMuteCalendar, onToggleVaultSync, onTogglePrefSync, onOpenShortcuts, onOpenCalendarManager, onOpenChangelog = null, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep }) {
   titleEl.textContent = "Settings & Connections";
   const g = status.google || {};
   const t = status.trello || {};
@@ -1996,7 +2119,11 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
       </div>
     </div>`;
     })() : ""}
-    ${status?.appVersion ? `<div class="hint" style="margin-top:4px">Lumetto ${esc(status.appVersion)}</div>` : ""}
+    ${status?.appVersion ? `
+      <button type="button" class="settings-version-btn" id="openChangelogFromSettingsBtn" title="View changelog">
+        <span>Lumetto <span class="tnum">${esc(status.appVersion)}</span></span>
+        <span aria-hidden="true">›</span>
+      </button>` : ""}
     </div>
   `;
 
@@ -2017,6 +2144,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
 
   bodyEl.querySelector("#dsOpenCalMgrBtn")?.addEventListener("click", () => onOpenCalendarManager?.());
   bodyEl.querySelector("#dsOpenShortcutsBtn")?.addEventListener("click", () => onOpenShortcuts?.());
+  bodyEl.querySelector("#openChangelogFromSettingsBtn")?.addEventListener("click", () => onOpenChangelog?.());
   bodyEl.querySelector("#dsTheme")?.addEventListener("change", (e) => onUpdateSetting?.("appearance", "theme", e.target.value));
   bodyEl.querySelector("#dsHourHeight")?.addEventListener("change", (e) => onUpdateSetting?.("layout", "hourHeight", Number(e.target.value)));
   bodyEl.querySelector("#dsFirstHour")?.addEventListener("change", (e) => onUpdateSetting?.("layout", "firstHour", Number(e.target.value)));

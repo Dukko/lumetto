@@ -887,4 +887,234 @@ struct AllClearLampView: View {
         .frame(maxWidth: .infinity)
     }
 }
+
+/// Persists which What's New build highlight sheet has been acknowledged on this device.
+@MainActor
+enum WhatsNewState {
+    static let seenKey = "whatsNew.lastSeenBuild"
+    static let launchedKey = "lumetto.hasLaunchedBefore"
+
+    static func markSeen(build: Int = ReleaseNotes.currentBuild) {
+        let defaults = UserDefaults.standard
+        defaults.set(max(build, defaults.integer(forKey: seenKey)), forKey: seenKey)
+        defaults.set(true, forKey: launchedKey)
+    }
+
+    static func pendingRelease(isFreshInstall: Bool) -> ReleaseEntry? {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: seenKey) == nil {
+            if isFreshInstall {
+                markSeen()
+                return nil
+            }
+            return ReleaseNotes.shouldPresentWhatsNew(lastSeenBuild: 0, isFreshInstall: false)
+        }
+        let lastSeen = defaults.integer(forKey: seenKey)
+        return ReleaseNotes.shouldPresentWhatsNew(lastSeenBuild: lastSeen, isFreshInstall: false)
+    }
+}
+
+/// Post-update What's New highlight sheet, also replayable from the Changelog view.
+struct WhatsNewView: View {
+    let release: ReleaseEntry
+    var onTryAction: ((String) -> Void)? = nil
+    var onOpenChangelog: (() -> Void)? = nil
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 22) {
+                    VStack(spacing: 10) {
+                        ZStack {
+                            Circle()
+                                .fill(
+                                    RadialGradient(
+                                        colors: [Color.brass.opacity(0.28), Color.brass.opacity(0)],
+                                        center: .center,
+                                        startRadius: 2,
+                                        endRadius: 42
+                                    )
+                                )
+                                .frame(width: 84, height: 84)
+                            Image(systemName: "lamp.desk.fill")
+                                .font(.system(size: 32, weight: .regular))
+                                .foregroundStyle(Color.brass)
+                        }
+                        Text(release.displayVersion)
+                            .font(.caption.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.brass)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 3)
+                            .background(Color.brass.opacity(0.14), in: Capsule())
+                        Text(release.headline ?? "What’s New in Lumetto")
+                            .font(.title2.weight(.semibold))
+                            .multilineTextAlignment(.center)
+                        if let subtitle = release.subtitle, !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
+                    .padding(.top, 12)
+
+                    VStack(alignment: .leading, spacing: 16) {
+                        ForEach(release.highlights) { item in
+                            HStack(alignment: .top, spacing: 14) {
+                                Image(systemName: item.icon)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(Color.brass)
+                                    .frame(width: 36, height: 36)
+                                    .background(Color.brass.opacity(0.14), in: RoundedRectangle(cornerRadius: 9))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.title)
+                                        .font(.subheadline.weight(.semibold))
+                                    Text(item.summary)
+                                        .font(.callout)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if let action = item.action, let label = item.actionLabel, let onTryAction {
+                                        Button(label) { onTryAction(action) }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+                                            .tint(.brass)
+                                            .padding(.top, 4)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 20)
+            }
+            Divider()
+            HStack {
+                if let onOpenChangelog {
+                    Button("Full Changelog", action: onOpenChangelog)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Continue", action: onDismiss)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.brass)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+        }
+        .background(Color.canvas)
+    }
+}
+
+/// Chronological in-app release notes viewer backed by `ReleaseNotes.entries`.
+struct ChangelogView: View {
+    var onShowWhatsNew: ((ReleaseEntry) -> Void)? = nil
+    var onClose: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let latest = ReleaseNotes.latestHighlightRelease, let onShowWhatsNew {
+                        Button { onShowWhatsNew(latest) } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "sparkles")
+                                    .font(.title3)
+                                    .foregroundStyle(Color.brass)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("What’s New in \(latest.displayVersion)")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Color.parchment)
+                                    Text(latest.headline ?? "Replay the feature highlights splash")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(14)
+                            .background(Color.brass.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.brass.opacity(0.32), lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    ForEach(ReleaseNotes.entries) { entry in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(entry.displayVersion)
+                                    .font(.headline)
+                                    .monospacedDigit()
+                                if entry.build == ReleaseNotes.currentBuild {
+                                    Text("Current")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(Color.brass)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Color.brass.opacity(0.14), in: Capsule())
+                                }
+                                Spacer()
+                                Text("\(entry.date) · \(entry.tag)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            changelogGroup("Added", items: entry.added, tint: .brass)
+                            changelogGroup("Fixed", items: entry.fixed, tint: .personal)
+                            changelogGroup("Changed", items: entry.changed, tint: .muted)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.surface, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.hairline, lineWidth: 0.75))
+                    }
+                }
+                .padding(16)
+            }
+            if let onClose {
+                Divider()
+                HStack {
+                    Spacer()
+                    Button("Done", action: onClose)
+                        .keyboardShortcut(.cancelAction)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+        }
+        .background(Color.canvas)
+    }
+
+    @ViewBuilder
+    private func changelogGroup(_ title: String, items: [String], tint: Color) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title.uppercased())
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(tint)
+                ForEach(items, id: \.self) { line in
+                    HStack(alignment: .top, spacing: 8) {
+                        Circle()
+                            .fill(tint.opacity(0.8))
+                            .frame(width: 4, height: 4)
+                            .padding(.top, 6)
+                        Text(line)
+                            .font(.callout)
+                            .foregroundStyle(Color.parchment)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
+}
 #endif
