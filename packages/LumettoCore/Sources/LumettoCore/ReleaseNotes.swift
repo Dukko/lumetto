@@ -68,9 +68,24 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 20
+    public static let currentBuild: Int = 21
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.0-b21",
+            displayVersion: "1.0 (21)",
+            build: 21,
+            tag: "v1.0-b21",
+            date: "2026-12-29",
+            headline: nil,
+            subtitle: nil,
+            highlights: [],
+            added: [
+                "Surface one-click Join controls and expand meeting link detection",
+            ],
+            fixed: [],
+            changed: []
+        ),
         ReleaseEntry(
             id: "v1.0-b20",
             displayVersion: "1.0 (20)",

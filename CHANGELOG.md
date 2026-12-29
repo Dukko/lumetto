@@ -4,6 +4,11 @@ All notable changes to Lumetto are documented in this file.
 
 Pre-launch TestFlight builds stay on marketing version `1.0` (`1.0.0`) with an explicit, incrementing build number tracked in `VERSION` (tagged `v1.0-b<build>`). Post-launch releases follow Semantic Versioning (`1.0.x`, `1.1.0`, … tagged `vX.Y.Z`).
 
+## [1.0 (21)] - 2026-12-29 (`v1.0-b21`)
+
+### Added
+- feat(meetings): surface one-click Join controls and expand meeting link detection
+
 ## [1.0 (20)] - 2026-12-29 (`v1.0-b20`)
 
 ### Added
