@@ -27,6 +27,7 @@ enum Editor: Identifiable {
     case editCalendar(CalendarInfo)
     case changelog
     case whatsNew(ReleaseEntry)
+    case setupAssistant
 
     var id: String {
         switch self {
@@ -49,6 +50,7 @@ enum Editor: Identifiable {
         case .editCalendar(let cal): "editCal:" + cal.account + ":" + cal.id
         case .changelog: "changelog"
         case .whatsNew(let r): "whatsNew:\(r.build)"
+        case .setupAssistant: "setupAssistant"
         }
     }
 }
@@ -578,6 +580,67 @@ final class Store: ObservableObject {
                CalendarInfo(id: "primary", account: "personal", name: "Personal", sourceTitle: "Personal")]
             : google
         return base + iCloudTargets
+    }
+
+    enum CalendarRole { case work, personal }
+
+    /// Resolves a stored `"account::calendarId"` key against writable calendars (matching iCloud by name if needed).
+    func calendar(forKey key: String) -> CalendarInfo? {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let sep = trimmed.range(of: "::") else { return nil }
+        let acct = String(trimmed[..<sep.lowerBound])
+        let idOrName = String(trimmed[sep.upperBound...])
+        let all = writableCalendars
+        if let exact = all.first(where: { $0.account == acct && $0.id == idOrName }) {
+            return exact
+        }
+        if acct == ICloudCalendars.account {
+            return all.first { $0.account == acct && $0.name == idOrName }
+        }
+        return nil
+    }
+
+    /// Resolves the user's preferred default Work or Personal calendar, with sensible fallbacks.
+    func defaultCalendar(for role: CalendarRole) -> CalendarInfo? {
+        let storedKey = role == .work ? NewItemDefaults.workCalendarKey : NewItemDefaults.personalCalendarKey
+        if let saved = calendar(forKey: storedKey) { return saved }
+        let all = writableCalendars
+        let preferredAccount = role == .work ? "work" : "personal"
+        if let primary = all.first(where: { $0.account == preferredAccount && $0.id == "primary" }) {
+            return primary
+        }
+        if let accountMatch = all.first(where: { $0.account == preferredAccount }) {
+            return accountMatch
+        }
+        if role == .work, let workNamed = all.first(where: {
+            $0.name.localizedCaseInsensitiveContains("work") || ($0.sourceTitle ?? "").localizedCaseInsensitiveContains("work")
+        }) {
+            return workNamed
+        }
+        if role == .personal, let personalNamed = all.first(where: {
+            $0.name.localizedCaseInsensitiveContains("personal") || $0.name.localizedCaseInsensitiveContains("home")
+        }) {
+            return personalNamed
+        }
+        return all.first
+    }
+
+    var defaultTrelloListID: String? {
+        if let chosen = NewItemDefaults.trelloListId,
+           boards.contains(where: { ($0.lists ?? []).contains { $0.id == chosen } }) {
+            return chosen
+        }
+        return boards.first?.lists?.first?.id
+    }
+
+    func trelloListLabel(for id: String?) -> String? {
+        guard let id, !id.isEmpty else { return nil }
+        for board in boards {
+            if let list = (board.lists ?? []).first(where: { $0.id == id }) {
+                return "\(board.name) — \(list.name)"
+            }
+        }
+        return nil
     }
     /// Without the hidden lists. Look things up by id in `allReminders` and `allCards`.
     var reminders: [Reminder] { allReminders.filter { !hiddenLists.contains(Store.reminderKey($0.listId ?? "")) } }

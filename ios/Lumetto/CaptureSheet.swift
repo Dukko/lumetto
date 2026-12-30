@@ -112,7 +112,19 @@ struct CaptureSheet: View {
         }
         .guardsEdits(dirty, asking: $asking) { dismiss() }
         .presentationDetents([.medium, .large], selection: $detent)
-        .onAppear { focused = true }
+        .onAppear {
+            if model.draft.calendarID.isEmpty {
+                let role: Store.CalendarRole = model.kind == .ooo || NewItemDefaults.account == "work" ? .work : .personal
+                if let def = store.defaultCalendar(for: role) {
+                    model.draft.account = def.account
+                    model.draft.calendarID = def.id
+                }
+            }
+            if model.kind == .card && model.listID.isEmpty, let listId = store.defaultTrelloListID {
+                model.listID = listId
+            }
+            focused = true
+        }
     }
 }
 
@@ -127,7 +139,7 @@ private struct ReviewRow: View {
             TextField("Title", text: $item.title, axis: .vertical).bold()
             Picker("Type", selection: Binding(get: { item.kind }, set: { kind in
                 // List ids don't carry over between reminders and Trello.
-                item.listID = kind == .card ? store.boards.first?.lists?.first?.id : nil
+                item.listID = kind == .card ? store.defaultTrelloListID : nil
                 item.kind = kind
             })) {
                 ForEach(CaptureItem.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }

@@ -90,7 +90,8 @@ final class ICloudCalendars {
 
     /// Saves a new event, or changes the one with this id. Takes the same body as the server, and
     /// only touches the fields that are in it. Of a repeating event, only that one date changes.
-    func save(_ body: [String: Any], id: String?, newIn calendarID: String?) throws {
+    @discardableResult
+    func save(_ body: [String: Any], id: String?, newIn calendarID: String?) throws -> String {
         guard isAuthorized else { throw Failure.noAccess }
         let event: EKEvent
         if let id {
@@ -121,6 +122,7 @@ final class ICloudCalendars {
         }
         do {
             try store.save(event, span: .thisEvent, commit: true)
+            return event.eventIdentifier ?? event.calendarItemIdentifier
         } catch {
             store.reset()
             throw error

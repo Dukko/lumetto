@@ -578,9 +578,17 @@ def plan_organize_day(
         else:
             gaps[placed_idx][0] = next_start
 
+    focus_blocks = plan_focus_blocks(
+        blocks,
+        target_date=target_date,
+        existing_events=events,
+        tz_name=tz_name,
+    )
+
     return {
         "date": target_date.isoformat(),
         "blocks": blocks,
+        "focusBlocks": focus_blocks,
         "unscheduled": unscheduled,
         "summary": {
             "totalFreeMinutes": total_free_mins,
@@ -588,6 +596,7 @@ def plan_organize_day(
             "remainingFreeMinutes": max(0, total_free_mins - booked_mins),
             "pulledForwardCount": pulled_forward_count,
             "blockCount": len(blocks),
+            "focusBlockCount": len(focus_blocks),
         },
         "params": {
             "lookaheadDays": lookahead,
@@ -601,6 +610,108 @@ def plan_organize_day(
             "timezone": tz_name,
         },
     }
+
+
+def plan_focus_blocks(
+    blocks: list[dict[str, Any]],
+    *,
+    target_date: date,
+    existing_events: list[dict[str, Any]] | None = None,
+    tz_name: str = "America/Chicago",
+    max_gap_minutes: int = 30,
+) -> list[dict[str, Any]]:
+    """Return protected 'Focus Time' blocks when a work day has several time-consuming tasks."""
+    if target_date.weekday() >= 5:
+        return []
+    tz = ZoneInfo(tz_name)
+    day_start = datetime(target_date.year, target_date.month, target_date.day, 0, 0, 0, tzinfo=tz)
+    day_end = day_start + timedelta(days=1)
+    events = existing_events or []
+    for ev in events:
+        if ev.get("eventType") != "outOfOffice" or not ev.get("allDay"):
+            continue
+        if ev.get("myResponse") == "declined":
+            continue
+        es = _parse_event_dt(ev.get("start"), tz)
+        ee = _parse_event_dt(ev.get("end"), tz)
+        if not es:
+            continue
+        if not ee or ee <= es:
+            ee = es + timedelta(days=1)
+        if es < day_end and ee > day_start:
+            return []
+
+    parsed: list[tuple[datetime, datetime, str, str, int]] = []
+    for b in blocks:
+        s = _parse_event_dt(b.get("start"), tz)
+        e = _parse_event_dt(b.get("end"), tz)
+        if not s or not e or e <= s:
+            continue
+        mins = max(0, int(round((e - s).total_seconds() / 60.0)))
+        parsed.append((s, e, str(b.get("start") or s.isoformat()), str(b.get("end") or e.isoformat()), mins))
+    parsed.sort(key=lambda row: row[0])
+    day_total_tasks = len(parsed)
+    if day_total_tasks < 2:
+        return []
+    day_total_mins = sum(row[4] for row in parsed)
+
+    max_gap = timedelta(minutes=max(0, int(max_gap_minutes)))
+    clusters: list[dict[str, Any]] = []
+    for s, e, s_raw, e_raw, mins in parsed:
+        if clusters and (s - clusters[-1]["end"]) <= max_gap:
+            cur = clusters[-1]
+            if e > cur["end"]:
+                cur["end"] = e
+                cur["endRaw"] = e_raw
+            cur["taskCount"] += 1
+            cur["taskMinutes"] += mins
+        else:
+            clusters.append(
+                {
+                    "start": s,
+                    "end": e,
+                    "startRaw": s_raw,
+                    "endRaw": e_raw,
+                    "taskCount": 1,
+                    "taskMinutes": mins,
+                }
+            )
+
+    existing_focus: list[tuple[datetime, datetime]] = []
+    for ev in events:
+        if ev.get("myResponse") == "declined" or ev.get("allDay"):
+            continue
+        if "focus time" not in str(ev.get("summary") or "").lower():
+            continue
+        es = _parse_event_dt(ev.get("start"), tz)
+        ee = _parse_event_dt(ev.get("end"), tz)
+        if es and ee and ee > es:
+            existing_focus.append((es, ee))
+
+    out: list[dict[str, Any]] = []
+    for idx, cl in enumerate(clusters):
+        qualifies = (cl["taskCount"] >= 2 and cl["taskMinutes"] >= 60) or (
+            day_total_tasks >= 2 and day_total_mins >= 90 and cl["taskMinutes"] >= 45
+        )
+        if not qualifies:
+            continue
+        if any(es < cl["end"] and ee > cl["start"] for es, ee in existing_focus):
+            continue
+        dur = max(15, int(round((cl["end"] - cl["start"]).total_seconds() / 60.0)))
+        out.append(
+            {
+                "id": f"focus-{idx}-{int(cl['start'].timestamp())}",
+                "title": "Focus Time",
+                "start": cl["startRaw"],
+                "end": cl["endRaw"],
+                "durationMinutes": dur,
+                "taskCount": cl["taskCount"],
+                "taskMinutes": cl["taskMinutes"],
+                "description": f"Protected focus block scheduled by Lumetto ({cl['taskCount']} tasks · {_fmt_duration(dur)})",
+                "label": f"{_fmt_slot_label(cl['start'], cl['end'])} ({_fmt_duration(dur)})",
+            }
+        )
+    return out
 
 
 def list_links(

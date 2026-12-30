@@ -355,6 +355,156 @@ public struct OrganizeApplyPartition: Equatable, Sendable {
     }
 }
 
+public struct FocusTimeBlock: Equatable, Identifiable, Sendable {
+    public var id: String
+    public var start: Date
+    public var end: Date
+    public var startRaw: String
+    public var endRaw: String
+    public var durationMinutes: Int
+    public var taskCount: Int
+    public var taskMinutes: Int
+    public var title: String
+
+    public init(
+        id: String,
+        start: Date,
+        end: Date,
+        startRaw: String,
+        endRaw: String,
+        durationMinutes: Int,
+        taskCount: Int,
+        taskMinutes: Int,
+        title: String = "Focus Time"
+    ) {
+        self.id = id
+        self.start = start
+        self.end = end
+        self.startRaw = startRaw
+        self.endRaw = endRaw
+        self.durationMinutes = durationMinutes
+        self.taskCount = taskCount
+        self.taskMinutes = taskMinutes
+        self.title = title
+    }
+}
+
+/// Plans protected "Focus Time" blocks on the Work calendar when a work day accumulates several time-consuming tasks.
+public enum FocusTimePlanner: Sendable {
+    public static func isWorkDay(_ date: Date, existingEvents: [Event] = [], timeZone: TimeZone = .current) -> Bool {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        let weekday = cal.component(.weekday, from: date)
+        // Sunday = 1, Saturday = 7
+        guard weekday >= 2 && weekday <= 6 else { return false }
+        let dayStart = cal.startOfDay(for: date)
+        guard let dayEnd = cal.date(byAdding: .day, value: 1, to: dayStart) else { return true }
+        for ev in existingEvents {
+            guard ev.isOOO, ev.allDay == true, ev.myResponse != "declined" else { continue }
+            guard let s = ev.startDate else { continue }
+            let e = ev.endDate ?? cal.date(byAdding: .day, value: 1, to: s) ?? dayEnd
+            if s < dayEnd && e > dayStart {
+                return false
+            }
+        }
+        return true
+    }
+
+    public static func plan(
+        items: [OrganizeApplyItem],
+        targetDate: Date,
+        existingEvents: [Event] = [],
+        targetCalendarAccount: String? = nil,
+        targetCalendarId: String? = nil,
+        timeZone: TimeZone = .current,
+        maxGapMinutes: Int = 30
+    ) -> [FocusTimeBlock] {
+        guard isWorkDay(targetDate, existingEvents: existingEvents, timeZone: timeZone) else { return [] }
+        let sorted = items
+            .filter { $0.end > $0.start }
+            .sorted { $0.start < $1.start }
+        let dayTotalTasks = sorted.count
+        guard dayTotalTasks >= 2 else { return [] }
+        let dayTotalMinutes = sorted.reduce(0) { $0 + max(0, Int(($1.end.timeIntervalSince($1.start) / 60.0).rounded())) }
+
+        struct Cluster {
+            var start: Date
+            var end: Date
+            var startRaw: String
+            var endRaw: String
+            var taskCount: Int
+            var taskMinutes: Int
+        }
+
+        let maxGap = TimeInterval(max(0, maxGapMinutes) * 60)
+        var clusters: [Cluster] = []
+        for item in sorted {
+            let mins = max(0, Int((item.end.timeIntervalSince(item.start) / 60.0).rounded()))
+            if let lastIdx = clusters.indices.last,
+               item.start.timeIntervalSince(clusters[lastIdx].end) <= maxGap {
+                if item.end > clusters[lastIdx].end {
+                    clusters[lastIdx].end = item.end
+                    clusters[lastIdx].endRaw = item.endRaw
+                }
+                clusters[lastIdx].taskCount += 1
+                clusters[lastIdx].taskMinutes += mins
+            } else {
+                clusters.append(Cluster(
+                    start: item.start,
+                    end: item.end,
+                    startRaw: item.startRaw,
+                    endRaw: item.endRaw,
+                    taskCount: 1,
+                    taskMinutes: mins
+                ))
+            }
+        }
+
+        let isoFmt = ISO8601DateFormatter()
+        isoFmt.timeZone = timeZone
+        isoFmt.formatOptions = [.withInternetDateTime]
+
+        let existingFocus = existingEvents.filter { ev in
+            guard ev.myResponse != "declined", ev.allDay != true else { return false }
+            guard (ev.summary ?? "").localizedCaseInsensitiveContains("focus time") else { return false }
+            if let acct = targetCalendarAccount, !acct.isEmpty, let evAcct = ev.account, evAcct != acct {
+                return false
+            }
+            if let cid = targetCalendarId, !cid.isEmpty, let evCid = ev.calendarId, evCid != cid {
+                return false
+            }
+            return true
+        }
+
+        var result: [FocusTimeBlock] = []
+        for (idx, cluster) in clusters.enumerated() {
+            let qualifies = (cluster.taskCount >= 2 && cluster.taskMinutes >= 60)
+                || (dayTotalTasks >= 2 && dayTotalMinutes >= 90 && cluster.taskMinutes >= 45)
+            guard qualifies else { continue }
+            let overlapsExisting = existingFocus.contains { ev in
+                guard let es = ev.startDate, let ee = ev.endDate else { return false }
+                return es < cluster.end && ee > cluster.start
+            }
+            if overlapsExisting { continue }
+            let dur = max(15, Int((cluster.end.timeIntervalSince(cluster.start) / 60.0).rounded()))
+            let startRaw = cluster.startRaw.isEmpty ? isoFmt.string(from: cluster.start) : cluster.startRaw
+            let endRaw = cluster.endRaw.isEmpty ? isoFmt.string(from: cluster.end) : cluster.endRaw
+            result.append(FocusTimeBlock(
+                id: "focus-\(idx)-\(Int(cluster.start.timeIntervalSince1970))",
+                start: cluster.start,
+                end: cluster.end,
+                startRaw: startRaw,
+                endRaw: endRaw,
+                durationMinutes: dur,
+                taskCount: cluster.taskCount,
+                taskMinutes: cluster.taskMinutes,
+                title: "Focus Time"
+            ))
+        }
+        return result
+    }
+}
+
 /// Formats Markdown note content into the subset Granola preserves when pasted.
 public enum GranolaMarkdown {
     public static func format(_ raw: String) -> String {

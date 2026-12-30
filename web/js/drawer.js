@@ -1772,7 +1772,7 @@ export function showWhatsNewModal({ release, onTryAction = null, onOpenChangelog
   if (!dlg.open) dlg.showModal();
 }
 
-export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, granolaConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, alertSettings = null, calendars = [], reminderLists = [], vaultUsageSync = true, onUpdateSetting, onUpdateAlerts, onToggleMuteCalendar, onToggleVaultSync, onTogglePrefSync, onOpenShortcuts, onOpenCalendarManager, onOpenChangelog = null, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep, onDisconnectGranola, onSaveGranola, onSyncGranola }) {
+export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, granolaConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, alertSettings = null, calendars = [], reminderLists = [], trelloBoards = [], vaultUsageSync = true, onUpdateSetting, onUpdateAlerts, onToggleMuteCalendar, onToggleVaultSync, onTogglePrefSync, onOpenShortcuts, onOpenCalendarManager, onOpenChangelog = null, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep, onDisconnectGranola, onSaveGranola, onSyncGranola }) {
   titleEl.textContent = "Settings & Connections";
   const g = status.google || {};
   const t = status.trello || {};
@@ -2167,6 +2167,41 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
             ${(reminderLists || []).filter((l) => l.title).map((l) => `<option value="${esc(l.title)}" ${displaySettings.defaultReminderList === l.title ? "selected" : ""}>${esc(l.title)}</option>`).join("")}
           </select>
         </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="dsDefWorkCal">Default Work calendar</label>
+            <select id="dsDefWorkCal">
+              <option value="" ${!displaySettings.defaultWorkCalendar ? "selected" : ""}>Automatic</option>
+              ${(calendars || []).filter((c) => c.account === "work" || c.account === "personal").map((c) => {
+                const k = `${c.account}::${c.id || "primary"}`;
+                const acct = c.account === "work" ? "Work" : "Personal";
+                return `<option value="${esc(k)}" ${displaySettings.defaultWorkCalendar === k ? "selected" : ""}>${esc(c.name || c.id)} (${acct})</option>`;
+              }).join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label for="dsDefPersonalCal">Default Personal calendar</label>
+            <select id="dsDefPersonalCal">
+              <option value="" ${!displaySettings.defaultPersonalCalendar ? "selected" : ""}>Automatic</option>
+              ${(calendars || []).filter((c) => c.account === "work" || c.account === "personal").map((c) => {
+                const k = `${c.account}::${c.id || "primary"}`;
+                const acct = c.account === "work" ? "Work" : "Personal";
+                return `<option value="${esc(k)}" ${displaySettings.defaultPersonalCalendar === k ? "selected" : ""}>${esc(c.name || c.id)} (${acct})</option>`;
+              }).join("")}
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="dsDefTrelloList">Default Trello list</label>
+          <select id="dsDefTrelloList">
+            <option value="" ${!displaySettings.defaultTrelloList ? "selected" : ""}>First available list</option>
+            ${(trelloBoards || []).flatMap((b) => (b.lists || []).map((l) => `<option value="${esc(l.id)}" ${displaySettings.defaultTrelloList === l.id ? "selected" : ""}>${esc(b.name)} — ${esc(l.name)}</option>`)).join("")}
+          </select>
+        </div>
+        <label class="checkbox-line">
+          <input type="checkbox" id="dsAutoFocusTime" ${displaySettings.autoFocusTime !== false ? "checked" : ""}>
+          <span>Auto-add “Focus Time” on work days</span>
+        </label>
         <div class="obs-action-btns">
           <button type="button" class="btn-ghost" id="dsOpenCalMgrBtn">Manage calendars…</button>
           <button type="button" class="btn-ghost" id="dsOpenShortcutsBtn">Keyboard shortcuts (?)</button>
@@ -2297,6 +2332,10 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
   bodyEl.querySelector("#dsDefAccount")?.addEventListener("change", (e) => onUpdateSetting?.("newItems", "defaultAccount", e.target.value));
   bodyEl.querySelector("#dsDefMins")?.addEventListener("change", (e) => onUpdateSetting?.("newItems", "defaultMinutes", Number(e.target.value)));
   bodyEl.querySelector("#dsDefRemList")?.addEventListener("change", (e) => onUpdateSetting?.("newItems", "defaultReminderList", e.target.value));
+  bodyEl.querySelector("#dsDefWorkCal")?.addEventListener("change", (e) => onUpdateSetting?.("newItems", "defaultWorkCalendar", e.target.value));
+  bodyEl.querySelector("#dsDefPersonalCal")?.addEventListener("change", (e) => onUpdateSetting?.("newItems", "defaultPersonalCalendar", e.target.value));
+  bodyEl.querySelector("#dsDefTrelloList")?.addEventListener("change", (e) => onUpdateSetting?.("newItems", "defaultTrelloList", e.target.value));
+  bodyEl.querySelector("#dsAutoFocusTime")?.addEventListener("change", (e) => onUpdateSetting?.("newItems", "autoFocusTime", e.target.checked));
   bodyEl.querySelector("#alertsEnabledToggle")?.addEventListener("change", async (e) => {
     const res = await onUpdateAlerts?.({ enabled: e.target.checked });
     if (res && typeof res.enabled === "boolean") e.target.checked = res.enabled;
@@ -2494,7 +2533,7 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
   };
 }
 
-export function renderOmnibarFields(container, type, { reminderLists, boards, writableCalendars = [], defaultAccount = "personal", defaultMinutes = 60, defaultReminderList = "" }) {
+export function renderOmnibarFields(container, type, { reminderLists, boards, writableCalendars = [], defaultAccount = "personal", defaultMinutes = 60, defaultReminderList = "", defaultWorkCalendar = "", defaultPersonalCalendar = "", defaultTrelloList = "" }) {
   if (type === "quick") {
     container.innerHTML = `
       <div class="field">
@@ -2535,7 +2574,7 @@ export function renderOmnibarFields(container, type, { reminderLists, boards, wr
     `;
   } else if (type === "card") {
     const opts = (boards || [])
-      .flatMap((b) => b.lists.map((l) => `<option value="${esc(l.id)}">${esc(b.name)} — ${esc(l.name)}</option>`))
+      .flatMap((b) => b.lists.map((l) => `<option value="${esc(l.id)}" ${defaultTrelloList && l.id === defaultTrelloList ? "selected" : ""}>${esc(b.name)} — ${esc(l.name)}</option>`))
       .join("");
     container.innerHTML = `
       <div class="field"><label for="obTitle">Card title</label><input id="obTitle" type="text" required placeholder="e.g., Draft Week 2 rubric" autofocus></div>
@@ -2546,10 +2585,12 @@ export function renderOmnibarFields(container, type, { reminderLists, boards, wr
     `;
   } else {
     const [s, e] = defaultStartEnd(defaultMinutes);
+    const defCalKey = defaultAccount === "work" ? defaultWorkCalendar : defaultPersonalCalendar;
+    const defParsed = defCalKey ? parseCalendarChoice(defCalKey) : null;
     container.innerHTML = `
       <div class="field"><label for="obTitle">Event title</label><input id="obTitle" type="text" required placeholder="e.g., Coffee with advisor" autofocus></div>
       <div class="field-row">
-        <div class="field"><label for="obAcct">Calendar</label><select id="obAcct">${renderWritableCalendarOptions(writableCalendars, defaultAccount)}</select></div>
+        <div class="field"><label for="obAcct">Calendar</label><select id="obAcct">${renderWritableCalendarOptions(writableCalendars, defParsed ? defParsed.account : defaultAccount, { selectedCalendarId: defParsed ? defParsed.calendarId : null })}</select></div>
         <div class="field" style="justify-content:flex-end;padding-bottom:6px">
           <label class="checkbox-line">
             <input id="obAllDay" type="checkbox">
@@ -2588,11 +2629,76 @@ export function renderOmnibarFields(container, type, { reminderLists, boards, wr
   }
 }
 
+function computeFocusBlocksClient(selectedBlocks, targetDateStr, existingEvents = []) {
+  if (!selectedBlocks?.length || !targetDateStr) return [];
+  const dParts = String(targetDateStr).slice(0, 10).split("-").map(Number);
+  if (dParts.length !== 3 || dParts.some((n) => !Number.isFinite(n))) return [];
+  const dayDate = new Date(dParts[0], dParts[1] - 1, dParts[2]);
+  const dow = dayDate.getDay();
+  if (dow === 0 || dow === 6) return [];
+  const dayStart = new Date(dParts[0], dParts[1] - 1, dParts[2], 0, 0, 0).getTime();
+  const dayEnd = dayStart + 86400000;
+  for (const ev of existingEvents || []) {
+    if (ev.eventType !== "outOfOffice" || !ev.allDay || ev.myResponse === "declined") continue;
+    const es = new Date(ev.start).getTime();
+    const ee = ev.end ? new Date(ev.end).getTime() : es + 86400000;
+    if (Number.isFinite(es) && es < dayEnd && ee > dayStart) return [];
+  }
+  const sorted = selectedBlocks
+    .map((b) => ({ s: new Date(b.start).getTime(), e: new Date(b.end).getTime(), sRaw: b.start, eRaw: b.end }))
+    .filter((b) => Number.isFinite(b.s) && Number.isFinite(b.e) && b.e > b.s)
+    .sort((a, b) => a.s - b.s);
+  const dayTotalTasks = sorted.length;
+  if (dayTotalTasks < 2) return [];
+  const dayTotalMins = sorted.reduce((acc, b) => acc + Math.round((b.e - b.s) / 60000), 0);
+  const maxGapMs = 30 * 60000;
+  const clusters = [];
+  for (const b of sorted) {
+    const mins = Math.round((b.e - b.s) / 60000);
+    const prev = clusters[clusters.length - 1];
+    if (prev && b.s - prev.e <= maxGapMs) {
+      if (b.e > prev.e) {
+        prev.e = b.e;
+        prev.eRaw = b.eRaw;
+      }
+      prev.taskCount += 1;
+      prev.taskMinutes += mins;
+    } else {
+      clusters.push({ s: b.s, e: b.e, sRaw: b.sRaw, eRaw: b.eRaw, taskCount: 1, taskMinutes: mins });
+    }
+  }
+  const existingFocus = (existingEvents || [])
+    .filter((ev) => ev.myResponse !== "declined" && !ev.allDay && String(ev.summary || "").toLowerCase().includes("focus time"))
+    .map((ev) => ({ s: new Date(ev.start).getTime(), e: new Date(ev.end).getTime() }))
+    .filter((x) => Number.isFinite(x.s) && Number.isFinite(x.e));
+  const out = [];
+  for (const cl of clusters) {
+    const qualifies = (cl.taskCount >= 2 && cl.taskMinutes >= 60) || (dayTotalTasks >= 2 && dayTotalMins >= 90 && cl.taskMinutes >= 45);
+    if (!qualifies) continue;
+    if (existingFocus.some((ef) => ef.s < cl.e && ef.e > cl.s)) continue;
+    const dur = Math.max(15, Math.round((cl.e - cl.s) / 60000));
+    const fmtTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    out.push({
+      title: "Focus Time",
+      start: cl.sRaw,
+      end: cl.eRaw,
+      durationMinutes: dur,
+      taskCount: cl.taskCount,
+      description: `Protected focus block scheduled by Lumetto (${cl.taskCount} tasks · ${fmtDur(dur)})`,
+      label: `${fmtTime(cl.s)} – ${fmtTime(cl.e)} (${fmtDur(dur)})`,
+    });
+  }
+  return out;
+}
+
 function mountOrganizePlanner(container, {
   windowMode = false,
   initialStart = "",
   initialEnd = "",
   defaultAccount = "work",
+  defaultWorkCalendar = "",
+  autoFocusTime = true,
+  existingEvents = [],
   writableCalendars = [],
   hiddenTaskLists = [],
   onPlan,
@@ -2601,6 +2707,10 @@ function mountOrganizePlanner(container, {
 }) {
   let account = defaultAccount === "personal" ? "personal" : "work";
   let calendarId = "primary";
+  let addFocus = Boolean(autoFocusTime);
+  const parsedWorkDef = defaultWorkCalendar ? parseCalendarChoice(defaultWorkCalendar) : { account: "work", calendarId: "primary" };
+  let focusAccount = parsedWorkDef.account;
+  let focusCalendarId = parsedWorkDef.calendarId;
   let targetDate = "";
   let lookaheadDays = 14;
   let sources = "all";
@@ -2676,6 +2786,7 @@ function mountOrganizePlanner(container, {
         <button type="button" class="pane-action" id="orgReplanBtn">Re-plan</button>
       </div>
     </div>
+    <div id="orgFocusMount"></div>
     <div id="orgPlanMount" class="slot-list"><span class="hint">Finding open gaps and pulling upcoming tasks…</span></div>
     <div class="drawer-actions">
       
@@ -2687,6 +2798,7 @@ function mountOrganizePlanner(container, {
   `;
 
   const mount = container.querySelector("#orgPlanMount");
+  const focusMount = container.querySelector("#orgFocusMount");
   const applyBtn = container.querySelector("#orgApplyBtn");
   const dateInput = container.querySelector("#orgDate");
   const winStartInput = container.querySelector("#orgWinStart");
@@ -2694,6 +2806,49 @@ function mountOrganizePlanner(container, {
 
   const workStartSelect = container.querySelector("#orgWorkStart");
   const workEndSelect = container.querySelector("#orgWorkEnd");
+
+  const getActiveFocusBlocks = () => {
+    const chosen = (lastPlan?.blocks || []).filter((_, idx) => selectedIdx.has(idx));
+    const dateStr = lastPlan?.date || (windowMode ? (winStartInput?.value || "").slice(0, 10) : targetDate);
+    return computeFocusBlocksClient(chosen, dateStr, existingEvents);
+  };
+
+  const renderFocusSection = () => {
+    if (!focusMount) return;
+    const focusBlocks = getActiveFocusBlocks();
+    if (!focusBlocks.length) {
+      focusMount.innerHTML = "";
+      return;
+    }
+    const itemsHtml = focusBlocks
+      .map((fb) => `<div class="org-block-sub tnum" style="margin-top:4px">Focus Time · ${esc(fb.label)} · ${fb.taskCount} tasks</div>`)
+      .join("");
+    focusMount.innerHTML = `
+      <div class="conn-section" style="padding:10px 12px;margin-bottom:8px">
+        <label class="checkbox-line">
+          <input type="checkbox" id="orgFocusToggle" ${addFocus ? "checked" : ""}>
+          <span><strong>Add “Focus Time” to Work calendar</strong></span>
+        </label>
+        ${addFocus ? `
+          <div class="field" style="margin-top:8px">
+            <label for="orgFocusCal">Work calendar</label>
+            <select id="orgFocusCal">${renderWritableCalendarOptions(writableCalendars, focusAccount, { selectedCalendarId: focusCalendarId })}</select>
+          </div>
+          ${itemsHtml}
+        ` : ""}
+      </div>
+    `;
+    focusMount.querySelector("#orgFocusToggle")?.addEventListener("change", (e) => {
+      addFocus = e.target.checked;
+      renderFocusSection();
+      updateApplyBtn();
+    });
+    focusMount.querySelector("#orgFocusCal")?.addEventListener("change", (e) => {
+      const picked = parseCalendarChoice(e.target.value);
+      focusAccount = picked.account;
+      focusCalendarId = picked.calendarId;
+    });
+  };
 
   const isAllTrelloSelected = () => {
     const chosen = (lastPlan?.blocks || []).filter((_, idx) => selectedIdx.has(idx));
@@ -2703,8 +2858,10 @@ function mountOrganizePlanner(container, {
   const updateApplyBtn = () => {
     const n = selectedIdx.size;
     applyBtn.disabled = n === 0;
+    const willFocus = addFocus && getActiveFocusBlocks().length > 0;
     const verb = isAllTrelloSelected() ? "Schedule" : "Book";
-    applyBtn.textContent = n ? `${verb} selected (${n})` : "Schedule selected";
+    const base = n ? `${verb} selected (${n})` : "Schedule selected";
+    applyBtn.textContent = willFocus ? `${base} + Focus Time` : base;
   };
 
   const renderPlan = () => {
@@ -2745,9 +2902,11 @@ function mountOrganizePlanner(container, {
         const i = Number(cb.getAttribute("data-org-chk"));
         if (cb.checked) selectedIdx.add(i);
         else selectedIdx.delete(i);
+        renderFocusSection();
         updateApplyBtn();
       });
     });
+    renderFocusSection();
     updateApplyBtn();
   };
 
@@ -2823,10 +2982,25 @@ function mountOrganizePlanner(container, {
         source: b.source,
         taskId: b.taskId,
       }));
+    const chosenFocus = addFocus
+      ? getActiveFocusBlocks().map((fb) => ({
+          title: fb.title,
+          start: fb.start,
+          end: fb.end,
+          description: fb.description,
+        }))
+      : [];
     applyBtn.disabled = true;
     applyBtn.textContent = isAllTrelloSelected() ? "Scheduling…" : "Booking…";
     try {
-      await onApply({ account, calendarId, blocks: chosen });
+      await onApply({
+        account,
+        calendarId,
+        blocks: chosen,
+        focusBlocks: chosenFocus,
+        focusAccount,
+        focusCalendarId,
+      });
     } catch (err) {
       applyBtn.disabled = false;
       updateApplyBtn();
@@ -3085,6 +3259,9 @@ export function openOrganizeDayDrawer({
   titleEl,
   bodyEl,
   defaultAccount = "work",
+  defaultWorkCalendar = "",
+  autoFocusTime = true,
+  existingEvents = [],
   writableCalendars = [],
   hiddenTaskLists = [],
   onPlan,
@@ -3095,6 +3272,9 @@ export function openOrganizeDayDrawer({
   mountOrganizePlanner(bodyEl, {
     windowMode: false,
     defaultAccount,
+    defaultWorkCalendar,
+    autoFocusTime,
+    existingEvents,
     writableCalendars,
     hiddenTaskLists,
     onPlan,

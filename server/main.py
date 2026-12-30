@@ -400,10 +400,20 @@ class OrganizeBlockItem(BaseModel):
     taskId: str | None = None
 
 
+class FocusBlockApplyItem(BaseModel):
+    start: str
+    end: str
+    title: str = Field(default="Focus Time", max_length=200)
+    description: str = Field(default="", max_length=1000)
+
+
 class OrganizeDayApplyPayload(BaseModel):
     account: str = "work"
     calendarId: str = "primary"
-    blocks: list[OrganizeBlockItem] = Field(..., min_length=1, max_length=30)
+    blocks: list[OrganizeBlockItem] = Field(default_factory=list, max_length=30)
+    focusBlocks: list[FocusBlockApplyItem] = Field(default_factory=list, max_length=10)
+    focusAccount: str | None = None
+    focusCalendarId: str | None = None
 
 
 class MirrorConfigUpdate(BaseModel):
@@ -1348,8 +1358,11 @@ async def organize_day_endpoint(payload: OrganizeDayPayload) -> dict[str, Any]:
 async def apply_organize_day_endpoint(payload: OrganizeDayApplyPayload) -> dict[str, Any]:
     cfg = load_config()
     entitlements.require_pro_feature(cfg, "smart_scheduling")
+    if not payload.blocks and not payload.focusBlocks:
+        raise HTTPException(status_code=400, detail="Provide at least one task block or focus block.")
     account = payload.account if payload.account in ("work", "personal") else "work"
     created: list[dict[str, Any]] = []
+    focus_created: list[dict[str, Any]] = []
     updated_cards: list[dict[str, Any]] = []
     links: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -1429,11 +1442,40 @@ async def apply_organize_day_endpoint(payload: OrganizeDayApplyPayload) -> dict[
         except gcal.GoogleCalendarError as exc:
             errors.append(f"block {idx + 1}: {exc}")
 
+    focus_acct = payload.focusAccount if payload.focusAccount in ("work", "personal") else "work"
+    focus_cal_id = (payload.focusCalendarId or "primary").strip() or "primary"
+    for fidx, fb in enumerate(payload.focusBlocks):
+        ftitle = (fb.title or "Focus Time").strip() or "Focus Time"
+        fdesc = (fb.description or "Protected focus block scheduled by Lumetto").strip()
+        try:
+            fev = await gcal.create_event(
+                account=focus_acct,
+                summary=ftitle,
+                start=fb.start,
+                end=fb.end,
+                all_day=False,
+                location="",
+                description=fdesc,
+                tz_name=cfg["timezone"],
+                client_id=cfg["google_client_id"],
+                client_secret=cfg["google_client_secret"],
+                calendar_id=focus_cal_id,
+            )
+            focus_created.append(fev)
+        except gcal.GoogleCalendarError as exc:
+            errors.append(f"focus block {fidx + 1}: {exc}")
+
     if updated_cards:
         sync_hub.invalidate("trello", action="organize_day_applied")
-    if created:
+    if created or focus_created:
         sync_hub.invalidate("calendar", action="organize_day_applied")
-    return {"created": created, "updatedCards": updated_cards, "links": links, "errors": errors}
+    return {
+        "created": created,
+        "focusCreated": focus_created,
+        "updatedCards": updated_cards,
+        "links": links,
+        "errors": errors,
+    }
 
 
 @app.post("/api/v1/timeblocks", status_code=201, tags=["timeblocks"])

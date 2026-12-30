@@ -32,6 +32,11 @@ struct OnboardingView: View {
     @AppStorage("theme") private var theme = AppTheme.dark
     @AppStorage("openHour") private var openHour = 7
     @AppStorage(AlertSetting.lead) private var alertLead = 10
+    @AppStorage("defaultWorkCalendar") private var defaultWorkCalendar = ""
+    @AppStorage("defaultPersonalCalendar") private var defaultPersonalCalendar = ""
+    @AppStorage("defaultReminderList") private var defaultReminderList = ""
+    @AppStorage("defaultTrelloList") private var defaultTrelloList = ""
+    @AppStorage("autoFocusTime") private var autoFocusTime = true
 
     @State private var step = 0
     @State private var selectedMode: LumettoMode = LumettoMode.current
@@ -62,7 +67,7 @@ struct OnboardingView: View {
         case failed(String)
     }
 
-    private let totalSteps = 4
+    private let totalSteps = 5
 
     var body: some View {
         NavigationStack {
@@ -75,7 +80,8 @@ struct OnboardingView: View {
                         switch step {
                         case 0: modeStep
                         case 1: setupStep
-                        case 2: customizeStep
+                        case 2: defaultsStep
+                        case 3: customizeStep
                         default: readyStep
                         }
                     }
@@ -124,6 +130,11 @@ struct OnboardingView: View {
         .onAppear {
             selectedMode = store.dataMode
             Task { await refreshStatuses() }
+        }
+        .task(id: step) {
+            if step == 2 {
+                await store.refresh(force: true)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await refreshStatuses() }
@@ -183,8 +194,8 @@ struct OnboardingView: View {
 
     private var primaryButtonLabel: String {
         switch step {
-        case 0, 1: "Continue"
-        case 2: "Review Setup"
+        case 0, 1, 2: "Continue"
+        case 3: "Review Setup"
         default: isInitialSetup ? "Open Lumetto" : "Done"
         }
     }
@@ -363,6 +374,50 @@ struct OnboardingView: View {
             Text("You can skip any permission and enable it later in iOS Settings.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+
+            DisclosureGroup("Connect Trello now (optional)", isExpanded: $trelloExpanded) {
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("Trello API key", text: $trelloKey)
+                        .textFieldStyle(.plain)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(10)
+                        .background(Color.canvas, in: RoundedRectangle(cornerRadius: 9))
+                        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.hairline, lineWidth: 1))
+
+                    SecureField("Trello token", text: $trelloToken)
+                        .textFieldStyle(.plain)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(10)
+                        .background(Color.canvas, in: RoundedRectangle(cornerRadius: 9))
+                        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.hairline, lineWidth: 1))
+
+                    HStack {
+                        Button("Save to Keychain") {
+                            saveTrello()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color.brass)
+                        .controlSize(.small)
+                        .disabled(trelloKey.trimmingCharacters(in: .whitespaces).isEmpty && trelloToken.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                        Spacer()
+                        Link("Get key & token", destination: URL(string: "https://trello.com/power-ups/admin")!)
+                            .font(.caption)
+                            .foregroundStyle(Color.brass)
+                    }
+                    if let trelloMessage {
+                        Text(trelloMessage)
+                            .font(.caption)
+                            .foregroundStyle(Color.personal)
+                    }
+                }
+                .padding(.top, 10)
+            }
+            .padding(14)
+            .background(Color.surface, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hairline, lineWidth: 1))
         }
     }
 
@@ -548,7 +603,141 @@ struct OnboardingView: View {
         )
     }
 
-    // MARK: - Step 2: Customize Desk
+    // MARK: - Step 2: Set Your Defaults
+
+    private var defaultsStep: some View {
+        let groups = Dictionary(grouping: store.writableCalendars) { $0.sourceTitle ?? $0.account.capitalized }
+        let orderedKeys = groups.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        return VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Set your defaults")
+                    .font(.title.weight(.bold))
+                    .foregroundStyle(Color.parchment)
+                Text("Pick where new events, tasks, and Focus Time blocks land. You can change any of these later in Settings.")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Calendars")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Work calendar").foregroundStyle(Color.parchment)
+                        Spacer()
+                        Picker("Work calendar", selection: $defaultWorkCalendar) {
+                            Text("Automatic").tag("")
+                            ForEach(orderedKeys, id: \.self) { groupName in
+                                if let mine = groups[groupName], !mine.isEmpty {
+                                    Section(groupName) {
+                                        ForEach(mine, id: \.self) { Text($0.name).tag("\($0.account)::\($0.id)") }
+                                    }
+                                }
+                            }
+                        }
+                        .labelsHidden()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+
+                    Divider().overlay(Color.hairline)
+
+                    HStack {
+                        Text("Personal calendar").foregroundStyle(Color.parchment)
+                        Spacer()
+                        Picker("Personal calendar", selection: $defaultPersonalCalendar) {
+                            Text("Automatic").tag("")
+                            ForEach(orderedKeys, id: \.self) { groupName in
+                                if let mine = groups[groupName], !mine.isEmpty {
+                                    Section(groupName) {
+                                        ForEach(mine, id: \.self) { Text($0.name).tag("\($0.account)::\($0.id)") }
+                                    }
+                                }
+                            }
+                        }
+                        .labelsHidden()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+                .background(Color.surface, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hairline, lineWidth: 1))
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Tasks & Lists")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Reminders list").foregroundStyle(Color.parchment)
+                        Spacer()
+                        Picker("Reminders list", selection: $defaultReminderList) {
+                            Text("Default list").tag("")
+                            ForEach(store.lists) { Text($0.title).tag($0.id) }
+                        }
+                        .labelsHidden()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+
+                    Divider().overlay(Color.hairline)
+
+                    HStack {
+                        Text("Trello list").foregroundStyle(Color.parchment)
+                        Spacer()
+                        Picker("Trello list", selection: $defaultTrelloList) {
+                            Text("First available list").tag("")
+                            ForEach(store.boards) { board in
+                                ForEach(board.lists ?? []) {
+                                    Text("\(board.name) — \($0.name)").tag($0.id)
+                                }
+                            }
+                        }
+                        .labelsHidden()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+                .background(Color.surface, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hairline, lineWidth: 1))
+
+                if store.boards.isEmpty {
+                    Text("Connect Trello in the previous step or later in Settings to pick a default list.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Organize My Day")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+
+                VStack(spacing: 0) {
+                    Toggle("Auto-add “Focus Time” on work days", isOn: $autoFocusTime)
+                        .foregroundStyle(Color.parchment)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                }
+                .background(Color.surface, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hairline, lineWidth: 1))
+
+                Text("When Organize schedules several time-consuming tasks on a work day, Lumetto adds a protected Focus Time block to your default Work calendar.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: - Step 3: Customize Desk
 
     private var customizeStep: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -624,60 +813,9 @@ struct OnboardingView: View {
             }
 
             if selectedMode == .local {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Optional Integrations")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-
-                    DisclosureGroup("Connect Trello now (optional)", isExpanded: $trelloExpanded) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            TextField("Trello API key", text: $trelloKey)
-                                .textFieldStyle(.plain)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .padding(10)
-                                .background(Color.canvas, in: RoundedRectangle(cornerRadius: 9))
-                                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.hairline, lineWidth: 1))
-
-                            SecureField("Trello token", text: $trelloToken)
-                                .textFieldStyle(.plain)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .padding(10)
-                                .background(Color.canvas, in: RoundedRectangle(cornerRadius: 9))
-                                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.hairline, lineWidth: 1))
-
-                            HStack {
-                                Button("Save to Keychain") {
-                                    saveTrello()
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Color.brass)
-                                .controlSize(.small)
-                                .disabled(trelloKey.trimmingCharacters(in: .whitespaces).isEmpty && trelloToken.trimmingCharacters(in: .whitespaces).isEmpty)
-
-                                Spacer()
-                                Link("Get key & token", destination: URL(string: "https://trello.com/power-ups/admin")!)
-                                    .font(.caption)
-                                    .foregroundStyle(Color.brass)
-                            }
-                            if let trelloMessage {
-                                Text(trelloMessage)
-                                    .font(.caption)
-                                    .foregroundStyle(Color.personal)
-                            }
-                        }
-                        .padding(.top, 10)
-                    }
-                    .padding(14)
-                    .background(Color.surface, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hairline, lineWidth: 1))
-
-                    Text("Markdown / Obsidian Vault folders and BYOK AI keys can be added anytime from the Vault tab or Settings → Connections & Pro.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+                Text("Markdown / Obsidian Vault folders and BYOK AI keys can be added anytime from the Vault tab or Settings → Connections & Pro.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -750,6 +888,16 @@ struct OnboardingView: View {
                 }
                 Divider().overlay(Color.hairline)
                 summaryRow("Apple Reminders", value: reminderStatusLabel)
+                Divider().overlay(Color.hairline)
+                summaryRow("Work calendar", value: store.calendar(forKey: defaultWorkCalendar)?.name ?? store.defaultCalendar(for: .work)?.name ?? "Automatic")
+                Divider().overlay(Color.hairline)
+                summaryRow("Personal calendar", value: store.calendar(forKey: defaultPersonalCalendar)?.name ?? store.defaultCalendar(for: .personal)?.name ?? "Automatic")
+                Divider().overlay(Color.hairline)
+                summaryRow("Reminders list", value: store.lists.first(where: { $0.id == defaultReminderList })?.title ?? "Default list")
+                Divider().overlay(Color.hairline)
+                summaryRow("Trello list", value: store.trelloListLabel(for: defaultTrelloList) ?? "First available")
+                Divider().overlay(Color.hairline)
+                summaryRow("Auto Focus Time", value: autoFocusTime ? "On" : "Off")
                 Divider().overlay(Color.hairline)
                 summaryRow("Alerts", value: "\(notificationStatusLabel) · \(alertLead == 0 ? "At start" : "\(alertLead)m before")")
                 Divider().overlay(Color.hairline)

@@ -105,7 +105,11 @@ final class SettingsMergeTests: XCTestCase {
 
     func testKeysOfOtherClientsAreNotOurs() {
         XCTAssertFalse(SettingsMerge.newItemKeys.contains("contextMode"))
-        XCTAssertEqual(SettingsMerge.newItemKeys.count, 3)
+        XCTAssertEqual(SettingsMerge.newItemKeys.count, 7)
+        XCTAssertTrue(SettingsMerge.newItemKeys.contains("defaultWorkCalendar"))
+        XCTAssertTrue(SettingsMerge.newItemKeys.contains("defaultPersonalCalendar"))
+        XCTAssertTrue(SettingsMerge.newItemKeys.contains("defaultTrelloList"))
+        XCTAssertTrue(SettingsMerge.newItemKeys.contains("autoFocusTime"))
     }
 
     func testValuesKeepTheirType() throws {
@@ -692,6 +696,65 @@ final class CarPlayCoreTests: XCTestCase {
         XCTAssertEqual(OrganizeWorkHours.clamped(start: 2, end: 25).end, 22)
         XCTAssertEqual(OrganizeWorkHours.clamped(start: 16, end: 12).start, 16)
         XCTAssertEqual(OrganizeWorkHours.clamped(start: 16, end: 12).end, 17)
+    }
+
+    func testFocusTimePlannerWorkdayClustersAndThreshold() {
+        let tz = TimeZone(identifier: "America/Chicago")!
+        let fmt = ISO8601DateFormatter()
+        // Wed 2026-12-30
+        let wed = fmt.date(from: "2026-12-30T15:00:00Z")!
+        // Sat 2027-01-02
+        let sat = fmt.date(from: "2027-01-02T15:00:00Z")!
+
+        let aStart = fmt.date(from: "2026-12-30T15:00:00Z")! // 9:00 AM CT
+        let aEnd = fmt.date(from: "2026-12-30T15:45:00Z")!   // 9:45 AM CT
+        let bStart = fmt.date(from: "2026-12-30T15:55:00Z")! // 9:55 AM CT (10m gap)
+        let bEnd = fmt.date(from: "2026-12-30T16:40:00Z")!   // 10:40 AM CT
+        let cStart = fmt.date(from: "2026-12-30T18:00:00Z")! // 12:00 PM CT (80m gap)
+        let cEnd = fmt.date(from: "2026-12-30T18:45:00Z")!   // 12:45 PM CT
+        let dStart = fmt.date(from: "2026-12-30T19:00:00Z")! // 1:00 PM CT (15m gap)
+        let dEnd = fmt.date(from: "2026-12-30T19:45:00Z")!   // 1:45 PM CT
+
+        let twoTasks = [
+            OrganizeApplyItem(source: "trello", taskId: "1", title: "Spec", start: aStart, end: aEnd, startRaw: "2026-12-30T15:00:00Z", endRaw: "2026-12-30T15:45:00Z"),
+            OrganizeApplyItem(source: "reminder", taskId: "2", title: "Slides", start: bStart, end: bEnd, startRaw: "2026-12-30T15:55:00Z", endRaw: "2026-12-30T16:40:00Z"),
+        ]
+        // Single cluster of 2 tasks totaling 90m task time -> 1 Focus Time block 9:00–10:40.
+        let oneFocus = FocusTimePlanner.plan(items: twoTasks, targetDate: wed, timeZone: tz)
+        XCTAssertEqual(oneFocus.count, 1)
+        XCTAssertEqual(oneFocus[0].title, "Focus Time")
+        XCTAssertEqual(oneFocus[0].start, aStart)
+        XCTAssertEqual(oneFocus[0].end, bEnd)
+        XCTAssertEqual(oneFocus[0].taskCount, 2)
+
+        // Two separated qualifying clusters -> 2 Focus Time blocks.
+        let fourTasks = twoTasks + [
+            OrganizeApplyItem(source: "trello", taskId: "3", title: "Review", start: cStart, end: cEnd, startRaw: "2026-12-30T18:00:00Z", endRaw: "2026-12-30T18:45:00Z"),
+            OrganizeApplyItem(source: "trello", taskId: "4", title: "Memo", start: dStart, end: dEnd, startRaw: "2026-12-30T19:00:00Z", endRaw: "2026-12-30T19:45:00Z"),
+        ]
+        let twoFocus = FocusTimePlanner.plan(items: fourTasks, targetDate: wed, timeZone: tz)
+        XCTAssertEqual(twoFocus.count, 2)
+        XCTAssertEqual(twoFocus[0].start, aStart)
+        XCTAssertEqual(twoFocus[1].start, cStart)
+
+        // Single task -> 0 Focus Time blocks.
+        XCTAssertTrue(FocusTimePlanner.plan(items: [twoTasks[0]], targetDate: wed, timeZone: tz).isEmpty)
+
+        // Weekend -> 0 Focus Time blocks.
+        XCTAssertTrue(FocusTimePlanner.plan(items: twoTasks, targetDate: sat, timeZone: tz).isEmpty)
+
+        // All-day Out of Office -> 0 Focus Time blocks.
+        let ooo = Event(id: "ooo-1", account: "work", calendarId: "primary", summary: "Out of Office",
+                        start: "2026-12-30", end: "2026-12-31", allDay: true, eventType: "outOfOffice")
+        XCTAssertTrue(FocusTimePlanner.plan(items: twoTasks, targetDate: wed, existingEvents: [ooo], timeZone: tz).isEmpty)
+
+        // Existing overlapping Focus Time event -> skipped to avoid duplicates.
+        let existingFocus = Event(id: "f-1", account: "work", calendarId: "primary", summary: "Focus Time",
+                                  start: "2026-12-30T15:30:00Z", end: "2026-12-30T16:30:00Z", allDay: false)
+        XCTAssertTrue(FocusTimePlanner.plan(
+            items: twoTasks, targetDate: wed, existingEvents: [existingFocus],
+            targetCalendarAccount: "work", targetCalendarId: "primary", timeZone: tz
+        ).isEmpty)
     }
 
     func testGranolaMarkdownFormat() {

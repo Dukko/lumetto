@@ -107,6 +107,10 @@ if (savedFirstHour === 0 && savedLastHour === 1 && savedHourHeight === 30) {
 const savedDefaultMinutesRaw = Number(localStorage.getItem("lumetto.defaultMinutes"));
 const savedDefaultMinutes = [15, 30, 45, 60, 90, 120].includes(savedDefaultMinutesRaw) ? savedDefaultMinutesRaw : 60;
 const savedDefaultReminderList = localStorage.getItem("lumetto.defaultReminderList") || "";
+const savedDefaultWorkCalendar = localStorage.getItem("lumetto.defaultWorkCalendar") || "";
+const savedDefaultPersonalCalendar = localStorage.getItem("lumetto.defaultPersonalCalendar") || "";
+const savedDefaultTrelloList = localStorage.getItem("lumetto.defaultTrelloList") || "";
+const savedAutoFocusTime = localStorage.getItem("lumetto.autoFocusTime") !== "0";
 const savedVaultUsageSync = localStorage.getItem("lumetto.vaultUsageSync") !== "0";
 const savedContextMode = ["all", "work", "focus", "home"].includes(localStorage.getItem("lumetto.contextMode"))
   ? localStorage.getItem("lumetto.contextMode")
@@ -126,6 +130,10 @@ const state = {
   hourHeight: savedHourHeight,
   defaultMinutes: savedDefaultMinutes,
   defaultReminderList: savedDefaultReminderList,
+  defaultWorkCalendar: savedDefaultWorkCalendar,
+  defaultPersonalCalendar: savedDefaultPersonalCalendar,
+  defaultTrelloList: savedDefaultTrelloList,
+  autoFocusTime: savedAutoFocusTime,
   vaultUsageSync: savedVaultUsageSync,
   contextMode: savedContextMode,
   anchorDate: startOfToday(),
@@ -483,6 +491,10 @@ function saveLayoutAndDefaultsLS() {
     localStorage.setItem("lumetto.hourHeight", String(state.hourHeight));
     localStorage.setItem("lumetto.defaultMinutes", String(state.defaultMinutes));
     localStorage.setItem("lumetto.defaultReminderList", state.defaultReminderList || "");
+    localStorage.setItem("lumetto.defaultWorkCalendar", state.defaultWorkCalendar || "");
+    localStorage.setItem("lumetto.defaultPersonalCalendar", state.defaultPersonalCalendar || "");
+    localStorage.setItem("lumetto.defaultTrelloList", state.defaultTrelloList || "");
+    localStorage.setItem("lumetto.autoFocusTime", state.autoFocusTime ? "1" : "0");
     localStorage.setItem("lumetto.vaultUsageSync", state.vaultUsageSync ? "1" : "0");
   } catch { /* ignore storage errors */ }
 }
@@ -537,6 +549,18 @@ function applySyncedKnownPrefs(changedGroups = PREF_GROUPS) {
     }
     if (typeof ni.defaultReminderList === "string") {
       state.defaultReminderList = ni.defaultReminderList;
+    }
+    if (typeof ni.defaultWorkCalendar === "string") {
+      state.defaultWorkCalendar = ni.defaultWorkCalendar;
+    }
+    if (typeof ni.defaultPersonalCalendar === "string") {
+      state.defaultPersonalCalendar = ni.defaultPersonalCalendar;
+    }
+    if (typeof ni.defaultTrelloList === "string") {
+      state.defaultTrelloList = ni.defaultTrelloList;
+    }
+    if (typeof ni.autoFocusTime === "boolean") {
+      state.autoFocusTime = ni.autoFocusTime;
     }
     if (["all", "work", "focus", "home"].includes(ni.contextMode)) {
       state.contextMode = ni.contextMode;
@@ -1892,7 +1916,7 @@ function openReminderEditor(rem, { focusScheduler = false } = {}) {
   });
 }
 
-async function applyOrganizedBlocks({ account, calendarId, blocks }) {
+async function applyOrganizedBlocks({ account, calendarId, blocks, focusBlocks = [], focusAccount = "work", focusCalendarId = "primary" }) {
   const trelloTargets = new Map();
   const reminderBlocks = [];
   const errors = [];
@@ -1925,16 +1949,21 @@ async function applyOrganizedBlocks({ account, calendarId, blocks }) {
   }
 
   let created = [];
-  if (reminderBlocks.length > 0) {
+  let focusCreated = [];
+  if (reminderBlocks.length > 0 || (focusBlocks && focusBlocks.length > 0)) {
     const res = await api.applyOrganizeDay({
       account,
       calendarId: calendarId || "primary",
       blocks: reminderBlocks,
+      focusBlocks: focusBlocks || [],
+      focusAccount: focusAccount || "work",
+      focusCalendarId: focusCalendarId || "primary",
     });
     created = res.created || [];
+    focusCreated = res.focusCreated || [];
     errors.push(...(res.errors || []));
   }
-  return { created, updatedCards, errors };
+  return { created, focusCreated, updatedCards, errors };
 }
 
 async function handleBookBatchChunks(payload) {
@@ -1979,6 +2008,9 @@ function handleOpenOrganizeDay() {
     titleEl: el.drawerTitle,
     bodyEl: el.drawerBody,
     defaultAccount: state.defaultAccount === "personal" ? "personal" : "work",
+    defaultWorkCalendar: state.defaultWorkCalendar,
+    autoFocusTime: state.autoFocusTime,
+    existingEvents: state.data?.calendar?.events || [],
     writableCalendars: getWritableGoogleCalendars(),
     hiddenTaskLists,
     onPlan: (payload) => api.organizeDay(payload),
@@ -1987,14 +2019,19 @@ function handleOpenOrganizeDay() {
         account: payload.account,
         calendarId: payload.calendarId || "primary",
         blocks: payload.blocks,
+        focusBlocks: payload.focusBlocks || [],
+        focusAccount: payload.focusAccount || "work",
+        focusCalendarId: payload.focusCalendarId || "primary",
       });
       const nCreated = (res.created || []).length;
+      const nFocus = (res.focusCreated || []).length;
       const nUpdated = (res.updatedCards || []).length;
       const errNote = res.errors?.length ? ` (${res.errors.length} failed)` : "";
       const parts = [];
       if (nUpdated) parts.push(`Scheduled ${nUpdated} Trello task${nUpdated === 1 ? "" : "s"}`);
       if (nCreated) parts.push(`${parts.length ? "booked" : "Booked"} ${nCreated} block${nCreated === 1 ? "" : "s"}`);
-      toast(`${parts.length ? parts.join(", ") : "Nothing scheduled"}${errNote}`);
+      if (nFocus) parts.push(`${parts.length ? "added" : "Added"} ${nFocus === 1 ? "Focus Time" : `${nFocus} Focus Time blocks`}`);
+      toast(`${parts.length ? parts.join(" + ") : "Nothing scheduled"}${errNote}`);
       closeDrawer();
       await loadData(true);
     },
@@ -2463,6 +2500,7 @@ async function handleOpenConnections(newlyCreatedToken = null) {
     prefSync: state.prefSync,
     vaultUsageSync: state.vaultUsageSync,
     reminderLists: state.data?.reminders?.lists || [],
+    trelloBoards: state.data?.trello?.boards || [],
     displaySettings: {
       themePref: state.themePref,
       firstHour: state.firstHour,
@@ -2472,6 +2510,10 @@ async function handleOpenConnections(newlyCreatedToken = null) {
       defaultAccount: state.defaultAccount,
       defaultMinutes: state.defaultMinutes,
       defaultReminderList: state.defaultReminderList,
+      defaultWorkCalendar: state.defaultWorkCalendar,
+      defaultPersonalCalendar: state.defaultPersonalCalendar,
+      defaultTrelloList: state.defaultTrelloList,
+      autoFocusTime: state.autoFocusTime,
     },
     alertSettings: {
       enabled: state.alertsEnabled,
@@ -2550,6 +2592,10 @@ async function handleOpenConnections(newlyCreatedToken = null) {
         if (key === "defaultAccount" && (value === "work" || value === "personal")) state.defaultAccount = value;
         else if (key === "defaultMinutes" && [15, 30, 45, 60, 90, 120].includes(Number(value))) state.defaultMinutes = Number(value);
         else if (key === "defaultReminderList") state.defaultReminderList = String(value || "");
+        else if (key === "defaultWorkCalendar") state.defaultWorkCalendar = String(value || "");
+        else if (key === "defaultPersonalCalendar") state.defaultPersonalCalendar = String(value || "");
+        else if (key === "defaultTrelloList") state.defaultTrelloList = String(value || "");
+        else if (key === "autoFocusTime") state.autoFocusTime = Boolean(value);
         saveLayoutAndDefaultsLS();
       }
       setLocalPrefsBatch(batch);
@@ -2732,9 +2778,11 @@ function wireQuickCapturePreview() {
         let targetRow = "";
         if (p.kind === "event" || p.kind === "ooo") {
           const cals = getWritableGoogleCalendars().filter((c) => (p.kind === "ooo" ? c.account === "work" : true));
+          const targetAcct = p.account || state.defaultAccount;
+          const defCalKey = targetAcct === "work" ? state.defaultWorkCalendar : state.defaultPersonalCalendar;
           const selKey = lastQuickCaptureTarget.calendarId
-            ? `${lastQuickCaptureTarget.account || p.account}::${lastQuickCaptureTarget.calendarId}`
-            : `${p.account || state.defaultAccount}::primary`;
+            ? `${lastQuickCaptureTarget.account || targetAcct}::${lastQuickCaptureTarget.calendarId}`
+            : (defCalKey || `${targetAcct}::primary`);
           const opts = cals.length
             ? cals.map((c) => {
                 const k = `${c.account}::${c.id || "primary"}`;
@@ -2750,7 +2798,7 @@ function wireQuickCapturePreview() {
           }
         } else if (p.kind === "card") {
           const boards = state.data?.trello?.boards || [];
-          const opts = boards.flatMap((b) => (b.lists || []).map((l) => `<option value="${esc(l.id)}">${esc(b.name)} — ${esc(l.name)}</option>`)).join("");
+          const opts = boards.flatMap((b) => (b.lists || []).map((l) => `<option value="${esc(l.id)}" ${state.defaultTrelloList && l.id === state.defaultTrelloList ? "selected" : ""}>${esc(b.name)} — ${esc(l.name)}</option>`)).join("");
           if (opts) {
             targetRow = `<div class="quick-review-target"><label for="obQuickList">List</label><select id="obQuickList" class="compact-select">${opts}</select></div>`;
           }
@@ -3116,6 +3164,9 @@ function openOmnibar(defaultType = "quick") {
     defaultAccount: state.defaultAccount,
     defaultMinutes: state.defaultMinutes,
     defaultReminderList: state.defaultReminderList,
+    defaultWorkCalendar: state.defaultWorkCalendar,
+    defaultPersonalCalendar: state.defaultPersonalCalendar,
+    defaultTrelloList: state.defaultTrelloList,
   });
   wireQuickCapturePreview();
   if (!el.omnibar.open) el.omnibar.showModal();
@@ -3589,6 +3640,9 @@ function bindEvents() {
         defaultAccount: state.defaultAccount,
         defaultMinutes: state.defaultMinutes,
         defaultReminderList: state.defaultReminderList,
+        defaultWorkCalendar: state.defaultWorkCalendar,
+        defaultPersonalCalendar: state.defaultPersonalCalendar,
+        defaultTrelloList: state.defaultTrelloList,
       });
       wireQuickCapturePreview();
       setTimeout(() => el.omnibar.querySelector("#obTitle")?.focus(), 10);

@@ -281,7 +281,7 @@ struct PlanSheet: View {
                 }
                 .safeAreaBar(edge: .bottom) {
                     Button { Task { if await model.book(store) { dismiss() } } } label: {
-                        Text(model.bookLabel).frame(maxWidth: .infinity)
+                        Text(model.bookLabel(in: store)).frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.glassProminent).controlSize(.large)
                     .disabled(model.picked.isEmpty || model.booking)

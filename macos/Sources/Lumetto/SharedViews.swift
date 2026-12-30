@@ -219,7 +219,7 @@ final class CaptureModel: ObservableObject {
         self.kind = kind
         self.draft = draft
         self.line = line
-        listID = kind == .reminder ? NewItemDefaults.reminderList ?? "" : ""
+        listID = kind == .reminder ? NewItemDefaults.reminderList ?? "" : (kind == .card ? NewItemDefaults.trelloListId ?? "" : "")
     }
 
     private var title: String { kind == .quick ? line : draft.title }
@@ -242,7 +242,7 @@ final class CaptureModel: ObservableObject {
 
     func switched(to new: CaptureKind) {
         draft.switchOOO(new == .ooo)
-        listID = new == .reminder ? NewItemDefaults.reminderList ?? "" : ""
+        listID = new == .reminder ? NewItemDefaults.reminderList ?? "" : (new == .card ? NewItemDefaults.trelloListId ?? "" : "")
     }
 
     /// The line changed, so what was read from it no longer holds.
@@ -272,7 +272,7 @@ final class CaptureModel: ObservableObject {
         saving = true
         Task {
             var items = (try? await SmartCapture.parse(text)) ?? []
-            for i in items.indices where items[i].kind == .card { items[i].listID = store.boards.first?.lists?.first?.id }
+            for i in items.indices where items[i].kind == .card { items[i].listID = store.defaultTrelloListID }
             saving = false
             guard text == line else { return }
             review = items

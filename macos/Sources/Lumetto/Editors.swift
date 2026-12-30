@@ -50,6 +50,9 @@ struct EditorSheet: View {
             )
             .frame(width: 480)
             .frame(minHeight: 360, maxHeight: 620)
+        case .setupAssistant:
+            MacSetupAssistantView(onClose: { store.editor = nil })
+                .environmentObject(store)
         }
     }
 }
@@ -93,7 +96,7 @@ struct PlanSheet: View {
             } actions: {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(model.bookLabel) { Task { if await model.book(store) { dismiss() } } }
+                Button(model.bookLabel(in: store)) { Task { if await model.book(store) { dismiss() } } }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(model.picked.isEmpty || model.booking)
             }
@@ -154,9 +157,10 @@ private struct EventFields: View {
                     }
                 }
                 .onAppear {
-                    if draft.calendarID.isEmpty, let first = store.writableCalendars.first {
-                        draft.calendarID = first.id
-                        draft.account = first.account
+                    if draft.calendarID.isEmpty,
+                       let def = store.defaultCalendar(for: ooo || draft.account == "work" ? .work : .personal) ?? store.writableCalendars.first {
+                        draft.calendarID = def.id
+                        draft.account = def.account
                     }
                 }
                 .onChange(of: draft.calendarID) { _, newId in
@@ -726,7 +730,19 @@ private struct CaptureView: View {
         }
         .guardsMacEdits(dirty, asking: $confirmDiscard.value) { dismiss() }
         .defaultFocus($typing, true)
-        .task { typing = true }
+        .task {
+            if model.draft.calendarID.isEmpty {
+                let role: Store.CalendarRole = model.kind == .ooo || NewItemDefaults.account == "work" ? .work : .personal
+                if let def = store.defaultCalendar(for: role) {
+                    model.draft.account = def.account
+                    model.draft.calendarID = def.id
+                }
+            }
+            if model.kind == .card && model.listID.isEmpty, let listId = store.defaultTrelloListID {
+                model.listID = listId
+            }
+            typing = true
+        }
         .onDisappear { CaptureDefaults.end = nil }
     }
 }
@@ -741,7 +757,7 @@ private struct ReviewRow: View {
             HStack {
                 Picker("Type", selection: Binding(get: { item.kind }, set: { kind in
                     // List ids don't carry over between reminders and Trello.
-                    item.listID = kind == .card ? store.boards.first?.lists?.first?.id : nil
+                    item.listID = kind == .card ? store.defaultTrelloListID : nil
                     item.kind = kind
                 })) {
                     ForEach(CaptureItem.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }

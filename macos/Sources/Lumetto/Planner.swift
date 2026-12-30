@@ -80,6 +80,7 @@ private struct BookReply: Decodable {
     struct Link: Decodable { var eventKey: String? }
     struct UpdatedCard: Decodable { var cardId: String; var due: String?; var previousDue: String? }
     var created: [Made]?
+    var focusCreated: [Made]?
     var updatedCards: [UpdatedCard]?
     var links: [Link]?
     var errors: [String]?
@@ -91,6 +92,9 @@ final class PlanModel: ObservableObject {
 
     /// "account::calendar", empty until one is picked.
     @Published var calendarKey = ""
+    @Published var addFocusTime: Bool = NewItemDefaults.autoFocusTime
+    @Published var focusCalendarKey = ""
+    private var dayEvents: [Event] = []
     // Organizing a day.
     @Published var day: Date?
     @Published var from: Date
@@ -168,6 +172,38 @@ final class PlanModel: ObservableObject {
             + "\(lookahead)|\(sources)|\(undated)|\(workStart)|\(workEnd)|\(minutes)|\(shortest)|\(longest)|\(hasDeadline)|\(deadline.timeIntervalSince1970)"
     }
 
+    func focusCalendar(in store: Store) -> CalendarInfo {
+        if let chosen = store.calendar(forKey: focusCalendarKey) { return chosen }
+        return store.defaultCalendar(for: .work) ?? calendar(in: store)
+    }
+
+    func focusBlocks(in store: Store) -> [FocusTimeBlock] {
+        guard task == nil else { return [] }
+        let chosen = proposals.filter { picked.contains($0.id) }
+        guard !chosen.isEmpty else { return [] }
+        let items = chosen.map {
+            OrganizeApplyItem(
+                source: $0.source,
+                taskId: $0.taskID,
+                title: $0.title,
+                start: $0.start,
+                end: $0.end,
+                startRaw: $0.startRaw,
+                endRaw: $0.endRaw
+            )
+        }
+        let targetDate = shownDay ?? day ?? .now
+        let focusCal = focusCalendar(in: store)
+        return FocusTimePlanner.plan(
+            items: items,
+            targetDate: targetDate,
+            existingEvents: dayEvents,
+            targetCalendarAccount: focusCal.account,
+            targetCalendarId: focusCal.id,
+            timeZone: .current
+        )
+    }
+
     private var preferredAccount: String {
         switch task {
         case .card: "work"
@@ -181,10 +217,9 @@ final class PlanModel: ObservableObject {
         if all.isEmpty {
             return CalendarInfo(id: "primary", account: "personal", name: "Calendar", sourceTitle: "Local")
         }
-        return all.first { "\($0.account)::\($0.id)" == calendarKey }
-            ?? all.first { $0.account == preferredAccount && $0.id == "primary" }
-            ?? all.first { $0.account == preferredAccount }
-            ?? all[0]
+        if let chosen = store.calendar(forKey: calendarKey) { return chosen }
+        let role: Store.CalendarRole = preferredAccount == "work" ? .work : .personal
+        return store.defaultCalendar(for: role) ?? all[0]
     }
 
     /// The boards and lists switched off in Settings, as the server names them.
@@ -279,6 +314,15 @@ final class PlanModel: ObservableObject {
                     [left.title, left.estimatedMinutes.map(planLength), left.reason].compactMap { $0 }.joined(separator: " · ")
                 }
                 shownDay = reply.date.flatMap(DateParser.parse)
+                let targetDay = shownDay ?? day ?? .now
+                let cal = Calendar.current
+                dayEvents = store.events.filter { ev in
+                    guard let s = ev.startDate else { return false }
+                    let dayStart = cal.startOfDay(for: targetDay)
+                    let dayEnd = cal.date(byAdding: .day, value: 1, to: dayStart)!
+                    let e = ev.endDate ?? dayEnd
+                    return s < dayEnd && e > dayStart
+                }
                 let total = found.reduce(0) { $0 + Int($1.end.timeIntervalSince($1.start) / 60) }
                 let tasks = Set(found.map { $0.taskID ?? $0.title }).count
                 summary = "\(planLength(total)) for \(tasks) task\(tasks == 1 ? "" : "s")"
@@ -310,6 +354,7 @@ final class PlanModel: ObservableObject {
         let fetched = await store.fetchLocalEvents(from: startRange, to: endRange)
         if Task.isCancelled { return }
         let busyEvents = fetched.events.filter { store.isVisible($0) }
+        dayEvents = fetched.events
         var found: [Proposal] = []
 
         if let task {
@@ -496,8 +541,17 @@ final class PlanModel: ObservableObject {
             )
         }
         let partition = OrganizeApplyPartition.split(applyItems)
+        let focusToBook = (task == nil && addFocusTime) ? focusBlocks(in: store) : []
+        let targetFocusCal = focusCalendar(in: store)
         var updatedCardRestores: [(cardId: String, previousDue: String?)] = []
+        var updatedReminderRestores: [(reminder: Reminder, previousDue: Date?, previousAllDay: Bool)] = []
+        var createdLocalFocus: [Event] = []
+        var createdICloudFocusIDs: [String] = []
         var errors: [String] = partition.missingTrelloCardTitles.map { "Missing Trello card ID for “\($0)”" }
+
+        func focusDescription(_ fb: FocusTimeBlock) -> String {
+            "Protected focus block scheduled by Lumetto (\(fb.taskCount) tasks · \(planLength(fb.durationMinutes)))"
+        }
 
         if store.isLocalMode {
             var createdEvents: [Event] = []
@@ -513,40 +567,78 @@ final class PlanModel: ObservableObject {
                 }
             }
 
-            for (idx, block) in partition.eventBlocks.enumerated() {
-                let suffix = task != nil && partition.eventBlocks.count > 1 ? " (\(idx + 1)/\(partition.eventBlocks.count))" : ""
-                let title = String((block.title + suffix).prefix(200))
-                do {
-                    let ev = try await store.dataSource.createEvent(CalendarEventInput(
-                        account: calendar.account,
-                        calendarId: calendar.id,
-                        summary: title,
-                        start: block.start,
-                        end: block.end,
-                        allDay: false
-                    ))
-                    createdEvents.append(ev)
-                    let key = "event:\(ev.account ?? calendar.account):\(ev.id)"
-                    let remId: String?
-                    let remTitle: String?
-                    if let task, case .reminder(let r) = task {
-                        remId = r.id; remTitle = r.title
+            if task == nil && (store.usingEventKit || store.isDemoMode) {
+                for block in partition.eventBlocks {
+                    if let rid = block.taskId, let rem = store.allReminders.first(where: { $0.id == rid }) {
+                        let oldDue = DateParser.parse(rem.due)
+                        let oldAllDay = rem.allDay == true
+                        do {
+                            if store.isDemoMode {
+                                store.demoDataSource.rescheduleReminder(id: rem.id, due: block.start, allDay: false)
+                            } else {
+                                try store.eventKit.reschedule(id: rem.id, due: block.start, allDay: false)
+                            }
+                            updatedReminderRestores.append((reminder: rem, previousDue: oldDue, previousAllDay: oldAllDay))
+                        } catch {
+                            errors.append(error.localizedDescription)
+                        }
                     } else {
-                        remId = block.taskId; remTitle = block.title
+                        errors.append("Couldn’t match reminder “\(block.title)”")
                     }
-                    store.dataSource.saveTimeblockLink(Timeblock(
-                        eventKey: key, cardId: "", cardName: nil,
-                        completed: false, reminderTitle: remTitle, source: "reminder",
-                        reminderId: remId, eventId: ev.id, account: ev.account ?? calendar.account,
-                        calendarId: ev.calendarId, summary: title, start: ev.start, end: ev.end
+                }
+            } else {
+                for (idx, block) in partition.eventBlocks.enumerated() {
+                    let suffix = task != nil && partition.eventBlocks.count > 1 ? " (\(idx + 1)/\(partition.eventBlocks.count))" : ""
+                    let title = String((block.title + suffix).prefix(200))
+                    do {
+                        let ev = try await store.dataSource.createEvent(CalendarEventInput(
+                            account: calendar.account,
+                            calendarId: calendar.id,
+                            summary: title,
+                            start: block.start,
+                            end: block.end,
+                            allDay: false
+                        ))
+                        createdEvents.append(ev)
+                        let key = "event:\(ev.account ?? calendar.account):\(ev.id)"
+                        let remId: String?
+                        let remTitle: String?
+                        if let task, case .reminder(let r) = task {
+                            remId = r.id; remTitle = r.title
+                        } else {
+                            remId = block.taskId; remTitle = block.title
+                        }
+                        store.dataSource.saveTimeblockLink(Timeblock(
+                            eventKey: key, cardId: "", cardName: nil,
+                            completed: false, reminderTitle: remTitle, source: "reminder",
+                            reminderId: remId, eventId: ev.id, account: ev.account ?? calendar.account,
+                            calendarId: ev.calendarId, summary: title, start: ev.start, end: ev.end
+                        ))
+                        createdLinkKeys.append(key)
+                    } catch {
+                        errors.append(error.localizedDescription)
+                    }
+                }
+            }
+
+            for fb in focusToBook {
+                do {
+                    let fev = try await store.dataSource.createEvent(CalendarEventInput(
+                        account: targetFocusCal.account,
+                        calendarId: targetFocusCal.id,
+                        summary: fb.title,
+                        start: fb.start,
+                        end: fb.end,
+                        allDay: false,
+                        description: focusDescription(fb)
                     ))
-                    createdLinkKeys.append(key)
+                    createdLocalFocus.append(fev)
                 } catch {
                     errors.append(error.localizedDescription)
                 }
             }
 
-            guard !createdEvents.isEmpty || !updatedCardRestores.isEmpty else {
+            guard !createdEvents.isEmpty || !updatedCardRestores.isEmpty || !updatedReminderRestores.isEmpty || !createdLocalFocus.isEmpty else {
                 bookProblem = errors.first ?? "Nothing was scheduled."
                 return false
             }
@@ -555,20 +647,31 @@ final class PlanModel: ObservableObject {
                     let restore: Any = item.previousDue ?? NSNull()
                     await store.write("PATCH", "/trello/cards/\(API.escape(item.cardId))", ["due": restore])
                 }
+                for item in updatedReminderRestores {
+                    if store.isDemoMode {
+                        store.demoDataSource.rescheduleReminder(id: item.reminder.id, due: item.previousDue, allDay: item.previousAllDay)
+                    } else {
+                        try? store.eventKit.reschedule(id: item.reminder.id, due: item.previousDue, allDay: item.previousAllDay)
+                    }
+                }
                 for k in createdLinkKeys { store.dataSource.deleteTimeblockLink(eventKey: k) }
-                for ev in createdEvents { await store.write("DELETE", store.eventPath(ev)) }
+                for ev in createdEvents + createdLocalFocus { await store.write("DELETE", store.eventPath(ev)) }
                 await store.refresh(force: true)
             }
+            let scheduledCount = updatedCardRestores.count + updatedReminderRestores.count
             var parts: [String] = []
-            if !updatedCardRestores.isEmpty {
-                let n = updatedCardRestores.count
-                parts.append("Scheduled \(n) Trello task\(n == 1 ? "" : "s")")
+            if scheduledCount > 0 {
+                parts.append("Scheduled \(scheduledCount) task\(scheduledCount == 1 ? "" : "s")")
             }
             if !createdEvents.isEmpty {
                 let n = createdEvents.count
                 parts.append("\(parts.isEmpty ? "Booked" : "booked") \(n) block\(n == 1 ? "" : "s")")
             }
-            let summaryMsg = parts.joined(separator: ", ")
+            if !createdLocalFocus.isEmpty {
+                let label = createdLocalFocus.count == 1 ? "Focus Time" : "\(createdLocalFocus.count) Focus Time blocks"
+                parts.append("\(parts.isEmpty ? "Added" : "added") \(label) on \(targetFocusCal.name)")
+            }
+            let summaryMsg = parts.joined(separator: " + ")
             if let first = errors.first {
                 store.show("\(summaryMsg). \(errors.count) failed: \(first)", isError: true, undo: undo)
             } else {
@@ -578,7 +681,8 @@ final class PlanModel: ObservableObject {
             return true
         }
 
-        // Self-Hosted: always PATCH Trello cards directly so an older server never creates calendar events for them.
+        // Self-Hosted: PATCH Trello cards directly, reschedule EventKit reminders directly when available,
+        // and create Focus Time on the user's default Work calendar (iCloud or Google).
         for target in partition.trelloUpdates {
             let prevDue = store.allCards.first { $0.id == target.cardId }?.due
             do {
@@ -593,19 +697,67 @@ final class PlanModel: ObservableObject {
             }
         }
 
+        var remainingEventBlocks: [OrganizeApplyItem] = []
+        if task == nil && store.usingEventKit {
+            for block in partition.eventBlocks {
+                if let rid = block.taskId, let rem = store.allReminders.first(where: { $0.id == rid }) {
+                    let oldDue = DateParser.parse(rem.due)
+                    let oldAllDay = rem.allDay == true
+                    do {
+                        try store.eventKit.reschedule(id: rem.id, due: block.start, allDay: false)
+                        updatedReminderRestores.append((reminder: rem, previousDue: oldDue, previousAllDay: oldAllDay))
+                    } catch {
+                        errors.append(error.localizedDescription)
+                    }
+                } else {
+                    remainingEventBlocks.append(block)
+                }
+            }
+        } else {
+            remainingEventBlocks = partition.eventBlocks
+        }
+
+        var serverFocusBlocks: [[String: Any]] = []
+        if targetFocusCal.account == ICloudCalendars.account {
+            for fb in focusToBook {
+                do {
+                    let createdID = try store.iCloud.save([
+                        "summary": fb.title,
+                        "description": focusDescription(fb),
+                        "start": fb.startRaw,
+                        "end": fb.endRaw,
+                        "allDay": false,
+                    ], id: nil, newIn: targetFocusCal.id)
+                    createdICloudFocusIDs.append(createdID)
+                } catch {
+                    errors.append(error.localizedDescription)
+                }
+            }
+        } else {
+            serverFocusBlocks = focusToBook.map { fb in
+                [
+                    "title": fb.title,
+                    "description": focusDescription(fb),
+                    "start": fb.startRaw,
+                    "end": fb.endRaw,
+                ]
+            }
+        }
+
         var made: [BookReply.Made] = []
+        var focusMade: [BookReply.Made] = []
         var keys: [String] = []
-        if !partition.eventBlocks.isEmpty {
+        if !remainingEventBlocks.isEmpty || !serverFocusBlocks.isEmpty {
             var body: [String: Any] = ["account": calendar.account, "calendarId": calendar.id]
             let path: String
             if let task, case .reminder(let reminder) = task {
                 path = "/timeblocks/batch"
                 body["title"] = String(task.title.prefix(200))
-                body["chunks"] = partition.eventBlocks.map { ["start": $0.startRaw, "end": $0.endRaw] }
+                body["chunks"] = remainingEventBlocks.map { ["start": $0.startRaw, "end": $0.endRaw] }
                 body["reminderId"] = reminder.id
             } else {
                 path = "/timeblocks/organize-day/apply"
-                body["blocks"] = partition.eventBlocks.map { block in
+                body["blocks"] = remainingEventBlocks.map { block in
                     var out: [String: Any] = [
                         "title": String(block.title.prefix(200)),
                         "start": block.startRaw,
@@ -615,10 +767,16 @@ final class PlanModel: ObservableObject {
                     if let taskId = block.taskId { out["taskId"] = taskId }
                     return out
                 }
+                if !serverFocusBlocks.isEmpty {
+                    body["focusBlocks"] = serverFocusBlocks
+                    body["focusAccount"] = targetFocusCal.account == "personal" ? "personal" : "work"
+                    body["focusCalendarId"] = targetFocusCal.id
+                }
             }
             do {
                 let reply: BookReply = try await post(path, body)
                 made = reply.created ?? []
+                focusMade = reply.focusCreated ?? []
                 keys = (reply.links ?? []).compactMap(\.eventKey)
                 errors.append(contentsOf: reply.errors ?? [])
                 for item in reply.updatedCards ?? [] {
@@ -636,15 +794,24 @@ final class PlanModel: ObservableObject {
             }
         }
 
-        guard !made.isEmpty || !updatedCardRestores.isEmpty else {
+        let totalFocusCount = createdICloudFocusIDs.count + focusMade.count
+        guard !made.isEmpty || !updatedCardRestores.isEmpty || !updatedReminderRestores.isEmpty || totalFocusCount > 0 else {
             bookProblem = errors.first ?? "Nothing was scheduled."
             return false
         }
         let account = calendar.account
+        let focusAcct = targetFocusCal.account == "personal" ? "personal" : "work"
+        let focusCalID = targetFocusCal.id
         let undo: () async -> Void = {
             for item in updatedCardRestores {
                 let restore: Any = item.previousDue ?? NSNull()
                 await store.write("PATCH", "/trello/cards/\(API.escape(item.cardId))", ["due": restore])
+            }
+            for item in updatedReminderRestores {
+                try? store.eventKit.reschedule(id: item.reminder.id, due: item.previousDue, allDay: item.previousAllDay)
+            }
+            for id in createdICloudFocusIDs {
+                try? store.iCloud.delete(id)
             }
             for key in keys {
                 do {
@@ -657,18 +824,26 @@ final class PlanModel: ObservableObject {
                 let calendarID = event.calendarId ?? calendar.id
                 await store.write("DELETE", "/calendar/events/\(account)/\(API.escape(calendarID))/\(API.escape(event.id))")
             }
+            for event in focusMade {
+                let calendarID = event.calendarId ?? focusCalID
+                await store.write("DELETE", "/calendar/events/\(focusAcct)/\(API.escape(calendarID))/\(API.escape(event.id))")
+            }
             await store.refresh(force: true)
         }
+        let scheduledCount = updatedCardRestores.count + updatedReminderRestores.count
         var parts: [String] = []
-        if !updatedCardRestores.isEmpty {
-            let n = updatedCardRestores.count
-            parts.append("Scheduled \(n) Trello task\(n == 1 ? "" : "s")")
+        if scheduledCount > 0 {
+            parts.append("Scheduled \(scheduledCount) task\(scheduledCount == 1 ? "" : "s")")
         }
         if !made.isEmpty {
             let n = made.count
             parts.append("\(parts.isEmpty ? "Booked" : "booked") \(n) block\(n == 1 ? "" : "s")")
         }
-        let summaryMsg = parts.joined(separator: ", ")
+        if totalFocusCount > 0 {
+            let label = totalFocusCount == 1 ? "Focus Time" : "\(totalFocusCount) Focus Time blocks"
+            parts.append("\(parts.isEmpty ? "Added" : "added") \(label) on \(targetFocusCal.name)")
+        }
+        let summaryMsg = parts.joined(separator: " + ")
         if let first = errors.first {
             store.show("\(summaryMsg). \(errors.count) failed: \(first)", isError: true, undo: undo)
         } else {
@@ -678,16 +853,19 @@ final class PlanModel: ObservableObject {
         return true
     }
 
-    var bookLabel: String {
+    func bookLabel(in store: Store) -> String {
         if case .card = task {
             return booking ? "Scheduling…" : "Schedule on timeline"
         }
         let chosen = proposals.filter { picked.contains($0.id) }
-        if task == nil && !chosen.isEmpty && chosen.allSatisfy({ ($0.source ?? "trello").lowercased() == "trello" }) {
-            return booking ? "Scheduling…" : "Schedule \(chosen.count) task\(chosen.count == 1 ? "" : "s")"
+        if booking { return task == nil ? "Scheduling…" : "Booking…" }
+        guard !chosen.isEmpty else { return task == nil ? "Schedule" : "Book" }
+        if task == nil {
+            let willFocus = addFocusTime && !focusBlocks(in: store).isEmpty
+            let base = "Schedule \(chosen.count) task\(chosen.count == 1 ? "" : "s")"
+            return willFocus ? "\(base) + Focus Time" : base
         }
-        if booking { return "Booking…" }
-        return picked.isEmpty ? "Book" : "Book \(picked.count) block\(picked.count == 1 ? "" : "s")"
+        return "Book \(chosen.count) block\(chosen.count == 1 ? "" : "s")"
     }
 }
 
@@ -706,22 +884,68 @@ struct PlanSections: View {
         return model.task == nil && model.sources != "reminders"
     }
 
+    private var schedulesTasksDirectly: Bool {
+        if case .card = model.task { return true }
+        return model.task == nil && (model.sources == "trello" || store.usingEventKit || store.isDemoMode)
+    }
+
     var body: some View {
+        let focus = model.task == nil ? model.focusBlocks(in: store) : []
         Section {
             if let task = model.task {
                 taskOptions(task)
             } else {
                 dayOptions
             }
-            if !isTrelloOnly {
+            if !schedulesTasksDirectly {
                 calendarPicker
             }
         } footer: {
-            if includesTrello {
+            if model.task == nil {
+                Text("Tasks update their scheduled time on the timeline. On work days with multiple tasks, Lumetto protects that time with a Focus Time block on your work calendar.")
+            } else if case .card = model.task {
                 Text("Trello cards update their due time on the timeline without creating calendar events.")
             }
         }
+        if model.task == nil && !focus.isEmpty {
+            focusTimeSection(focus)
+        }
         suggestions
+    }
+
+    @ViewBuilder
+    private func focusTimeSection(_ blocks: [FocusTimeBlock]) -> some View {
+        let groups = Dictionary(grouping: store.writableCalendars) { $0.sourceTitle ?? $0.account.capitalized }
+        let orderedKeys = groups.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        Section("Focus Time") {
+            Toggle("Add \"Focus Time\" to Work calendar", isOn: $model.addFocusTime)
+            if model.addFocusTime {
+                Picker("Work calendar", selection: Binding(
+                    get: { let c = model.focusCalendar(in: store); return "\(c.account)::\(c.id)" },
+                    set: { model.focusCalendarKey = $0 }
+                )) {
+                    ForEach(orderedKeys, id: \.self) { groupName in
+                        if let mine = groups[groupName], !mine.isEmpty {
+                            Section(groupName) {
+                                ForEach(mine, id: \.self) { Text($0.name).tag("\($0.account)::\($0.id)") }
+                            }
+                        }
+                    }
+                }
+                ForEach(blocks) { fb in
+                    let times = "\(fb.start.formatted(date: .omitted, time: .shortened)) – \(fb.end.formatted(date: .omitted, time: .shortened))"
+                    HStack(spacing: 10) {
+                        Image(systemName: "clock.badge.checkmark")
+                            .foregroundStyle(Color.brass)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(fb.title).font(.subheadline.weight(.semibold))
+                            Text("\(times) · \(planLength(fb.durationMinutes)) · \(fb.taskCount) tasks")
+                                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private static func formatHour(_ hour: Int) -> String {

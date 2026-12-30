@@ -447,12 +447,23 @@ public enum CaptureDates {
     }
 }
 
-/// What a new event or reminder starts with, as chosen in the Mac app's settings.
+/// What a new event or reminder starts with, as chosen in the app's settings or onboarding.
 public enum NewItemDefaults {
     public static var minutes: Int { UserDefaults.standard.object(forKey: "defaultMinutes") as? Int ?? 60 }
     public static var account: String { UserDefaults.standard.string(forKey: "defaultAccount") ?? "personal" }
     /// Nil leaves it to the server.
     public static var reminderList: String? {
         UserDefaults.standard.string(forKey: "defaultReminderList").flatMap { $0.isEmpty ? nil : $0 }
+    }
+    /// Stored as `"account::calendarId"`, or empty for automatic resolution.
+    public static var workCalendarKey: String { UserDefaults.standard.string(forKey: "defaultWorkCalendar") ?? "" }
+    public static var personalCalendarKey: String { UserDefaults.standard.string(forKey: "defaultPersonalCalendar") ?? "" }
+    /// Trello `listId`, or nil to fall back to the first available list.
+    public static var trelloListId: String? {
+        UserDefaults.standard.string(forKey: "defaultTrelloList").flatMap { $0.isEmpty ? nil : $0 }
+    }
+    /// Auto-add a protected "Focus Time" block on work days when several time-consuming tasks are scheduled.
+    public static var autoFocusTime: Bool {
+        UserDefaults.standard.object(forKey: "autoFocusTime") as? Bool ?? true
     }
 }

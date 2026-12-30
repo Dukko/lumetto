@@ -29,6 +29,10 @@ struct SettingsSheet: View {
     @AppStorage("defaultAccount") private var account = "personal"
     @AppStorage("defaultMinutes") private var minutes = 60
     @AppStorage("defaultReminderList") private var reminderList = ""
+    @AppStorage("defaultWorkCalendar") private var workCalendar = ""
+    @AppStorage("defaultPersonalCalendar") private var personalCalendar = ""
+    @AppStorage("defaultTrelloList") private var trelloList = ""
+    @AppStorage("autoFocusTime") private var autoFocusTime = true
     @State private var confirmSignOut = false
     @State private var showingOnboarding = false
     @Environment(\.colorScheme) private var scheme
@@ -53,8 +57,8 @@ struct SettingsSheet: View {
                         ForEach(0..<24, id: \.self) { Text(hourName($0)).tag($0) }
                     }
                 }
-                Section("New items") {
-                    Picker("Calendar", selection: $account) {
+                Section {
+                    Picker("New events", selection: $account) {
                         if store.isLocalMode && !store.writableAccountGroups.isEmpty {
                             ForEach(store.writableAccountGroups) { group in
                                 Text(group.title).tag(group.slug)
@@ -64,6 +68,8 @@ struct SettingsSheet: View {
                             Text("Work").tag("work")
                         }
                     }
+                    defaultCalendarPicker("Work calendar", selection: $workCalendar)
+                    defaultCalendarPicker("Personal calendar", selection: $personalCalendar)
                     Picker("Event length", selection: $minutes) {
                         ForEach([15, 30, 45, 60, 90, 120], id: \.self) { Text("\($0) minutes").tag($0) }
                     }
@@ -71,6 +77,19 @@ struct SettingsSheet: View {
                         Text("Default list").tag("")
                         ForEach(store.lists) { Text($0.title).tag($0.id) }
                     }
+                    Picker("Trello list", selection: $trelloList) {
+                        Text("First available list").tag("")
+                        ForEach(store.boards) { board in
+                            ForEach(board.lists ?? []) {
+                                Text("\(board.name) — \($0.name)").tag($0.id)
+                            }
+                        }
+                    }
+                    Toggle("Auto “Focus Time” on work days", isOn: $autoFocusTime)
+                } header: {
+                    Text("New items & defaults")
+                } footer: {
+                    Text("When Organize schedules several time-consuming tasks on a work day, Lumetto adds a Focus Time block to your default Work calendar.")
                 }
                 AlertChoices()
                 Section("Show") {
@@ -189,6 +208,21 @@ private struct SyncChoices: View {
             }
         }
         .navigationTitle("Sync")
+    }
+
+    private func defaultCalendarPicker(_ label: String, selection: Binding<String>) -> some View {
+        let groups = Dictionary(grouping: store.writableCalendars) { $0.sourceTitle ?? $0.account.capitalized }
+        let orderedKeys = groups.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        return Picker(label, selection: selection) {
+            Text("Automatic").tag("")
+            ForEach(orderedKeys, id: \.self) { groupName in
+                if let mine = groups[groupName], !mine.isEmpty {
+                    Section(groupName) {
+                        ForEach(mine, id: \.self) { Text($0.name).tag("\($0.account)::\($0.id)") }
+                    }
+                }
+            }
+        }
     }
 
     private var cloudStatusText: String {

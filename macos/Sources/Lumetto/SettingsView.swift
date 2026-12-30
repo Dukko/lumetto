@@ -120,6 +120,9 @@ private struct CalendarSettings: View {
             Toggle("Hide working locations", isOn: $store.hideWorkLocations)
             Toggle("Show completed tasks", isOn: $store.showDone)
             Section("About") {
+                Button("Run Setup Assistant…", systemImage: "sparkles.rectangle.stack") {
+                    store.editor = .setupAssistant
+                }
                 Button {
                     showingNotes.value = 1
                 } label: {
@@ -380,27 +383,231 @@ private struct NewItemSettings: View {
     @AppStorage("defaultAccount") private var account = "personal"
     @AppStorage("defaultMinutes") private var minutes = 60
     @AppStorage("defaultReminderList") private var reminderList = ""
+    @AppStorage("defaultWorkCalendar") private var workCalendar = ""
+    @AppStorage("defaultPersonalCalendar") private var personalCalendar = ""
+    @AppStorage("defaultTrelloList") private var trelloList = ""
+    @AppStorage("autoFocusTime") private var autoFocusTime = true
 
     var body: some View {
         Form {
-            Picker("Calendar for new events", selection: $account) {
-                if store.isLocalMode && !store.writableAccountGroups.isEmpty {
-                    ForEach(store.writableAccountGroups) { group in
-                        Text(group.title).tag(group.slug)
+            Section {
+                Picker("Calendar for new events", selection: $account) {
+                    if store.isLocalMode && !store.writableAccountGroups.isEmpty {
+                        ForEach(store.writableAccountGroups) { group in
+                            Text(group.title).tag(group.slug)
+                        }
+                    } else {
+                        Text("Personal").tag("personal")
+                        Text("Work").tag("work")
                     }
-                } else {
-                    Text("Personal").tag("personal")
-                    Text("Work").tag("work")
+                }
+                calendarDefaultPicker("Default Work calendar", selection: $workCalendar)
+                calendarDefaultPicker("Default Personal calendar", selection: $personalCalendar)
+                Picker("Event length", selection: $minutes) {
+                    ForEach([15, 30, 45, 60, 90, 120], id: \.self) { Text("\($0) minutes").tag($0) }
                 }
             }
-            Picker("Event length", selection: $minutes) {
-                ForEach([15, 30, 45, 60, 90, 120], id: \.self) { Text("\($0) minutes").tag($0) }
+            Section {
+                Picker("Reminder list", selection: $reminderList) {
+                    Text("Default list").tag("")
+                    ForEach(store.lists) { Text($0.title).tag($0.id) }
+                }
+                Picker("Trello list", selection: $trelloList) {
+                    Text("First available list").tag("")
+                    ForEach(store.boards) { board in
+                        ForEach(board.lists ?? []) {
+                            Text("\(board.name) — \($0.name)").tag($0.id)
+                        }
+                    }
+                }
             }
-            Picker("Reminder list", selection: $reminderList) {
-                Text("Default list").tag("")
-                ForEach(store.lists) { Text($0.title).tag($0.id) }
+            Section {
+                Toggle("Auto-add “Focus Time” on work days", isOn: $autoFocusTime)
+            } footer: {
+                Text("When Organize schedules several time-consuming tasks on a work day, Lumetto adds a protected Focus Time block to your default Work calendar.")
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
+        .frame(height: 440)
+    }
+
+    private func calendarDefaultPicker(_ label: String, selection: Binding<String>) -> some View {
+        let groups = Dictionary(grouping: store.writableCalendars) { $0.sourceTitle ?? $0.account.capitalized }
+        let orderedKeys = groups.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        return Picker(label, selection: selection) {
+            Text("Automatic").tag("")
+            ForEach(orderedKeys, id: \.self) { groupName in
+                if let mine = groups[groupName], !mine.isEmpty {
+                    Section(groupName) {
+                        ForEach(mine, id: \.self) { Text($0.name).tag("\($0.account)::\($0.id)") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// First-run / re-runnable macOS Setup Assistant (uses Box/@StateObject — no @State in SPM targets).
+struct MacSetupAssistantView: View {
+    static let completedKey = "lumetto.macOnboardingCompleted"
+
+    let onClose: () -> Void
+    @EnvironmentObject var store: Store
+    @StateObject private var step = Box(0)
+    @StateObject private var mode = Box(LumettoMode.current)
+    @AppStorage("defaultWorkCalendar") private var workCalendar = ""
+    @AppStorage("defaultPersonalCalendar") private var personalCalendar = ""
+    @AppStorage("defaultReminderList") private var reminderList = ""
+    @AppStorage("defaultTrelloList") private var trelloList = ""
+    @AppStorage("autoFocusTime") private var autoFocusTime = true
+
+    private let titles = ["Welcome", "Connections", "Defaults", "Ready"]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    ForEach(0..<titles.count, id: \.self) { idx in
+                        Capsule()
+                            .fill(idx <= step.value ? Color.brass : Color.hairline)
+                            .frame(height: 4)
+                    }
+                }
+                Text(titles[step.value]).font(.title3.weight(.semibold))
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 10)
+
+            Divider()
+
+            Form {
+                switch step.value {
+                case 0: welcomeSection
+                case 1: ConnectionsForm()
+                case 2: defaultsSection
+                default: readySection
+                }
+            }
+            .formStyle(.grouped)
+
+            Divider()
+
+            HStack {
+                if step.value > 0 {
+                    Button("Back") { step.value -= 1 }
+                } else {
+                    Button("Skip") { finish() }
+                }
+                Spacer()
+                if step.value < titles.count - 1 {
+                    Button("Continue") {
+                        if step.value == 0 {
+                            store.dataMode = mode.value
+                            Task { await store.refresh(force: true) }
+                        } else if step.value == 1 {
+                            Task { await store.refresh(force: true) }
+                        }
+                        step.value += 1
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Done") { finish() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(16)
+        }
+        .frame(width: 540, height: 540)
+        .onAppear { mode.value = store.dataMode }
+    }
+
+    @ViewBuilder private var welcomeSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                Image(systemName: "sun.horizon.fill").font(.largeTitle).foregroundStyle(Color.brass)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Welcome to Lumetto").font(.headline)
+                    Text("Choose how Lumetto connects to your calendars, tasks, and notes.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        Section("Mode") {
+            Picker("Data source", selection: $mode.value) {
+                Text("On-Device (Apple Calendar & Reminders)").tag(LumettoMode.local)
+                Text("Self-Hosted Server").tag(LumettoMode.selfHosted)
+            }
+            .pickerStyle(.radioGroup)
+        }
+    }
+
+    @ViewBuilder private var defaultsSection: some View {
+        let groups = Dictionary(grouping: store.writableCalendars) { $0.sourceTitle ?? $0.account.capitalized }
+        let orderedKeys = groups.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        Section("Default Calendars") {
+            Picker("Work calendar", selection: $workCalendar) {
+                Text("Automatic").tag("")
+                ForEach(orderedKeys, id: \.self) { groupName in
+                    if let mine = groups[groupName], !mine.isEmpty {
+                        Section(groupName) {
+                            ForEach(mine, id: \.self) { Text($0.name).tag("\($0.account)::\($0.id)") }
+                        }
+                    }
+                }
+            }
+            Picker("Personal calendar", selection: $personalCalendar) {
+                Text("Automatic").tag("")
+                ForEach(orderedKeys, id: \.self) { groupName in
+                    if let mine = groups[groupName], !mine.isEmpty {
+                        Section(groupName) {
+                            ForEach(mine, id: \.self) { Text($0.name).tag("\($0.account)::\($0.id)") }
+                        }
+                    }
+                }
+            }
+        }
+        Section("Default Task Lists") {
+            Picker("Reminders list", selection: $reminderList) {
+                Text("Default list").tag("")
+                ForEach(store.lists) { Text($0.title).tag($0.id) }
+            }
+            Picker("Trello list", selection: $trelloList) {
+                Text("First available list").tag("")
+                ForEach(store.boards) { board in
+                    ForEach(board.lists ?? []) {
+                        Text("\(board.name) — \($0.name)").tag($0.id)
+                    }
+                }
+            }
+        }
+        Section {
+            Toggle("Auto-add “Focus Time” on work days", isOn: $autoFocusTime)
+        } footer: {
+            Text("When Organize schedules several time-consuming tasks on a work day, Lumetto protects that time with a Focus Time block on your default Work calendar.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var readySection: some View {
+        Section("Setup Summary") {
+            LabeledContent("Mode", value: mode.value.title)
+            LabeledContent("Work calendar", value: store.calendar(forKey: workCalendar)?.name ?? store.defaultCalendar(for: .work)?.name ?? "Automatic")
+            LabeledContent("Personal calendar", value: store.calendar(forKey: personalCalendar)?.name ?? store.defaultCalendar(for: .personal)?.name ?? "Automatic")
+            LabeledContent("Reminders list", value: store.lists.first(where: { $0.id == reminderList })?.title ?? "Default list")
+            LabeledContent("Trello list", value: store.trelloListLabel(for: trelloList) ?? "First available")
+            LabeledContent("Auto Focus Time", value: autoFocusTime ? "On" : "Off")
+        }
+    }
+
+    private func finish() {
+        store.dataMode = mode.value
+        UserDefaults.standard.set(true, forKey: Self.completedKey)
+        Task { await store.refresh(force: true) }
+        onClose()
     }
 }

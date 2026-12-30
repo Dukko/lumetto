@@ -53,6 +53,7 @@ struct LumettoApp: App {
                 Button("Manage Calendars…") { store.editor = .manageCalendars }
             }
             CommandGroup(replacing: .help) {
+                Button("Setup Assistant…") { store.editor = .setupAssistant }
                 Button("What’s New & Changelog…") { store.editor = .changelog }
                 Button("Keyboard Shortcuts") { store.editor = .shortcuts }
                 Divider()
@@ -176,10 +177,18 @@ struct ContentView: View {
                 && defaults.object(forKey: "dayCount") == nil
                 && defaults.object(forKey: "theme") == nil
                 && !defaults.bool(forKey: WhatsNewState.launchedKey)
+            let macOnboarded = defaults.object(forKey: MacSetupAssistantView.completedKey) as? Bool
+                ?? (!isFresh || API.credentials.cookie != nil || API.credentials.token != nil)
+            if macOnboarded {
+                defaults.set(true, forKey: MacSetupAssistantView.completedKey)
+            }
             defaults.set(true, forKey: WhatsNewState.launchedKey)
-            if !store.isDemoMode && store.editor == nil,
-               let release = WhatsNewState.pendingRelease(isFreshInstall: isFresh) {
-                store.editor = .whatsNew(release)
+            if !store.isDemoMode && store.editor == nil {
+                if !macOnboarded {
+                    store.editor = .setupAssistant
+                } else if let release = WhatsNewState.pendingRelease(isFreshInstall: isFresh) {
+                    store.editor = .whatsNew(release)
+                }
             }
         }
         .task(id: store.dataMode) { await store.followChanges() }

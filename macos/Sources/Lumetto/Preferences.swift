@@ -388,7 +388,15 @@ final class SettingsSync: ObservableObject {
         case .newItems:
             guard SettingsMerge.newItemKeys.contains(key) else { return nil }
             if key == "defaultMinutes" { return (defaults.object(forKey: key) as? Int).map { .number(Double($0)) } }
+            if key == "autoFocusTime" { return (defaults.object(forKey: key) as? Bool).map(PrefValue.bool) }
             guard let text = defaults.string(forKey: key) else { return nil }
+            if key == "defaultWorkCalendar" || key == "defaultPersonalCalendar" {
+                if text.hasPrefix("icloud::") {
+                    let calId = String(text.dropFirst("icloud::".count))
+                    return store.iCloudCalendars.first { $0.id == calId }.map { .string("icloud::" + $0.name) }
+                }
+                return .string(text)
+            }
             if key != "defaultReminderList" || text.isEmpty { return .string(text) }
             // By name: the same Apple list has a different id on each device.
             return reminderLists(store).first { $0.id == text }.map { .string($0.title) }
@@ -455,8 +463,25 @@ final class SettingsSync: ObservableObject {
             guard let value else { defaults.removeObject(forKey: key); return true }
             if key == "defaultMinutes" {
                 if let minutes = value.int, [15, 30, 45, 60, 90, 120].contains(minutes) { defaults.set(minutes, forKey: key) }
+            } else if key == "autoFocusTime" {
+                if let on = value.flag { defaults.set(on, forKey: key) }
             } else if key == "defaultAccount" {
                 if let account = value.text, !account.isEmpty { defaults.set(account, forKey: key) }
+            } else if key == "defaultTrelloList" {
+                if let listId = value.text { defaults.set(listId, forKey: key) }
+            } else if key == "defaultWorkCalendar" || key == "defaultPersonalCalendar" {
+                if let raw = value.text {
+                    if raw.isEmpty { defaults.set("", forKey: key); return true }
+                    if raw.hasPrefix("icloud::") {
+                        let name = String(raw.dropFirst("icloud::".count))
+                        guard let match = store.iCloudCalendars.first(where: { $0.name == name || $0.id == name }) else {
+                            return false
+                        }
+                        defaults.set("icloud::" + match.id, forKey: key)
+                        return true
+                    }
+                    defaults.set(raw, forKey: key)
+                }
             } else if let name = value.text {
                 if name.isEmpty { defaults.set("", forKey: key); return true }
                 guard let list = reminderLists(store).first(where: { $0.title == name }) else { return false }

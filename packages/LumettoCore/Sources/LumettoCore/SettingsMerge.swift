@@ -60,7 +60,15 @@ public enum PrefValue: Codable, Equatable, Sendable {
 public enum SettingsMerge {
     /// The "newItems" keys these apps own. The server holds others too, such as the web's
     /// "contextMode": those are left alone, never read from here, written or deleted.
-    public static let newItemKeys = ["defaultAccount", "defaultMinutes", "defaultReminderList"]
+    public static let newItemKeys = [
+        "defaultAccount",
+        "defaultMinutes",
+        "defaultReminderList",
+        "defaultWorkCalendar",
+        "defaultPersonalCalendar",
+        "defaultTrelloList",
+        "autoFocusTime",
+    ]
 
     /// Last writer wins: a change made here and not yet sent beats an older one from the server.
     public static func keepsLocal(dirty: Bool, mine: String?, theirs: String) -> Bool {
