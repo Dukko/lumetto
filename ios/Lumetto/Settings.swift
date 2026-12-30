@@ -179,6 +179,21 @@ struct SettingsSheet: View {
             }
         }
     }
+
+    private func defaultCalendarPicker(_ label: String, selection: Binding<String>) -> some View {
+        let groups = Dictionary(grouping: store.writableCalendars) { $0.sourceTitle ?? $0.account.capitalized }
+        let orderedKeys = groups.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        return Picker(label, selection: selection) {
+            Text("Automatic").tag("")
+            ForEach(orderedKeys, id: \.self) { groupName in
+                if let mine = groups[groupName], !mine.isEmpty {
+                    Section(groupName) {
+                        ForEach(mine, id: \.self) { Text($0.name).tag("\($0.account)::\($0.id)") }
+                    }
+                }
+            }
+        }
+    }
 }
 
 private struct SyncChoices: View {
@@ -208,21 +223,6 @@ private struct SyncChoices: View {
             }
         }
         .navigationTitle("Sync")
-    }
-
-    private func defaultCalendarPicker(_ label: String, selection: Binding<String>) -> some View {
-        let groups = Dictionary(grouping: store.writableCalendars) { $0.sourceTitle ?? $0.account.capitalized }
-        let orderedKeys = groups.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-        return Picker(label, selection: selection) {
-            Text("Automatic").tag("")
-            ForEach(orderedKeys, id: \.self) { groupName in
-                if let mine = groups[groupName], !mine.isEmpty {
-                    Section(groupName) {
-                        ForEach(mine, id: \.self) { Text($0.name).tag("\($0.account)::\($0.id)") }
-                    }
-                }
-            }
-        }
     }
 
     private var cloudStatusText: String {
