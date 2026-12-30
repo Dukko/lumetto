@@ -3879,7 +3879,7 @@ async function handleAiPrepEvent(ev) {
     "Prepare an Obsidian meeting prep note for this calendar event:",
     ...meta,
     "",
-    "Gather relevant context from my Obsidian vault, tasks, and recent emails, then call propose_create_obsidian_prep_note to draft a concise meeting prep note (Context, Agenda, Questions, Action Items) and pin it to this event.",
+    "Gather relevant context from my Obsidian vault, tasks, and recent emails, then call propose_create_prep_note to draft a brief, scannable meeting prep note (~150–250 words, no frontmatter or H1): one-line header (`<Topic>: <day>, <start–end>, with <first names>`) and `Goal: <one sentence>`, a short numbered agenda (3–6 items, 1–2 sentences each with time estimates and key questions folded inline), and an optional condensed `Good to know:` bullet list (2–4 short bullets max) at the bottom. Do NOT add separate Context, Key Questions, or speculative pre-meeting Action Items sections. Pin it to this event.",
   ].join("\n");
   await agentController.runPrompt(prompt);
 }

@@ -811,12 +811,10 @@ class ObsidianClient:
             content = (
                 f"{frontmatter}"
                 f"# {heading}\n\n"
-                "## Agenda\n\n"
-                "- \n\n"
-                "## Notes\n\n"
-                "\n\n"
-                "## Action Items\n\n"
-                "- [ ] \n"
+                "Goal: \n\n"
+                "1. \n\n"
+                "Good to know:\n"
+                "- \n"
             )
         try:
             fd = os.open(str(target), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)

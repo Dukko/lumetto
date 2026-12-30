@@ -55,6 +55,10 @@ struct AgentAction: Identifiable {
         (args[key] as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    static func isPrepNoteTool(_ name: String) -> Bool {
+        name == "propose_create_prep_note" || name == "propose_create_obsidian_prep_note"
+    }
+
     var icon: String {
         switch tool {
         case "propose_create_event": "calendar.badge.plus"
@@ -62,7 +66,7 @@ struct AgentAction: Identifiable {
         case "propose_delete_event": "trash"
         case "propose_create_reminder": "plus.circle"
         case "propose_complete_reminder": "checkmark.circle"
-        case "propose_create_obsidian_prep_note": "doc.badge.plus"
+        case let name where Self.isPrepNoteTool(name): "doc.badge.plus"
         default: "rectangle.stack.badge.plus"
         }
     }
@@ -246,17 +250,20 @@ final class AgentModel: ObservableObject {
                 if !picked.isEmpty { cfg.model = picked }
                 activity = "Drafting prep note…"
                 do {
+                    let eventRange = Self.timeRange(event)
                     let draftText: String
                     if store.isDemoMode {
                         draftText = store.demoDataSource.demoPrepDraft(
                             eventTitle: title,
                             eventDate: dateStr,
+                            eventTimeRange: eventRange,
                             attendees: attendees
                         )
                     } else {
                         draftText = try await byokClient.draftMeetingPrep(
                             eventTitle: title,
                             eventDate: dateStr,
+                            eventTimeRange: eventRange,
                             attendees: attendees,
                             eventDescription: event.description ?? "",
                             relatedNotes: relatedNotes,
@@ -307,9 +314,19 @@ final class AgentModel: ObservableObject {
         if let text = event.description?.split(whereSeparator: \.isWhitespace).joined(separator: " "), !text.isEmpty {
             lines.append("Description: \(text.prefix(400))")
         }
+        if let range = Self.timeRange(event) { lines.append("Time: \(range)") }
         lines.append("")
-        lines.append("Gather relevant context from my Markdown vault and tasks, then call propose_create_obsidian_prep_note to draft a concise meeting prep note (Context, Agenda, Questions, Action Items) and pin it to this event.")
+        lines.append("Gather relevant context from my Markdown vault and tasks, then call propose_create_prep_note to draft a brief, scannable meeting prep note (~150–250 words, no frontmatter or H1): one-line header (`<Topic>: <day>, <start–end>, with <first names>`) and `Goal: <one sentence>`, a short numbered agenda (3–6 items, 1–2 sentences each with time estimates and key questions folded inline), and an optional condensed `Good to know:` bullet list (2–4 short bullets max) at the bottom. Do NOT add separate Context, Key Questions, or speculative pre-meeting Action Items sections. Pin it to this event.")
         ask("Prep me for “\(title)”", sent: lines.joined(separator: "\n"), store: store)
+    }
+
+    private static func timeRange(_ event: Event) -> String? {
+        guard event.allDay != true, let start = event.startDate, let end = event.endDate else { return nil }
+        let minutes = Int((end.timeIntervalSince(start) / 60.0).rounded())
+        guard minutes > 0 else { return nil }
+        let s = start.formatted(date: .omitted, time: .shortened)
+        let e = end.formatted(date: .omitted, time: .shortened)
+        return "\(s) – \(e) (\(minutes) min)"
     }
 
     private static func date(_ date: Date) -> String {
@@ -871,7 +888,7 @@ private struct AgentActionCard: View {
     }
 
     private var title: String {
-        if let current, action.text("event_id") != nil && action.tool == "propose_create_obsidian_prep_note" {
+        if let current, action.text("event_id") != nil && AgentAction.isPrepNoteTool(action.tool) {
             return action.summary.isEmpty ? current : action.summary
         }
         return current ?? action.summary
@@ -879,7 +896,7 @@ private struct AgentActionCard: View {
 
     private var lines: [String] {
         var out: [String] = []
-        if let account = action.text("account"), action.tool != "propose_create_obsidian_prep_note" {
+        if let account = action.text("account"), !AgentAction.isPrepNoteTool(action.tool) {
             out.append(action.text("event_type") == "outOfOffice" ? "\(account.capitalized) · Out of Office" : account.capitalized)
         }
         if let title = action.text("summary"), let current, title != current { out.append("New title: \(title)") }
@@ -896,7 +913,7 @@ private struct AgentActionCard: View {
         if action.args["flagged"] as? Bool == true { out.append("Flagged") }
         if let location = action.text("location") { out.append("Location: \(location)") }
         if let text = action.text("description") ?? action.text("desc") { out.append(text) }
-        if action.tool == "propose_create_obsidian_prep_note" { out.append(action.details) }
+        if AgentAction.isPrepNoteTool(action.tool) { out.append(action.details) }
         return out.isEmpty && !action.details.isEmpty ? [action.details] : out
     }
 

@@ -689,9 +689,9 @@ public final class DemoDataSource: LumettoDataSource, @unchecked Sendable {
 
     // MARK: - Demo AI Helpers
 
-    public func demoPrepDraft(eventTitle: String, eventDate: String, attendees: [String]) -> String {
+    public func demoPrepDraft(eventTitle: String, eventDate: String, eventTimeRange: String? = nil, attendees: [String]) -> String {
         lock.withLock {
-            demoPrepDraftUnlocked(eventTitle: eventTitle, eventDate: eventDate, attendees: attendees)
+            demoPrepDraftUnlocked(eventTitle: eventTitle, eventDate: eventDate, eventTimeRange: eventTimeRange, attendees: attendees)
         }
     }
 
@@ -1094,18 +1094,16 @@ public final class DemoDataSource: LumettoDataSource, @unchecked Sendable {
         let critiqueBody = """
         # Design critique — \(todayStr)
 
-        ## Context
-        Final visual review before Friday's release candidate freeze. Focus on timeline density, Liquid Glass legibility, and onboarding calm.
+        Design critique: \(todayStr), with Maya
+        Goal: lock timeline spacing and contrast before Friday's release candidate freeze.
 
-        ## Agenda
-        - Walk through 3-day WeekView spacing on iPhone and macOS
-        - Check Brass, Midnight, and Paper contrast tokens
-        - Review Privacy Shield Busy block hatching
+        1. Timeline density (10 min): walk through 3-day WeekView spacing on iPhone and macOS. Anything still cramped?
+        2. Contrast tokens (10 min): check Brass, Midnight, and Paper legibility plus dark-mode muted chips.
+        3. Privacy Shield & frames (10 min): verify Busy block hatching and confirm updated onboarding frames and 6.9-inch screenshot captions.
 
-        ## Action items
-        - [ ] Share updated onboarding frames with Maya
-        - [ ] Lock iPhone 6.9-inch screenshot captions
-        - [ ] Confirm dark-mode badge contrast on muted chips
+        Good to know:
+        - Release candidate freeze is Friday.
+        - Maya owns updated onboarding frames.
         """
 
         let archPath = "Meeting Notes/\(yesterdayStr) - Architecture sync.md"
@@ -1275,28 +1273,25 @@ public final class DemoDataSource: LumettoDataSource, @unchecked Sendable {
             .first { !$0.isEmpty && !$0.hasPrefix("#") && !$0.hasPrefix("- [") } ?? ""
     }
 
-    private func demoPrepDraftUnlocked(eventTitle: String, eventDate: String, attendees: [String]) -> String {
-        let who = attendees.isEmpty ? "Team" : attendees.joined(separator: ", ")
+    private func demoPrepDraftUnlocked(eventTitle: String, eventDate: String, eventTimeRange: String? = nil, attendees: [String]) -> String {
+        let who = attendees.isEmpty ? "the team" : attendees.joined(separator: ", ")
+        let when: String
+        if let range = eventTimeRange?.trimmingCharacters(in: .whitespacesAndNewlines), !range.isEmpty {
+            when = "\(eventDate), \(range)"
+        } else {
+            when = eventDate
+        }
         return """
-        # \(eventTitle) — \(eventDate)
+        \(eventTitle): \(when), with \(who)
+        Goal: leave with clear next steps and open blockers resolved before wrapping.
 
-        **Attendees:** \(who)
+        1. Scope and goal (5 min): align on the one outcome that matters most from this session.
+        2. Walkthrough and blockers (15 min): review progress from Studio Vault notes and open tasks. What still needs a decision before Friday's freeze?
+        3. Wrap-up (5 min): confirm who owns each follow-up and whether any calendar holds are still unscheduled.
 
-        ## Context
-        Prepared from your Studio Vault notes and open tasks so you can jump straight into decisions.
-
-        ## Agenda
-        - Confirm the top goal for this session
-        - Review open blockers and timeline dependencies
-        - Agree on owners and next steps before wrapping
-
-        ## Questions
-        - What should ship before Friday's release freeze?
-        - Are any calendar holds or tasks still unscheduled?
-
-        ## Action items
-        - [ ] Capture key decisions in Meeting Notes
-        - [ ] Follow up on open reminders right after the call
+        Good to know:
+        - Drafted from Studio Vault notes and open tasks.
+        - Release freeze is Friday.
         """
     }
 }

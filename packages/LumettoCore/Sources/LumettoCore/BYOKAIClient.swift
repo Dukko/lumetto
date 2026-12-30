@@ -184,10 +184,11 @@ public struct BYOKAIClient: Sendable {
         }
     }
 
-    /// Drafts a concise Markdown meeting prep note using the configured BYOK provider or on-device Apple Foundation Model.
+    /// Drafts a brief, scannable Markdown meeting prep note using the configured BYOK provider or on-device Apple Foundation Model.
     public func draftMeetingPrep(
         eventTitle: String,
         eventDate: String,
+        eventTimeRange: String? = nil,
         attendees: [String],
         eventDescription: String,
         relatedNotes: [(title: String, snippet: String)],
@@ -198,6 +199,9 @@ public struct BYOKAIClient: Sendable {
             "Meeting: \(eventTitle)",
             "Date: \(eventDate)",
         ]
+        if let range = eventTimeRange?.trimmingCharacters(in: .whitespacesAndNewlines), !range.isEmpty {
+            contextLines.append("Time: \(range)")
+        }
         if !attendees.isEmpty { contextLines.append("Attendees: \(attendees.prefix(12).joined(separator: ", "))") }
         if !eventDescription.isEmpty { contextLines.append("Description: \(String(eventDescription.prefix(600)))") }
         if !relatedNotes.isEmpty {
@@ -213,12 +217,20 @@ public struct BYOKAIClient: Sendable {
             }
         }
         let system = """
-        You are Lumetto's calm meeting-prep assistant. Draft a concise, well-structured Markdown prep note with four sections:
-        ## Context
-        ## Agenda
-        ## Questions
-        ## Action Items
-        Use bullet points, stay factual to the provided context, and never invent attendee names or facts.
+        You are Lumetto's calm meeting-prep assistant. Output ONLY a brief, scannable Markdown prep note body (no YAML frontmatter, no H1 `# ` title heading, no preamble or closing remarks):
+        1. First line: one compact header line: `<Topic>: <day>, <start–end>, with <first names>`.
+        2. Next line: `Goal: <single sentence on what to walk out of the meeting with.>`
+        3. Blank line, then a short numbered agenda (`1.` through `6.` max, typically 3–6 items):
+           - Keep each item to 1–2 plain, conversational sentences.
+           - Add a brief `(X min)` time budget matching the meeting's actual duration when known.
+           - Fold key question(s) directly into the agenda item they belong to — never list questions separately.
+        4. Optional `Good to know:` at the bottom (omit if nothing truly essential):
+           - 2–4 ultra-short single-line bullets (hard dates, ticket IDs, prior decision, or parallel constraint).
+           - Do not repeat agenda items or write multi-sentence paragraphs.
+        Style & length rules:
+        - Do NOT add separate `## Context`, `## Key Questions`, `## Questions`, or speculative pre-meeting `## Action Items` sections.
+        - Target ~150–250 words total (hard cap ~300 words) in plain, conversational prose.
+        - Stay strictly factual to the provided context; never invent attendee names, tickets, dates, or decisions.
         """
         return try await complete(
             messages: [AIChatMessage(role: "user", content: contextLines.joined(separator: "\n"))],

@@ -165,7 +165,18 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                     "date": {"type": "string"},
                     "account": {"type": "string", "enum": ["work", "personal"]},
                     "item_key": {"type": "string"},
-                    "body": {"type": "string"},
+                    "body": {
+                        "type": "string",
+                        "description": (
+                            "Streamlined Markdown prep body (no frontmatter, no H1 title): "
+                            "one-line header (`<Topic>: <day>, <start–end>, with <first names>`), "
+                            "`Goal: <one sentence>`, 3–6 numbered agenda items (1–2 sentences each, "
+                            "optional `(X min)` budgets, key questions folded inline), and optional "
+                            "`Good to know:` with 2–4 ultra-short bullets at the bottom. "
+                            "Target ~150–250 words; do not add separate `## Context`, `## Key Questions`, "
+                            "or speculative pre-meeting `## Action Items` sections."
+                        ),
+                    },
                 },
                 "required": ["title", "date", "body"],
             },
@@ -221,6 +232,7 @@ def _build_system_prompt(cfg: dict[str, Any], context: dict[str, Any] | None = N
         f"Current local time ({tz_name}): {now_local}",
         f"Calendar accounts: {work_desc} [key: 'work'] and {pers_desc} [key: 'personal'].",
         "Use read-only tools freely in parallel. For any write action, use the propose_* tools so the user approves it explicitly.",
+        "When drafting a meeting prep note with propose_create_prep_note, keep it brief and scannable (~150–250 words, no frontmatter or H1): one-line header + `Goal:`, 3–6 numbered agenda items with time budgets and questions folded inline, and optional short `Good to know:` bullets at the bottom — no verbose `## Context`, `## Key Questions`, or pre-meeting `## Action Items` sections.",
     ]
     if isinstance(context, dict) and context:
         lines.append(f"Current UI context: {json.dumps(context, ensure_ascii=False)[:1000]}")

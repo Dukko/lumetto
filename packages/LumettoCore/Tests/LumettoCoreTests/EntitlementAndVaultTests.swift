@@ -96,6 +96,29 @@ final class EntitlementAndVaultTests: XCTestCase {
         XCTAssertEqual(second.relPath, "Meeting Notes/2026-03-10 - Design Review-2.md")
         XCTAssertEqual(try engine.readNote(relPath: first.relPath, in: tmp).content, "# First Draft")
         XCTAssertEqual(try engine.readNote(relPath: second.relPath, in: tmp).content, "# Second Draft")
+
+        // Blank prep note uses streamlined Goal / numbered agenda / Good to know template.
+        let blank = try engine.createPrepNote(title: "Quick Check-in", date: "2026-03-11", body: nil, itemKey: "event:local:2", in: tmp)
+        let blankContent = try XCTUnwrap(try engine.readNote(relPath: blank.relPath, in: tmp).content)
+        XCTAssertTrue(blankContent.contains("Goal:"))
+        XCTAssertTrue(blankContent.contains("\n1. "))
+        XCTAssertTrue(blankContent.contains("Good to know:"))
+        XCTAssertFalse(blankContent.contains("## Context"))
+    }
+
+    func testDemoPrepDraftUsesStreamlinedFormat() {
+        let draft = DemoDataSource().demoPrepDraft(
+            eventTitle: "Kaltura Workflow",
+            eventDate: "2026-12-30",
+            eventTimeRange: "2:00 PM – 3:00 PM (60 min)",
+            attendees: ["Josh", "Melissa"]
+        )
+        XCTAssertTrue(draft.contains("Kaltura Workflow: 2026-12-30, 2:00 PM – 3:00 PM (60 min), with Josh, Melissa"))
+        XCTAssertTrue(draft.contains("Goal:"))
+        XCTAssertTrue(draft.contains("\n1. "))
+        XCTAssertTrue(draft.contains("Good to know:"))
+        XCTAssertFalse(draft.contains("## Context"))
+        XCTAssertFalse(draft.contains("## Questions"))
     }
 
     func testNoteToDosGenericWithoutHardcodedPersonalName() {

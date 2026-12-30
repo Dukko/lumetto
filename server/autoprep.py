@@ -93,6 +93,32 @@ async def _resolve_model(cfg: dict[str, Any], override_model: str | None = None)
     return models[0]["id"]
 
 
+def _format_meeting_window(start_raw: Any, end_raw: Any, tz_name: str) -> tuple[str, int | None]:
+    start_s = str(start_raw or "").strip()
+    end_s = str(end_raw or "").strip()
+    # Skip all-day YYYY-MM-DD values (no clock time to display).
+    if not start_s or not end_s or (len(start_s) == 10 and start_s[4] == "-"):
+        return "", None
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = ZoneInfo("UTC")
+    start_dt = config.parse_iso(start_s, default_tz=tz)
+    end_dt = config.parse_iso(end_s, default_tz=tz)
+    if not start_dt or not end_dt:
+        return "", None
+    start_local = start_dt.astimezone(tz)
+    end_local = end_dt.astimezone(tz)
+    duration_min = int(round((end_local - start_local).total_seconds() / 60.0))
+    if duration_min <= 0:
+        return "", None
+
+    def _fmt_time(dt: datetime) -> str:
+        return dt.strftime("%I:%M %p").lstrip("0")
+
+    return f"{_fmt_time(start_local)} – {_fmt_time(end_local)}", duration_min
+
+
 def _build_autoprep_prompt(
     ev: dict[str, Any],
     target_day_str: str,
@@ -100,22 +126,36 @@ def _build_autoprep_prompt(
     dossier: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     system = (
-        f"You are preparing an Obsidian meeting prep note for a Work meeting on {target_day_str} ({tz_name}).\n"
+        f"You are preparing a brief, scannable meeting prep note for a Work meeting on {target_day_str} ({tz_name}).\n"
         "Use the read-only tools to gather relevant context from the user's Markdown vault, calendar, and tasks.\n"
         "Batch independent tool calls in parallel and avoid repeating searches.\n"
-        "When ready, output ONLY clean Markdown body sections (no conversational preamble, no frontmatter, no closing remarks):\n"
-        "## Context\n"
-        "## Agenda\n"
-        "## Key Questions\n"
-        "## Action Items\n"
-        "If no prior notes or emails are found for a section, write brief practical bullets based on the meeting title and description."
+        "When ready, output ONLY the streamlined Markdown prep note body (no YAML frontmatter, no H1 `# ` title heading, no preamble, no closing remarks):\n"
+        "1. First line: one compact header line: `<Topic>: <day>, <start–end>, with <first names>`.\n"
+        "2. Next line: `Goal: <single sentence on what to walk out of the meeting with.>`\n"
+        "3. Blank line, then a short numbered agenda (`1.` through `6.` max, typically 3–6 items):\n"
+        "   - Keep each item to 1–2 plain, conversational sentences.\n"
+        "   - Add a brief `(X min)` time budget matching the meeting's actual duration when known.\n"
+        "   - Fold the key question(s) directly into the agenda item they belong to — do NOT dump questions into a separate section.\n"
+        "4. Optional `Good to know:` at the bottom (omit if nothing truly essential):\n"
+        "   - 2–4 ultra-short single-line bullets (hard dates, ticket IDs, prior decision, or parallel constraint).\n"
+        "   - Do NOT repeat points already in the agenda or write multi-sentence paragraphs.\n"
+        "Style & length rules:\n"
+        "- Do NOT include separate `## Context`, `## Key Questions`, or speculative pre-meeting `## Action Items` sections.\n"
+        "- Write in plain, direct, conversational prose; target ~150–250 words total (hard cap ~300 words).\n"
+        "- Stay strictly factual to the provided calendar/vault/task context; never invent names, tickets, dates, or decisions.\n"
+        "- If no prior notes or emails are found, keep the agenda practical and concise based on the meeting title and description."
     )
+    window, duration_min = _format_meeting_window(ev.get("start"), ev.get("end"), tz_name)
     lines = [
         f"Meeting: {ev.get('summary')}",
         f"Date: {target_day_str}",
+    ]
+    if window and duration_min is not None:
+        lines.append(f"Time: {window} ({duration_min} min)")
+    lines.extend([
         f"Start: {ev.get('start')}",
         f"End: {ev.get('end')}",
-    ]
+    ])
     if ev.get("location"):
         lines.append(f"Location: {ev['location']}")
     if isinstance(ev.get("attendees"), list) and ev["attendees"]:
@@ -215,7 +255,7 @@ async def _generate_prep_body(
         if is_final or not tool_calls:
             if content:
                 return content[:20000]
-            return "## Context\n- No prior context found.\n\n## Agenda\n- \n\n## Key Questions\n- \n\n## Action Items\n- [ ] \n"
+            return "Goal: \n\n1. \n\nGood to know:\n- No prior context found.\n"
 
         conv.append(
             {
@@ -265,7 +305,7 @@ async def _generate_prep_body(
                 }
             )
 
-    return "## Context\n- Prep note timed out before synthesis.\n\n## Agenda\n- \n\n## Key Questions\n- \n\n## Action Items\n- [ ] \n"
+    return "Goal: \n\n1. \n\nGood to know:\n- Prep note timed out before synthesis.\n"
 
 
 def _prune_processed(processed: dict[str, Any], ref_date: date) -> dict[str, Any]:

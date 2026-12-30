@@ -437,17 +437,12 @@ public final class LocalVaultEngine: @unchecked Sendable {
 
         # \(cleanTitle)
 
-        ## Context
-        - 
+        Goal: 
 
-        ## Agenda
-        - 
+        1. 
 
-        ## Questions
+        Good to know:
         - 
-
-        ## Action Items
-        - [ ] 
         """
 
         // Strictly non-destructive atomic file creation using O_CREAT | O_EXCL.

@@ -207,7 +207,7 @@ def _build_condense_prompt(meeting: dict[str, Any], original_prep_body: str) -> 
         "## Open Questions\n"
         "## Action Items\n"
         "Format action items as unchecked Markdown checkboxes (`- [ ] ...`). "
-        "In `## Open Questions`, explicitly include any key questions from the pre-meeting prep that remain unanswered."
+        "In `## Open Questions`, explicitly include any open questions from the pre-meeting prep that remain unanswered."
     )
     parts = [
         f"Meeting: {meeting.get('title') or 'Untitled meeting'}",
