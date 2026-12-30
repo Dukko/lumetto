@@ -68,9 +68,28 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 21
+    public static let currentBuild: Int = 22
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.0-b22",
+            displayVersion: "1.0 (22)",
+            build: 22,
+            tag: "v1.0-b22",
+            date: "2026-12-29",
+            headline: nil,
+            subtitle: nil,
+            highlights: [],
+            added: [
+                "Offer deleting single event or entire series for recurring events",
+            ],
+            fixed: [
+                "Remove duplicate status declaration in connections drawer",
+            ],
+            changed: [
+                "Merge remote-tracking branch 'origin/main'",
+            ]
+        ),
         ReleaseEntry(
             id: "v1.0-b21",
             displayVersion: "1.0 (21)",
