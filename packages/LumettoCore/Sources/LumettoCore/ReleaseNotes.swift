@@ -68,9 +68,25 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 22
+    public static let currentBuild: Int = 23
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.0-b23",
+            displayVersion: "1.0 (23)",
+            build: 23,
+            tag: "v1.0-b23",
+            date: "2026-12-30",
+            headline: nil,
+            subtitle: nil,
+            highlights: [],
+            added: [],
+            fixed: [],
+            changed: [
+                "Streamline meeting prep notes to brief agenda-first format",
+                "Site: add PeerPush launch badge to footer",
+            ]
+        ),
         ReleaseEntry(
             id: "v1.0-b22",
             displayVersion: "1.0 (22)",
