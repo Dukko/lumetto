@@ -16,6 +16,7 @@ import {
 } from "./calendar.js";
 import { closeContextMenu, showContextMenu } from "./context-menu.js";
 import {
+  confirmDeleteEvent,
   confirmDialog,
   openCalendarManagerDrawer,
   openCardDrawer,
@@ -1504,12 +1505,12 @@ async function handleRsvpEvent(target, response, scope = "this") {
   }
 }
 
-async function handleDeleteEvent(orig) {
+async function handleDeleteEvent(orig, scope = "this") {
   try {
-    await api.deleteEvent(orig.account, orig.calendarId || "primary", orig.id);
-    toast("Event deleted");
+    await api.deleteEvent(orig.account, orig.calendarId || "primary", orig.id, scope);
+    toast(scope === "all" ? "Series deleted" : "Event deleted");
     closeDrawer();
-    await loadData();
+    await loadData(scope === "all");
   } catch (err) {
     toast(err.message, { type: "error" });
   }
@@ -1656,13 +1657,8 @@ function handleContextMenuEvent(e, ev) {
       label: "Delete",
       danger: true,
       onClick: async () => {
-        const ok = await confirmDialog({
-          title: "Delete event?",
-          message: `Permanently delete "${primary.summary || "this event"}"?`,
-          confirmLabel: "Delete event",
-          danger: true,
-        });
-        if (ok) handleDeleteEvent(primary);
+        const scope = await confirmDeleteEvent(primary);
+        if (scope) handleDeleteEvent(primary, scope);
       },
     });
   }

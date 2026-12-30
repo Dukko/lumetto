@@ -136,9 +136,22 @@ struct EventSheet: View {
                     }
                 }
             }
-            .confirmationDialog("Delete “\(event.summary ?? "event")”?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) {
-                    Task { if await store.write("DELETE", store.eventPath(event), success: "Event deleted") { dismiss() } }
+            .confirmationDialog(
+                event.isInSeries ? "Delete recurring event “\(event.summary ?? "event")”?" : "Delete “\(event.summary ?? "event")”?",
+                isPresented: $confirmDelete,
+                titleVisibility: .visible
+            ) {
+                if event.isInSeries {
+                    Button("Delete This Event", role: .destructive) {
+                        Task { if await store.deleteEvent(event, scope: .thisEvent) { dismiss() } }
+                    }
+                    Button("Delete Entire Series", role: .destructive) {
+                        Task { if await store.deleteEvent(event, scope: .allEvents) { dismiss() } }
+                    }
+                } else {
+                    Button("Delete", role: .destructive) {
+                        Task { if await store.deleteEvent(event, scope: .thisEvent) { dismiss() } }
+                    }
                 }
             }
         }

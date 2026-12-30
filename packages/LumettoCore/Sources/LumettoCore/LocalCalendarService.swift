@@ -206,12 +206,24 @@ public final class LocalCalendarService: @unchecked Sendable {
         }
     }
 
-    public func deleteEvent(id: String) throws {
+    public func deleteEvent(id: String, scope: EventDeleteScope = .thisEvent) throws {
         guard isAuthorized else { throw Failure.noAccess }
         try queue.sync {
-            let ek = try findEvent(id: id)
-            guard ek.calendar.allowsContentModifications else { throw Failure.readOnly }
-            try store.remove(ek, span: .thisEvent, commit: true)
+            if scope == .allEvents {
+                let baseId = id.firstIndex(of: "|").map { String(id[..<$0]) } ?? id
+                let target: EKEvent
+                if let master = store.event(withIdentifier: baseId) {
+                    target = master
+                } else {
+                    target = try findEvent(id: id)
+                }
+                guard target.calendar.allowsContentModifications else { throw Failure.readOnly }
+                try store.remove(target, span: .futureEvents, commit: true)
+            } else {
+                let ek = try findEvent(id: id)
+                guard ek.calendar.allowsContentModifications else { throw Failure.readOnly }
+                try store.remove(ek, span: .thisEvent, commit: true)
+            }
         }
     }
 
@@ -380,8 +392,10 @@ public final class LocalCalendarService: @unchecked Sendable {
     }
 
     private static func event(from e: EKEvent) -> Event {
-        var id = e.eventIdentifier ?? e.calendarItemIdentifier
-        if e.hasRecurrenceRules || e.isDetached, let date = e.occurrenceDate {
+        let baseId = e.eventIdentifier ?? e.calendarItemIdentifier
+        let isRecurring = e.hasRecurrenceRules || e.isDetached
+        var id = baseId
+        if isRecurring, let date = e.occurrenceDate {
             id += "|\(Int(date.timeIntervalSince1970))"
         }
         let cal = Calendar.current
@@ -419,6 +433,7 @@ public final class LocalCalendarService: @unchecked Sendable {
             myResponse: me.map { response($0.participantStatus) },
             organizer: e.organizer.map { person($0) },
             attendees: guests.isEmpty ? nil : guests.map { person($0) },
+            recurringEventId: isRecurring ? baseId : nil,
             isLumettoMirror: isMirror,
             externalID: e.calendarItemExternalIdentifier
         )

@@ -788,4 +788,46 @@ final class CarPlayCoreTests: XCTestCase {
         XCTAssertEqual(inProgress.joinableImminentMeeting(at: now, within: 15 * 60, calendar: cal)?.id, "live")
         XCTAssertNil([events[4]].joinableImminentMeeting(at: now, within: 15 * 60, calendar: cal))
     }
+
+    func testRecurringEventSeriesDetectionAndDemoDeleteScope() async throws {
+        let gcalExplicit = Event(id: "abc_20261229T150000Z", summary: "Standup", recurringEventId: "master-1")
+        XCTAssertTrue(gcalExplicit.isInSeries)
+        XCTAssertEqual(gcalExplicit.seriesEventID, "master-1")
+
+        let gcalSuffix = Event(id: "xyz_20261229T150000Z", summary: "Sync")
+        XCTAssertTrue(gcalSuffix.isInSeries)
+        XCTAssertEqual(gcalSuffix.seriesEventID, "xyz")
+
+        let gcalDateSuffix = Event(id: "holiday_20261229", summary: "Check-in")
+        XCTAssertTrue(gcalDateSuffix.isInSeries)
+        XCTAssertEqual(gcalDateSuffix.seriesEventID, "holiday")
+
+        let eventKitOcc = Event(id: "EK-MASTER-UUID|1798556400", summary: "1:1")
+        XCTAssertTrue(eventKitOcc.isInSeries)
+        XCTAssertEqual(eventKitOcc.seriesEventID, "EK-MASTER-UUID")
+
+        let single = Event(id: "standalone-event-1", summary: "Dentist")
+        XCTAssertFalse(single.isInSeries)
+        XCTAssertNil(single.seriesEventID)
+
+        // DemoDataSource single-instance delete vs whole-series delete
+        let demo = DemoDataSource()
+        let start = Date.now.addingTimeInterval(-7 * 86400)
+        let end = Date.now.addingTimeInterval(30 * 86400)
+        let window = try await demo.fetchOverview(start: start, end: end, days: 37, force: false)
+        let standups = (window.calendar?.events ?? []).filter { $0.recurringEventId == "demo-series-standup" }
+        XCTAssertGreaterThanOrEqual(standups.count, 2)
+
+        let first = standups[0]
+        try await demo.deleteEvent(account: first.account ?? "work", calendarId: first.calendarId ?? "primary", id: first.id, scope: .thisEvent, seriesEventId: first.seriesEventID)
+        let afterSingle = (try await demo.fetchOverview(start: start, end: end, days: 37, force: false).calendar?.events ?? [])
+            .filter { $0.recurringEventId == "demo-series-standup" }
+        XCTAssertEqual(afterSingle.count, standups.count - 1)
+
+        let second = afterSingle[0]
+        try await demo.deleteEvent(account: second.account ?? "work", calendarId: second.calendarId ?? "primary", id: second.id, scope: .allEvents, seriesEventId: second.seriesEventID)
+        let afterSeries = (try await demo.fetchOverview(start: start, end: end, days: 37, force: false).calendar?.events ?? [])
+            .filter { $0.recurringEventId == "demo-series-standup" }
+        XCTAssertTrue(afterSeries.isEmpty)
+    }
 }

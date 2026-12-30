@@ -595,12 +595,31 @@ public final class DirectGoogleCalendarClient: @unchecked Sendable {
         return Self.event(from: json, account: acct, calendarId: calendarId, calendarName: nil, readOnly: false)
     }
 
-    public func deleteEvent(accountSlug: String, calendarId: String, id: String) async throws {
+    public func deleteEvent(
+        accountSlug: String,
+        calendarId: String,
+        id: String,
+        scope: EventDeleteScope = .thisEvent,
+        seriesEventId: String? = nil
+    ) async throws {
         guard accounts().contains(where: { $0.accountSlug == accountSlug }) else {
             throw Failure.notConnected
         }
+        let targetId: String
+        if scope == .allEvents {
+            if let series = seriesEventId?.trimmingCharacters(in: .whitespacesAndNewlines), !series.isEmpty {
+                targetId = series
+            } else if let range = id.range(of: #"_\d{8}(T\d{6}Z)?$"#, options: .regularExpression) {
+                let base = String(id[..<range.lowerBound])
+                targetId = base.isEmpty ? id : base
+            } else {
+                targetId = id
+            }
+        } else {
+            targetId = id
+        }
         let token = try await validAccessToken(for: accountSlug)
-        let urlStr = "\(Self.calendarBase)/calendars/\(Self.pathEscape(calendarId))/events/\(Self.pathEscape(id))"
+        let urlStr = "\(Self.calendarBase)/calendars/\(Self.pathEscape(calendarId))/events/\(Self.pathEscape(targetId))"
         var req = URLRequest(url: URL(string: urlStr)!, timeoutInterval: 15)
         req.httpMethod = "DELETE"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

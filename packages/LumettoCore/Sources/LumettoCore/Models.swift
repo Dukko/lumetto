@@ -228,6 +228,11 @@ public struct EventPerson: Codable, Hashable, Sendable {
     }
 }
 
+public enum EventDeleteScope: String, Codable, Hashable, Sendable {
+    case thisEvent = "this"
+    case allEvents = "all"
+}
+
 public struct Event: Codable, Identifiable, Hashable, Sendable {
     public var id: String
     public var account: String?
@@ -285,6 +290,22 @@ public struct Event: Codable, Identifiable, Hashable, Sendable {
     ]
     /// Google ends the id of each repeat with that repeat's date.
     public var isRepeating: Bool { id.range(of: #"_\d{8}(T\d{6}Z)?$"#, options: .regularExpression) != nil }
+    /// The master series identifier for recurring Google or EventKit events, if this event belongs to a series.
+    public var seriesEventID: String? {
+        if let rec = recurringEventId?.trimmingCharacters(in: .whitespacesAndNewlines), !rec.isEmpty {
+            return rec
+        }
+        if let range = id.range(of: #"_\d{8}(T\d{6}Z)?$"#, options: .regularExpression) {
+            let base = String(id[..<range.lowerBound])
+            return base.isEmpty ? nil : base
+        }
+        if let bar = id.firstIndex(of: "|") {
+            let base = String(id[..<bar])
+            return base.isEmpty ? nil : base
+        }
+        return nil
+    }
+    public var isInSeries: Bool { seriesEventID != nil }
     public var isReadOnly: Bool { readOnly == true }
     /// Someone else's event that you are a guest of.
     public var isInvite: Bool {

@@ -117,10 +117,12 @@ export const api = {
       method: "PATCH",
       body: payload,
     }),
-  deleteEvent: (account, calendarId, eventId) =>
-    request(`/calendar/events/${encodeURIComponent(account)}/${encodeURIComponent(calendarId)}/${encodeURIComponent(eventId)}`, {
+  deleteEvent: (account, calendarId, eventId, scope = "this") => {
+    const qs = scope === "all" ? "?scope=all" : "";
+    return request(`/calendar/events/${encodeURIComponent(account)}/${encodeURIComponent(calendarId)}/${encodeURIComponent(eventId)}${qs}`, {
       method: "DELETE",
-    }),
+    });
+  },
   rsvpEvent: (account, calendarId, eventId, response, scope = "this") =>
     request(`/calendar/events/${encodeURIComponent(account)}/${encodeURIComponent(calendarId)}/${encodeURIComponent(eventId)}/rsvp`, {
       method: "POST",

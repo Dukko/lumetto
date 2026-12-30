@@ -131,9 +131,18 @@ struct ContentView: View {
         .confirmationDialog(store.pendingDelete?.title ?? "", isPresented: Binding(
             get: { store.pendingDelete != nil }, set: { if !$0 { store.pendingDelete = nil } }
         ), presenting: store.pendingDelete) { pending in
-            Button(pending.button, role: .destructive) {
-                // Passed along, because the dialog clears the store's copy as it closes.
-                Task { await store.confirmDelete(pending) }
+            if case .event(let e) = pending, e.isInSeries {
+                Button("Delete This Event", role: .destructive) {
+                    Task { _ = await store.deleteEvent(e, scope: .thisEvent) }
+                }
+                Button("Delete Entire Series", role: .destructive) {
+                    Task { _ = await store.deleteEvent(e, scope: .allEvents) }
+                }
+            } else {
+                Button(pending.button, role: .destructive) {
+                    // Passed along, because the dialog clears the store's copy as it closes.
+                    Task { await store.confirmDelete(pending) }
+                }
             }
         }
         .sheet(isPresented: $store.needsSignIn) {

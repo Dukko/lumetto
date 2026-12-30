@@ -1884,6 +1884,7 @@ async def remove_calendar_event(
     account: str,
     calendar_id: str,
     event_id: str,
+    scope: str = Query(default="this", pattern="^(this|all)$"),
 ) -> dict[str, Any]:
     if account == "icloud":
         raise HTTPException(
@@ -1892,18 +1893,21 @@ async def remove_calendar_event(
         )
     cfg = load_config()
     try:
-        await gcal.delete_event(
+        deleted_id = await gcal.delete_event(
             account=account,
             calendar_id=calendar_id,
             event_id=event_id,
             client_id=cfg["google_client_id"],
             client_secret=cfg["google_client_secret"],
+            scope=scope,
         )
     except gcal.GoogleCalendarError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     timeblocks.delete_link(f"event:{account}:{event_id}")
+    if deleted_id != event_id:
+        timeblocks.delete_link(f"event:{account}:{deleted_id}")
     sync_hub.invalidate("calendar", action="deleted")
-    return {"ok": True}
+    return {"ok": True, "scope": scope, "deletedId": deleted_id}
 
 
 # ---------- Optional Self-Hosted Reminders (SkyKeep) ----------

@@ -105,7 +105,7 @@ public protocol LumettoDataSource: Sendable {
     func createEvent(_ input: CalendarEventInput) async throws -> Event
     @discardableResult
     func updateEvent(account: String, calendarId: String, id: String, patch: [String: Any]) async throws -> Event?
-    func deleteEvent(account: String, calendarId: String, id: String) async throws
+    func deleteEvent(account: String, calendarId: String, id: String, scope: EventDeleteScope, seriesEventId: String?) async throws
 
     func fetchTrello() async throws -> TrelloData
     @discardableResult
@@ -118,6 +118,12 @@ public protocol LumettoDataSource: Sendable {
     func deleteTimeblockLink(eventKey: String)
 
     func fetchServerEntitlements() async -> ServerEntitlements?
+}
+
+public extension LumettoDataSource {
+    func deleteEvent(account: String, calendarId: String, id: String) async throws {
+        try await deleteEvent(account: account, calendarId: calendarId, id: id, scope: .thisEvent, seriesEventId: nil)
+    }
 }
 
 // MARK: - Local persistent stores for time-block links & mirror mappings
@@ -392,12 +398,12 @@ public final class LocalDataSource: LumettoDataSource, @unchecked Sendable {
         return try calendars.updateEvent(id: id, patch: patch)
     }
 
-    public func deleteEvent(account: String, calendarId: String, id: String) async throws {
+    public func deleteEvent(account: String, calendarId: String, id: String, scope: EventDeleteScope = .thisEvent, seriesEventId: String? = nil) async throws {
         if account.hasPrefix(DirectGoogleCalendarClient.accountPrefix) {
-            try await google.deleteEvent(accountSlug: account, calendarId: calendarId, id: id)
+            try await google.deleteEvent(accountSlug: account, calendarId: calendarId, id: id, scope: scope, seriesEventId: seriesEventId)
             return
         }
-        try calendars.deleteEvent(id: id)
+        try calendars.deleteEvent(id: id, scope: scope)
     }
 
     public func fetchTrello() async throws -> TrelloData {
@@ -596,9 +602,11 @@ public struct SelfHostedDataSource: LumettoDataSource, Sendable {
         return try? JSONDecoder().decode(Event.self, from: raw)
     }
 
-    public func deleteEvent(account: String, calendarId: String, id: String) async throws {
-        let path = "/calendar/events/\(API.escape(account))/\(API.escape(calendarId))/\(API.escape(id))"
-        _ = try await API.send("DELETE", path)
+    public func deleteEvent(account: String, calendarId: String, id: String, scope: EventDeleteScope = .thisEvent, seriesEventId: String? = nil) async throws {
+        let targetId = scope == .allEvents ? (seriesEventId?.isEmpty == false ? seriesEventId! : id) : id
+        let path = "/calendar/events/\(API.escape(account))/\(API.escape(calendarId))/\(API.escape(targetId))"
+        let query: [String: String] = scope == .allEvents ? ["scope": "all"] : [:]
+        _ = try await API.send("DELETE", path, query: query)
     }
 
     public func fetchTrello() async throws -> TrelloData {

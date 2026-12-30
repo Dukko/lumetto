@@ -166,15 +166,30 @@ public final class DemoDataSource: LumettoDataSource, @unchecked Sendable {
         }
     }
 
-    public func deleteEvent(account: String, calendarId: String, id: String) async throws {
+    public func deleteEvent(
+        account: String,
+        calendarId: String,
+        id: String,
+        scope: EventDeleteScope = .thisEvent,
+        seriesEventId: String? = nil
+    ) async throws {
         try lock.withLock {
             if let idx = storedEvents.firstIndex(where: { $0.id == id && ($0.account ?? account) == account && ($0.calendarId ?? calendarId) == calendarId })
                 ?? storedEvents.firstIndex(where: { $0.id == id }) {
-                storedEvents.remove(at: idx)
+                let target = storedEvents[idx]
+                if scope == .allEvents, let master = (seriesEventId?.isEmpty == false ? seriesEventId : target.seriesEventID) {
+                    let removedIds = Set(storedEvents.filter { $0.seriesEventID == master || $0.id == id }.map(\.id))
+                    storedEvents.removeAll { removedIds.contains($0.id) }
+                    storedTimeblocks.removeAll { tb in
+                        removedIds.contains(tb.eventId ?? "") || removedIds.contains(where: { tb.eventKey == "event:\(account):\($0)" })
+                    }
+                } else {
+                    storedEvents.remove(at: idx)
+                    storedTimeblocks.removeAll { $0.eventId == id || $0.eventKey == "event:\(account):\(id)" }
+                }
             } else {
                 throw LocalCalendarService.Failure.notFound
             }
-            storedTimeblocks.removeAll { $0.eventId == id || $0.eventKey == "event:\(account):\(id)" }
         }
     }
 

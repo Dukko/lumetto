@@ -59,7 +59,8 @@ enum PendingDelete {
 
     var title: String {
         switch self {
-        case .event(let e): "Delete “\(e.summary ?? "event")”?"
+        case .event(let e):
+            e.isInSeries ? "Delete recurring event “\(e.summary ?? "event")”?" : "Delete “\(e.summary ?? "event")”?"
         case .task(.reminder(let r)):
             r.recurrence != nil ? "Delete recurring reminder “\(r.title ?? "reminder")”?" : "Delete “\(r.title ?? "reminder")”?"
         case .task(.card(let c)): "Archive “\(c.name ?? "card")”?"
@@ -1920,9 +1921,46 @@ final class Store: ObservableObject {
 
     // MARK: Deleting
 
+    @discardableResult
+    func deleteEvent(_ event: Event, scope: EventDeleteScope = .thisEvent) async -> Bool {
+        let successMsg = scope == .allEvents ? "Series deleted" : "Event deleted"
+        if isLocalMode {
+            do {
+                try await dataSource.deleteEvent(
+                    account: event.account ?? "local",
+                    calendarId: event.calendarId ?? "primary",
+                    id: event.id,
+                    scope: scope,
+                    seriesEventId: event.seriesEventID
+                )
+                show(successMsg)
+                await refresh()
+                return true
+            } catch {
+                show(error.localizedDescription, isError: true)
+                return false
+            }
+        }
+        if event.account == ICloudCalendars.account {
+            do {
+                try iCloud.delete(event.id, scope: scope)
+                reloadICloud()
+                show(successMsg)
+                return true
+            } catch {
+                show(error.localizedDescription, isError: true)
+                reloadICloud()
+                return false
+            }
+        }
+        let targetId = scope == .allEvents ? (event.seriesEventID ?? event.id) : event.id
+        let path = "/calendar/events/\(API.escape(event.account ?? "personal"))/\(API.escape(event.calendarId ?? "primary"))/\(API.escape(targetId))"
+        return await write("DELETE", path, success: successMsg)
+    }
+
     func confirmDelete(_ pending: PendingDelete) async {
         switch pending {
-        case .event(let e): await write("DELETE", eventPath(e), success: "Event deleted")
+        case .event(let e): _ = await deleteEvent(e, scope: .thisEvent)
         case .task(.reminder(let r)): await deleteReminder(r)
         case .task(.card(let c)): await write("PATCH", "/trello/cards/\(API.escape(c.id))", ["closed": true], success: "Card archived")
         }

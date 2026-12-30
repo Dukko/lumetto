@@ -31,6 +31,7 @@ _AVATAR_TTL = 86400.0
 _AVATAR_MAX_BYTES = 512 * 1024
 _avatar_cache: dict[str, tuple[float, bytes, str]] = {}
 _ALLOWED_AVATAR_HOSTS = ("googleusercontent.com", "googleapis.com", "google.com")
+_GOOGLE_RECURRENCE_SUFFIX_RE = re.compile(r"_\d{8}(?:T\d{6}Z)?$")
 
 
 def invalidate_avatar_cache(account: str | None = None) -> None:
@@ -1141,18 +1142,45 @@ async def delete_event(
     event_id: str,
     client_id: str,
     client_secret: str,
-) -> None:
+    scope: str = "this",
+) -> str:
+    if scope not in ("this", "all"):
+        scope = "this"
     access = await _get_access_token(account, client_id, client_secret)
     client = get_http_client()
+    headers = {"Authorization": f"Bearer {access}"}
+    encoded_cal = quote(calendar_id, safe="")
+
+    target_id = event_id
+    if scope == "all":
+        resolved = False
+        try:
+            get_resp = await client.get(
+                f"{GOOGLE_CAL_BASE}/calendars/{encoded_cal}/events/{quote(event_id, safe='')}",
+                headers=headers,
+            )
+            if get_resp.status_code == 200:
+                recurring_id = str((get_resp.json() or {}).get("recurringEventId") or "").strip()
+                if recurring_id:
+                    target_id = recurring_id
+                    resolved = True
+        except httpx.HTTPError:
+            pass
+        if not resolved and _GOOGLE_RECURRENCE_SUFFIX_RE.search(event_id):
+            stripped = _GOOGLE_RECURRENCE_SUFFIX_RE.sub("", event_id)
+            if stripped:
+                target_id = stripped
+
     try:
         resp = await client.delete(
-            f"{GOOGLE_CAL_BASE}/calendars/{quote(calendar_id, safe='')}/events/{quote(event_id, safe='')}",
-            headers={"Authorization": f"Bearer {access}"},
+            f"{GOOGLE_CAL_BASE}/calendars/{encoded_cal}/events/{quote(target_id, safe='')}",
+            headers=headers,
         )
     except httpx.HTTPError as exc:
         raise GoogleCalendarError(f"Could not reach Google Calendar ({type(exc).__name__}).", status_code=502) from exc
     if resp.status_code not in (200, 204, 410):
         raise GoogleCalendarError(f"Failed to delete event: {resp.text[:220]}", status_code=502)
+    return target_id
 
 
 def _normalize_ooo_props(props: dict[str, Any] | None) -> dict[str, str]:

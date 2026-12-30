@@ -692,6 +692,14 @@ a {
   cursor: pointer;
 }
 .btn-ghost:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
+.btn-ghost.danger {
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+.btn-ghost.danger:hover {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
 
 .btn-danger {
   display: inline-flex;
@@ -3183,6 +3191,7 @@ dialog.confirm-dialog::backdrop { background: var(--scrim-bg); backdrop-filter: 
 .confirm-dialog-form p { font-size: 13px; line-height: 1.45; color: var(--text-secondary); margin: 0; }
 .confirm-dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 6px;

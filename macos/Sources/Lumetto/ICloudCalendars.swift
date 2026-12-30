@@ -127,11 +127,23 @@ final class ICloudCalendars {
         }
     }
 
-    func delete(_ id: String) throws {
+    func delete(_ id: String, scope: EventDeleteScope = .thisEvent) throws {
         guard isAuthorized else { throw Failure.noAccess }
-        let event = try find(id)
-        guard event.calendar.allowsContentModifications else { throw Failure.readOnly }
-        try store.remove(event, span: .thisEvent, commit: true)
+        if scope == .allEvents {
+            let baseId = id.firstIndex(of: "|").map { String(id[..<$0]) } ?? id
+            let target: EKEvent
+            if let master = store.event(withIdentifier: baseId) {
+                target = master
+            } else {
+                target = try find(id)
+            }
+            guard target.calendar.allowsContentModifications else { throw Failure.readOnly }
+            try store.remove(target, span: .futureEvents, commit: true)
+        } else {
+            let event = try find(id)
+            guard event.calendar.allowsContentModifications else { throw Failure.readOnly }
+            try store.remove(event, span: .thisEvent, commit: true)
+        }
     }
 
     /// Thread-safe YYYY-MM-DD formatting (avoiding shared DateFormatter across queues).
@@ -143,8 +155,10 @@ final class ICloudCalendars {
 
     /// Repeats share an identifier, so theirs also carries the date the repeat was due.
     nonisolated private static func event(_ e: EKEvent) -> Event {
-        var id = e.eventIdentifier ?? e.calendarItemIdentifier
-        if e.hasRecurrenceRules || e.isDetached, let date = e.occurrenceDate {
+        let baseId = e.eventIdentifier ?? e.calendarItemIdentifier
+        let isRecurring = e.hasRecurrenceRules || e.isDetached
+        var id = baseId
+        if isRecurring, let date = e.occurrenceDate {
             id += "|\(Int(date.timeIntervalSince1970))"
         }
         let cal = Calendar.current
@@ -165,6 +179,7 @@ final class ICloudCalendars {
                      myResponse: me.map { response($0.participantStatus) },
                      organizer: e.organizer.map { person($0) },
                      attendees: guests.isEmpty ? nil : guests.map { person($0) },
+                     recurringEventId: isRecurring ? baseId : nil,
                      externalID: e.calendarItemExternalIdentifier)
     }
 

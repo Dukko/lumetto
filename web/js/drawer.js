@@ -16,13 +16,16 @@ export function confirmDialog({
   const titleEl = dlg.querySelector("#confirmDialogTitle");
   const msgEl = dlg.querySelector("#confirmDialogMsg");
   const okBtn = dlg.querySelector("#confirmOkBtn");
+  const allBtn = dlg.querySelector("#confirmAllBtn");
   const cancelBtn = dlg.querySelector("#confirmCancelBtn");
   if (titleEl) titleEl.textContent = title;
   if (msgEl) msgEl.textContent = message;
   if (okBtn) {
     okBtn.textContent = confirmLabel;
+    okBtn.value = "confirm";
     okBtn.className = danger ? "btn-danger" : "btn-primary";
   }
+  if (allBtn) allBtn.hidden = true;
   if (cancelBtn) cancelBtn.textContent = cancelLabel;
 
   return new Promise((resolve) => {
@@ -36,6 +39,70 @@ export function confirmDialog({
       if (e.target === dlg) {
         dlg.close("cancel");
       }
+    };
+    dlg.returnValue = "cancel";
+    dlg.addEventListener("close", onClose);
+    dlg.addEventListener("click", onBackdrop);
+    dlg.showModal();
+    setTimeout(() => cancelBtn?.focus(), 0);
+  });
+}
+
+function isRecurringEvent(ev) {
+  return Boolean(
+    (ev?.recurringEventId && String(ev.recurringEventId).trim()) ||
+    /_\d{8}(?:T\d{6}Z)?$/.test(String(ev?.id || ""))
+  );
+}
+
+export function confirmDeleteEvent(ev) {
+  const title = ev?.summary || "this event";
+  if (!isRecurringEvent(ev)) {
+    return confirmDialog({
+      title: "Delete event?",
+      message: `Permanently delete "${title}"?`,
+      confirmLabel: "Delete event",
+      danger: true,
+    }).then((ok) => (ok ? "this" : null));
+  }
+  const dlg = document.getElementById("confirmDialog");
+  const allBtn = dlg?.querySelector("#confirmAllBtn");
+  if (!dlg || typeof dlg.showModal !== "function" || !allBtn) {
+    const deleteAll = window.confirm(`"${title}" is part of a recurring series.\n\nOK = delete entire series\nCancel = keep event`);
+    return Promise.resolve(deleteAll ? "all" : null);
+  }
+  const titleEl = dlg.querySelector("#confirmDialogTitle");
+  const msgEl = dlg.querySelector("#confirmDialogMsg");
+  const okBtn = dlg.querySelector("#confirmOkBtn");
+  const cancelBtn = dlg.querySelector("#confirmCancelBtn");
+  if (titleEl) titleEl.textContent = "Delete recurring event?";
+  if (msgEl) msgEl.textContent = `"${title}" is part of a recurring series. Delete just this event or the entire series?`;
+  if (okBtn) {
+    okBtn.textContent = "Delete this event";
+    okBtn.value = "this";
+    okBtn.className = "btn-ghost danger";
+  }
+  allBtn.hidden = false;
+  allBtn.textContent = "Delete entire series";
+  allBtn.value = "all";
+  allBtn.className = "btn-danger";
+  if (cancelBtn) cancelBtn.textContent = "Cancel";
+
+  return new Promise((resolve) => {
+    const finish = () => {
+      dlg.removeEventListener("close", onClose);
+      dlg.removeEventListener("click", onBackdrop);
+      const val = dlg.returnValue;
+      allBtn.hidden = true;
+      if (okBtn) {
+        okBtn.value = "confirm";
+        okBtn.className = "btn-danger";
+      }
+      resolve(val === "this" || val === "all" ? val : null);
+    };
+    const onClose = () => finish();
+    const onBackdrop = (e) => {
+      if (e.target === dlg) dlg.close("cancel");
     };
     dlg.returnValue = "cancel";
     dlg.addEventListener("close", onClose);
@@ -674,13 +741,8 @@ export function openEventDrawer({ titleEl, bodyEl, event, groupEvents = null, is
       }
     });
     bodyEl.querySelector("#evDeleteBtn")?.addEventListener("click", async () => {
-      const ok = await confirmDialog({
-        title: "Delete event?",
-        message: `Permanently delete "${curEvent?.summary || "this event"}"?`,
-        confirmLabel: "Delete event",
-        danger: true,
-      });
-      if (ok) onDelete(curEvent);
+      const scope = await confirmDeleteEvent(curEvent);
+      if (scope) onDelete(curEvent, scope);
     });
     bodyEl.querySelector("#evDuplicateBtn")?.addEventListener("click", () => onDuplicate?.(curEvent, { shiftDays: 0 }));
     bodyEl.querySelector("#evDuplicateNextBtn")?.addEventListener("click", () => onDuplicate?.(curEvent, { shiftDays: 1 }));
