@@ -205,3 +205,66 @@ def test_organize_day_apply_focus_blocks_only(monkeypatch):
     assert created_events[0]["account"] == "work"
     assert created_events[0]["calendar_id"] == "work-focus-cal"
     assert ("calendar", "organize_day_applied") in invalidated
+
+
+def test_organize_day_skips_excluded_unplannable_titles(monkeypatch):
+    from datetime import date
+    from server import preferences, timeblocks
+
+    wed = date(2026, 12, 30)
+    plan = timeblocks.plan_organize_day(
+        [],
+        [
+            {"id": "r-reset", "source": "reminder", "title": "  daily   reset (10 min) ", "due": "2026-12-30T20:00:00-06:00"},
+            {"id": "c-reset", "source": "trello", "title": "DAILY RESET (10 MIN)", "due": "2026-12-30T20:00:00-06:00"},
+            {"id": "c-work", "source": "trello", "title": "Draft syllabus (30m)", "due": "2026-12-30T10:00:00-06:00"},
+        ],
+        target_date=wed,
+        tz_name="America/Chicago",
+        excluded_task_titles={"Daily Reset (10 min)"},
+    )
+    assert [b["taskId"] for b in plan["blocks"]] == ["c-work"]
+
+    async def fake_cal(_cfg, **_kwargs):
+        return {"events": []}
+
+    async def fake_trello(_cfg):
+        return {
+            "cards": [
+                {"id": "c-pref", "name": "Evening wind down", "due": "2027-01-04T20:00:00-06:00"},
+                {"id": "c-arg", "name": "Morning journal", "due": "2027-01-04T08:00:00-06:00"},
+                {"id": "c-keep", "name": "Review grant budget (30m)", "due": "2027-01-04T11:00:00-06:00"},
+            ]
+        }
+
+    async def fake_rem(_cfg):
+        return {"items": []}
+
+    monkeypatch.setattr(entitlements, "require_pro_feature", lambda _cfg, _feat: None)
+    monkeypatch.setattr(sync.sync_hub, "get_calendar", fake_cal)
+    monkeypatch.setattr(sync.sync_hub, "get_trello", fake_trello)
+    monkeypatch.setattr(sync.sync_hub, "get_reminders", fake_rem)
+    monkeypatch.setattr(
+        preferences,
+        "get_preferences",
+        lambda groups=None: {
+            "items": [
+                {"group": "newItems", "key": "unplannable:evening wind down", "value": "Evening wind down"},
+                {"group": "newItems", "key": "unplannable:cleared task", "value": None},
+            ]
+        },
+    )
+
+    client = TestClient(server_main.app)
+    resp = client.post(
+        "/api/v1/timeblocks/organize-day",
+        json={
+            "date": "2027-01-04",
+            "account": "work",
+            "calendarId": "primary",
+            "excludeTitles": ["Morning Journal"],
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert [b["taskId"] for b in body["blocks"]] == ["c-keep"]

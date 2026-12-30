@@ -1078,7 +1078,7 @@ function mountChunkScheduler(container, {
   });
 }
 
-export function openReminderDrawer({ titleEl, bodyEl, reminder, lists, writableCalendars = [], focusScheduler = false, onSave, onDelete, onToggle, onPlanChunks, onBookBatch, onClose }) {
+export function openReminderDrawer({ titleEl, bodyEl, reminder, lists, writableCalendars = [], focusScheduler = false, isUnplannable = false, onToggleUnplannable = null, onSave, onDelete, onToggle, onPlanChunks, onBookBatch, onClose }) {
   titleEl.textContent = reminder.title;
   const listOpts = (lists || [])
     .map((l) => `<option value="${esc(l.id)}" ${l.id === reminder.listId ? "selected" : ""}>${esc(l.title)}</option>`)
@@ -1125,6 +1125,11 @@ export function openReminderDrawer({ titleEl, bodyEl, reminder, lists, writableC
           <span>Flagged</span>
         </label>
       </div>
+      ${onToggleUnplannable ? `
+      <label class="checkbox-line">
+        <input id="remUnplannable" type="checkbox" ${isUnplannable ? "checked" : ""}>
+        <span>Exclude from auto-planning (won't appear in Organize my day)</span>
+      </label>` : ""}
       <div class="field">
         <label for="remNotes">Notes</label>
         <textarea id="remNotes">${esc(reminder.notes || "")}</textarea>
@@ -1189,6 +1194,9 @@ export function openReminderDrawer({ titleEl, bodyEl, reminder, lists, writableC
   });
 
   bodyEl.querySelector("#remCloseBtn").addEventListener("click", onClose);
+  bodyEl.querySelector("#remUnplannable")?.addEventListener("change", (e) => {
+    onToggleUnplannable?.(e.target.checked);
+  });
   bodyEl.querySelector("#remToggleBtn").addEventListener("click", () => {
     onToggle(reminder);
     onClose({ force: true });
@@ -1256,7 +1264,7 @@ export function openReminderDrawer({ titleEl, bodyEl, reminder, lists, writableC
   });
 }
 
-export function openCardDrawer({ titleEl, bodyEl, card, boards, writableCalendars = [], focusScheduler = false, onOpenObsidianNote, onFindObsidianPin, onObsidianError, onFindFreeSlots, onBookSlot, onPlanChunks, onBookBatch, onSave, onArchive, onToggleCheckItem, onClose }) {
+export function openCardDrawer({ titleEl, bodyEl, card, boards, writableCalendars = [], focusScheduler = false, isUnplannable = false, onToggleUnplannable = null, onOpenObsidianNote, onFindObsidianPin, onObsidianError, onFindFreeSlots, onBookSlot, onPlanChunks, onBookBatch, onSave, onArchive, onToggleCheckItem, onClose }) {
   const isNew = !card;
   titleEl.textContent = isNew ? "New Trello card" : card.name;
   const listOptions = boards
@@ -1312,6 +1320,11 @@ export function openCardDrawer({ titleEl, bodyEl, card, boards, writableCalendar
         <input id="cardDueComplete" type="checkbox" ${card?.dueComplete ? "checked" : ""}>
         <span>Mark due date complete</span>
       </label>
+      ${!isNew && onToggleUnplannable ? `
+      <label class="checkbox-line">
+        <input id="cardUnplannable" type="checkbox" ${isUnplannable ? "checked" : ""}>
+        <span>Exclude from auto-planning (won't appear in Organize my day)</span>
+      </label>` : ""}
       <div class="field">
         <label for="cardDesc">Description</label>
         <textarea id="cardDesc">${esc(card?.desc || "")}</textarea>
@@ -1381,6 +1394,9 @@ export function openCardDrawer({ titleEl, bodyEl, card, boards, writableCalendar
   }
 
   bodyEl.querySelector("#cardCancelBtn").addEventListener("click", onClose);
+  bodyEl.querySelector("#cardUnplannable")?.addEventListener("change", (e) => {
+    onToggleUnplannable?.(e.target.checked);
+  });
   bodyEl.querySelector("#cardArchiveBtn")?.addEventListener("click", () => onArchive(card));
   bodyEl.querySelectorAll("[data-d-ci-id]").forEach((chk) => {
     chk.addEventListener("change", async () => {
@@ -1772,7 +1788,7 @@ export function showWhatsNewModal({ release, onTryAction = null, onOpenChangelog
   if (!dlg.open) dlg.showModal();
 }
 
-export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, granolaConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, alertSettings = null, calendars = [], reminderLists = [], trelloBoards = [], vaultUsageSync = true, onUpdateSetting, onUpdateAlerts, onToggleMuteCalendar, onToggleVaultSync, onTogglePrefSync, onOpenShortcuts, onOpenCalendarManager, onOpenChangelog = null, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep, onDisconnectGranola, onSaveGranola, onSyncGranola }) {
+export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mirrorConfig = null, autoPrepConfig = null, granolaConfig = null, aiModels = [], newlyCreatedToken = null, prefSync = null, displaySettings = null, alertSettings = null, calendars = [], reminderLists = [], trelloBoards = [], unplannableTasks = {}, onAllowTask = null, vaultUsageSync = true, onUpdateSetting, onUpdateAlerts, onToggleMuteCalendar, onToggleVaultSync, onTogglePrefSync, onOpenShortcuts, onOpenCalendarManager, onOpenChangelog = null, onSave, onDisconnectGoogle, onCopy, onCreateToken, onRevokeToken, onSaveMirror, onSyncMirror, onSaveAutoPrep, onRunAutoPrep, onDisconnectGranola, onSaveGranola, onSyncGranola }) {
   titleEl.textContent = "Settings & Connections";
   const g = status.google || {};
   const t = status.trello || {};
@@ -2202,6 +2218,22 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
           <input type="checkbox" id="dsAutoFocusTime" ${displaySettings.autoFocusTime !== false ? "checked" : ""}>
           <span>Auto-add “Focus Time” on work days</span>
         </label>
+        ${(() => {
+          const entries = Object.entries(unplannableTasks || {}).filter(([, v]) => String(v || "").trim()).sort((a, b) => String(a[1]).localeCompare(String(b[1])));
+          if (!entries.length) return "";
+          return `
+          <div class="field" id="dsUnplannableSection" style="margin-top:4px">
+            <label>Excluded from auto-planning</label>
+            <div class="sync-switch-list">
+              ${entries.map(([k, label]) => `
+                <div class="sync-switch-row" data-unplan-row="${esc(k)}">
+                  <span class="sync-switch-meta"><strong>${esc(label)}</strong></span>
+                  <button type="button" class="pane-action" data-allow-task="${esc(k)}">Allow</button>
+                </div>
+              `).join("")}
+            </div>
+          </div>`;
+        })()}
         <div class="obs-action-btns">
           <button type="button" class="btn-ghost" id="dsOpenCalMgrBtn">Manage calendars…</button>
           <button type="button" class="btn-ghost" id="dsOpenShortcutsBtn">Keyboard shortcuts (?)</button>
@@ -2336,6 +2368,16 @@ export function openConnectionsDrawer({ titleEl, bodyEl, status, tokens = [], mi
   bodyEl.querySelector("#dsDefPersonalCal")?.addEventListener("change", (e) => onUpdateSetting?.("newItems", "defaultPersonalCalendar", e.target.value));
   bodyEl.querySelector("#dsDefTrelloList")?.addEventListener("change", (e) => onUpdateSetting?.("newItems", "defaultTrelloList", e.target.value));
   bodyEl.querySelector("#dsAutoFocusTime")?.addEventListener("change", (e) => onUpdateSetting?.("newItems", "autoFocusTime", e.target.checked));
+  bodyEl.querySelectorAll("[data-allow-task]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.getAttribute("data-allow-task");
+      if (!key) return;
+      onAllowTask?.(key);
+      btn.closest("[data-unplan-row]")?.remove();
+      const list = bodyEl.querySelector("#dsUnplannableSection .sync-switch-list");
+      if (list && !list.children.length) bodyEl.querySelector("#dsUnplannableSection")?.remove();
+    });
+  });
   bodyEl.querySelector("#alertsEnabledToggle")?.addEventListener("change", async (e) => {
     const res = await onUpdateAlerts?.({ enabled: e.target.checked });
     if (res && typeof res.enabled === "boolean") e.target.checked = res.enabled;
@@ -2699,8 +2741,10 @@ function mountOrganizePlanner(container, {
   defaultWorkCalendar = "",
   autoFocusTime = true,
   existingEvents = [],
+  unplannableTitles = [],
   writableCalendars = [],
   hiddenTaskLists = [],
+  onExcludeTask = null,
   onPlan,
   onApply,
   onClose,
@@ -2881,17 +2925,20 @@ function mountOrganizePlanner(container, {
       const srcLabel = b.source === "reminder" ? "Rem" : "Trello";
       const partialNote = b.isPartial ? ` · part of ${fmtDur(b.estimatedMinutes)}` : "";
       return `
-        <label class="org-block-row">
-          <input type="checkbox" data-org-chk="${idx}" ${selectedIdx.has(idx) ? "checked" : ""}>
-          <span class="org-block-meta">
-            <span class="org-block-title">${esc(b.title)}</span>
-            <span class="org-block-sub tnum">${esc(b.label)}${esc(partialNote)}</span>
-            <span class="org-block-tags">
-              <span class="org-badge src">${srcLabel}</span>
-              <span class="org-badge ${badgeCls}">${esc(b.reason)}</span>
+        <div class="org-block-row" style="align-items:flex-start;gap:8px">
+          <label style="display:flex;align-items:flex-start;gap:8px;flex:1;min-width:0;cursor:pointer">
+            <input type="checkbox" data-org-chk="${idx}" ${selectedIdx.has(idx) ? "checked" : ""}>
+            <span class="org-block-meta">
+              <span class="org-block-title">${esc(b.title)}</span>
+              <span class="org-block-sub tnum">${esc(b.label)}${esc(partialNote)}</span>
+              <span class="org-block-tags">
+                <span class="org-badge src">${srcLabel}</span>
+                <span class="org-badge ${badgeCls}">${esc(b.reason)}</span>
+              </span>
             </span>
-          </span>
-        </label>`;
+          </label>
+          ${onExcludeTask ? `<button type="button" class="pane-action" data-org-exclude="${idx}" title="Never suggest in Organize my day" style="flex-shrink:0">Don’t plan</button>` : ""}
+        </div>`;
     }).join("");
     const unschHtml = unsch.length
       ? `<details class="agent-action-preview" style="margin-top:6px"><summary>Didn't fit (<span class="tnum">${unsch.length}</span>)</summary><ul class="agent-list">${unsch.slice(0, 20).map((u) => `<li>${esc(u.title)} (${esc(u.reason)})</li>`).join("")}</ul></details>`
@@ -2904,6 +2951,17 @@ function mountOrganizePlanner(container, {
         else selectedIdx.delete(i);
         renderFocusSection();
         updateApplyBtn();
+      });
+    });
+    mount.querySelectorAll("[data-org-exclude]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const i = Number(btn.getAttribute("data-org-exclude"));
+        const blk = blocks[i];
+        if (!blk?.title) return;
+        onExcludeTask?.(blk.title);
+        runPlan({ useCurrentDate: true });
       });
     });
     renderFocusSection();
@@ -3262,8 +3320,10 @@ export function openOrganizeDayDrawer({
   defaultWorkCalendar = "",
   autoFocusTime = true,
   existingEvents = [],
+  unplannableTitles = [],
   writableCalendars = [],
   hiddenTaskLists = [],
+  onExcludeTask = null,
   onPlan,
   onApply,
   onClose,
@@ -3275,8 +3335,10 @@ export function openOrganizeDayDrawer({
     defaultWorkCalendar,
     autoFocusTime,
     existingEvents,
+    unplannableTitles,
     writableCalendars,
     hiddenTaskLists,
+    onExcludeTask,
     onPlan,
     onApply,
     onClose,

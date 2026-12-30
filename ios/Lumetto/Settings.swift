@@ -100,6 +100,11 @@ struct SettingsSheet: View {
                             Form { HiddenEventRows() }.navigationTitle("Hidden events")
                         }
                     }
+                    if !store.unplannableTasks.isEmpty {
+                        NavigationLink("Excluded from auto-planning") {
+                            Form { UnplannableTaskRows() }.navigationTitle("Excluded from auto-planning")
+                        }
+                    }
                     Toggle("Hide working locations", isOn: $store.hideWorkLocations)
                     Toggle("Completed tasks", isOn: $store.showDone)
                 }

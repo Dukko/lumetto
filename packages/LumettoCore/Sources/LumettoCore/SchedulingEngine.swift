@@ -562,10 +562,12 @@ public enum SchedulingEngine: Sendable {
         linkedCardIdsOnDay: Set<String> = [],
         linkedReminderIdsOnDay: Set<String> = [],
         linkedReminderTitlesOnDay: Set<String> = [],
+        excludedTaskTitles: Set<String> = [],
         windowStart: Date? = nil,
         windowEnd: Date? = nil,
         now: Date = .now
     ) -> OrganizeDayResult {
+        let excludedNorm = Set(excludedTaskTitles.map(normalizeTaskTitle).filter { !$0.isEmpty })
         let cal = gregorianCalendar(timeZone: timeZone)
         let targetDay = cal.startOfDay(for: targetDate)
         let todayDay = cal.startOfDay(for: now)
@@ -645,10 +647,12 @@ public enum SchedulingEngine: Sendable {
             let taskId = t.id.trimmingCharacters(in: .whitespacesAndNewlines)
             let title = t.title.trimmingCharacters(in: .whitespacesAndNewlines)
             if taskId.isEmpty || title.isEmpty { continue }
+            let normTitle = normalizeTaskTitle(title)
+            if excludedNorm.contains(normTitle) { continue }
             if t.source == "trello" && linkedCardIdsOnDay.contains(taskId) { continue }
             if t.source == "reminder" && (
                 linkedReminderIdsOnDay.contains(taskId) ||
-                linkedReminderTitlesOnDay.contains(normalizeTaskTitle(title))
+                linkedReminderTitlesOnDay.contains(normTitle)
             ) { continue }
 
             let prio: Int

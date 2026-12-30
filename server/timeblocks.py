@@ -380,6 +380,7 @@ def plan_organize_day(
     linked_card_ids_on_day: set[str] | None = None,
     linked_reminder_ids_on_day: set[str] | None = None,
     linked_reminder_titles_on_day: set[str] | None = None,
+    excluded_task_titles: set[str] | None = None,
     window_start: datetime | None = None,
     window_end: datetime | None = None,
     now: datetime | None = None,
@@ -395,6 +396,7 @@ def plan_organize_day(
     linked_skip = linked_card_ids_on_day or set()
     linked_rem_ids = linked_reminder_ids_on_day or set()
     linked_rem_titles = linked_reminder_titles_on_day or set()
+    excluded_titles = {normalize_task_title(t) for t in (excluded_task_titles or set()) if normalize_task_title(t)}
 
     busy = _collect_busy_intervals(events, tz, buf)
     if window_start is not None and window_end is not None:
@@ -442,10 +444,13 @@ def plan_organize_day(
         title = str(t.get("title") or "").strip()
         if not task_id or not title:
             continue
+        norm_title = normalize_task_title(title)
+        if norm_title in excluded_titles:
+            continue
         if source == "trello" and task_id in linked_skip:
             continue
         if source == "reminder" and (
-            task_id in linked_rem_ids or normalize_task_title(title) in linked_rem_titles
+            task_id in linked_rem_ids or norm_title in linked_rem_titles
         ):
             continue
         due_dt = _parse_event_dt(t.get("due"), tz) if t.get("due") else None

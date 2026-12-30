@@ -69,6 +69,8 @@ public enum SettingsMerge {
         "defaultTrelloList",
         "autoFocusTime",
     ]
+    /// Prefix for synced per-task auto-planning exclusions stored in the `newItems` group (`unplannable:<normalizedTitle>`).
+    public static let unplannablePrefix = "unplannable:"
 
     /// Last writer wins: a change made here and not yet sent beats an older one from the server.
     public static func keepsLocal(dirty: Bool, mine: String?, theirs: String) -> Bool {

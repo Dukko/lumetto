@@ -58,6 +58,14 @@ struct ReminderSheet: View {
                             RecurrenceEditor(recurrence: $recurrence)
                         }
                     }
+                    Section {
+                        Toggle("Exclude from auto-planning", isOn: Binding(
+                            get: { store.isUnplannable(title: title.isEmpty ? (reminder.title ?? "") : title) },
+                            set: { store.setUnplannable(title: title.isEmpty ? (reminder.title ?? "") : title, $0) }
+                        ))
+                    } footer: {
+                        Text("Skipped in Organize my day — stays excluded across future repeats.")
+                    }
                     if reminder.completed != true {
                         Section { AutoScheduleButton(task: .reminder(reminder)) }
                     }
@@ -114,6 +122,14 @@ struct ReminderSheet: View {
                         if let due = TaskItem.reminder(reminder).dueLabel { LabeledContent("Due", value: due) }
                         if let rec = reminder.recurrence { LabeledContent("Repeat", value: rec.summary) }
                         if let notes = reminder.notes, !notes.isEmpty { Text(notes).textSelection(.enabled) }
+                    }
+                    Section {
+                        Toggle("Exclude from auto-planning", isOn: Binding(
+                            get: { store.isUnplannable(title: reminder.title ?? "") },
+                            set: { store.setUnplannable(title: reminder.title ?? "", $0) }
+                        ))
+                    } footer: {
+                        Text("Skipped in Organize my day — stays excluded across future repeats.")
                     }
                     if reminder.completed != true {
                         Section { AutoScheduleButton(task: .reminder(reminder)) }
@@ -220,6 +236,14 @@ struct CardSheet: View {
                     TextField("Description", text: $desc, axis: .vertical).lineLimit(3...12)
                 }
                 TimeblockSection(card: current)
+                Section {
+                    Toggle("Exclude from auto-planning", isOn: Binding(
+                        get: { store.isUnplannable(title: name.isEmpty ? (card.name ?? "") : name) },
+                        set: { store.setUnplannable(title: name.isEmpty ? (card.name ?? "") : name, $0) }
+                    ))
+                } footer: {
+                    Text("Skipped in Organize my day — stays excluded across future repeats.")
+                }
                 if current.dueComplete != true { Section { AutoScheduleButton(task: .card(current)) } }
                 NotesSection(itemKey: "card:\(card.id)", title: nil, date: nil)
                 Section {

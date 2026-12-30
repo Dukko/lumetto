@@ -501,6 +501,25 @@ struct HiddenEventRows: View {
     }
 }
 
+/// Tasks marked un-plannable (skipped in Organize my day across future repeats).
+struct UnplannableTaskRows: View {
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        let entries = store.unplannableTasks.sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending }
+        ForEach(entries, id: \.key) { key, label in
+            HStack {
+                Text(label).lineLimit(1).help(label)
+                Spacer(minLength: 4)
+                Button("Allow") { store.clearUnplannable(keys: [key]) }.buttonStyle(.borderless)
+            }
+        }
+        if entries.count > 1 {
+            Button("Allow all (\(entries.count))") { store.clearUnplannable(keys: entries.map(\.key)) }
+        }
+    }
+}
+
 // MARK: - Event editors
 
 let declineModes = [("declineAllConflictingInvitations", "Decline new & existing meetings"),

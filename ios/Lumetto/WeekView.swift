@@ -623,6 +623,11 @@ struct WeekView: View {
             Button(task.checked ? "Reopen" : "Mark complete", systemImage: task.checked ? "arrow.uturn.backward" : "checkmark") {
                 Task { await mobile.toggle(task) }
             }
+            let excluded = store.isUnplannable(title: task.title)
+            Button(excluded ? "Allow in Auto-Planning" : "Exclude from Auto-Planning",
+                   systemImage: excluded ? "calendar.badge.plus" : "calendar.badge.minus") {
+                store.setUnplannable(title: task.title, !excluded, withUndo: true)
+            }
         }
     }
 
@@ -866,6 +871,11 @@ struct WeekView: View {
                     Button(task.checked ? "Reopen" : "Mark complete", systemImage: task.checked ? "arrow.uturn.backward" : "checkmark") {
                         Task { await mobile.toggle(task) }
                     }
+                    let excluded = store.isUnplannable(title: task.title)
+                    Button(excluded ? "Allow in Auto-Planning" : "Exclude from Auto-Planning",
+                           systemImage: excluded ? "calendar.badge.plus" : "calendar.badge.minus") {
+                        store.setUnplannable(title: task.title, !excluded, withUndo: true)
+                    }
                 }
             } else {
                 let capacity = max(2, Int((height - 8) / 18))
@@ -893,6 +903,11 @@ struct WeekView: View {
                         .contextMenu {
                             Button(task.checked ? "Reopen" : "Mark complete", systemImage: task.checked ? "arrow.uturn.backward" : "checkmark") {
                                 Task { await mobile.toggle(task) }
+                            }
+                            let excluded = store.isUnplannable(title: task.title)
+                            Button(excluded ? "Allow in Auto-Planning" : "Exclude from Auto-Planning",
+                                   systemImage: excluded ? "calendar.badge.plus" : "calendar.badge.minus") {
+                                store.setUnplannable(title: task.title, !excluded, withUndo: true)
                             }
                         }
                     }

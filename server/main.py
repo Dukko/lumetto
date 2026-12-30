@@ -390,6 +390,7 @@ class OrganizeDayPayload(BaseModel):
     workEnd: int = Field(default=16, ge=1, le=24)
     buffer: int = Field(default=10, ge=0, le=60)
     excludeLists: list[str] = Field(default_factory=list)
+    excludeTitles: list[str] = Field(default_factory=list)
 
 
 class OrganizeBlockItem(BaseModel):
@@ -1196,6 +1197,23 @@ async def create_timeblocks_batch(payload: TimeblockBatchCreatePayload) -> dict[
     return {"created": created, "updatedCards": [], "links": links, "errors": errors}
 
 
+def _unplannable_task_titles() -> set[str]:
+    prefix = "unplannable:"
+    try:
+        items = preferences.get_preferences(groups=["newItems"]).get("items") or []
+    except Exception:
+        return set()
+    out: set[str] = set()
+    for item in items:
+        key = str(item.get("key") or "")
+        val = item.get("value")
+        if key.startswith(prefix) and isinstance(val, str) and val.strip():
+            norm = timeblocks.normalize_task_title(key[len(prefix):])
+            if norm:
+                out.add(norm)
+    return out
+
+
 @app.post("/api/v1/timeblocks/organize-day", tags=["timeblocks"])
 async def organize_day_endpoint(payload: OrganizeDayPayload) -> dict[str, Any]:
     from server.config import parse_iso
@@ -1332,6 +1350,12 @@ async def organize_day_endpoint(payload: OrganizeDayPayload) -> dict[str, Any]:
         target_calendar_id=payload.calendarId,
     )
 
+    excluded_titles = _unplannable_task_titles()
+    for raw_title in (payload.excludeTitles or []):
+        norm = timeblocks.normalize_task_title(raw_title)
+        if norm:
+            excluded_titles.add(norm)
+
     return timeblocks.plan_organize_day(
         busy_events,
         tasks,
@@ -1348,6 +1372,7 @@ async def organize_day_endpoint(payload: OrganizeDayPayload) -> dict[str, Any]:
         linked_card_ids_on_day=linked_cards_on_day,
         linked_reminder_ids_on_day=linked_rem_ids_on_day,
         linked_reminder_titles_on_day=linked_rem_titles_on_day,
+        excluded_task_titles=excluded_titles,
         window_start=win_s,
         window_end=win_e,
         now=now,

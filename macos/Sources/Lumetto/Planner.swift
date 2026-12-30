@@ -282,7 +282,8 @@ final class PlanModel: ObservableObject {
             } else {
                 var body: [String: Any] = ["account": account, "calendarId": target.id,
                                            "lookaheadDays": lookahead, "sources": sources,
-                                           "includeUndated": undated, "excludeLists": excluded(store)]
+                                           "includeUndated": undated, "excludeLists": excluded(store),
+                                           "excludeTitles": Array(store.excludedTaskTitleKeys)]
                 if isWindow {
                     // The part of the stretch already gone isn't offered. Up to the next quarter hour.
                     let soonest = Date(timeIntervalSinceReferenceDate: (Date.now.timeIntervalSinceReferenceDate / 900).rounded(.up) * 900)
@@ -438,6 +439,7 @@ final class PlanModel: ObservableObject {
                 linkedCardIdsOnDay: linkedCards,
                 linkedReminderIdsOnDay: linkedRemIds,
                 linkedReminderTitlesOnDay: linkedRemTitles,
+                excludedTaskTitles: store.excludedTaskTitleKeys,
                 windowStart: winS,
                 windowEnd: winE
             )
@@ -853,6 +855,15 @@ final class PlanModel: ObservableObject {
         return true
     }
 
+    func excludeFromPlanning(_ block: Proposal, store: Store) {
+        let norm = SchedulingEngine.normalizeTaskTitle(block.title)
+        store.setUnplannable(title: block.title, true, withUndo: true)
+        let removedIds = Set(proposals.filter { SchedulingEngine.normalizeTaskTitle($0.title) == norm }.map(\.id))
+        proposals.removeAll { removedIds.contains($0.id) }
+        picked.subtract(removedIds)
+        Task { await load(store) }
+    }
+
     func bookLabel(in store: Store) -> String {
         if case .card = task {
             return booking ? "Scheduling…" : "Schedule on timeline"
@@ -1059,28 +1070,45 @@ struct PlanSections: View {
         let on = model.picked.contains(block.id)
         let times = "\(block.start.formatted(date: .omitted, time: .shortened)) – \(block.end.formatted(date: .omitted, time: .shortened))"
         let when = model.task == nil ? times : block.start.formatted(.dateTime.weekday(.abbreviated).month().day()) + ", " + times
-        return Button {
-            if on { model.picked.remove(block.id) } else { model.picked.insert(block.id) }
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(on ? Color.brass : Color.secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.task == nil ? block.title : when).lineLimit(2)
-                    Text(model.task == nil ? when + " · " + block.detail : block.detail)
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    if let clash = block.clash {
-                        Label("Overlaps \(clash)", systemImage: "exclamationmark.triangle")
-                            .font(.caption).foregroundStyle(Color.brass)
+        return HStack(spacing: 8) {
+            Button {
+                if on { model.picked.remove(block.id) } else { model.picked.insert(block.id) }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(on ? Color.brass : Color.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.task == nil ? block.title : when).lineLimit(2)
+                        Text(model.task == nil ? when + " · " + block.detail : block.detail)
+                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        if let clash = block.clash {
+                            Label("Overlaps \(clash)", systemImage: "exclamationmark.triangle")
+                                .font(.caption).foregroundStyle(Color.brass)
+                        }
                     }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .disabled(model.booking)
+            .accessibilityAddTraits(on ? .isSelected : [])
+            if model.task == nil {
+                Button {
+                    model.excludeFromPlanning(block, store: store)
+                } label: {
+                    Image(systemName: "calendar.badge.minus")
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 28, minHeight: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .disabled(model.booking)
+                .help("Never suggest in Organize my day")
+                .accessibilityLabel("Exclude \(block.title) from auto-planning")
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(model.booking)
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

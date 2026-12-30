@@ -224,6 +224,45 @@ final class Store: ObservableObject {
             publishWidgetPrefs()
         }
     }
+    /// Recurring or routine tasks excluded from Organize my day, keyed by normalized title -> display title.
+    @Published var unplannableTasks = UserDefaults.standard.dictionary(forKey: "unplannableTasks") as? [String: String] ?? [:] {
+        didSet {
+            if !isDemoMode { UserDefaults.standard.set(unplannableTasks, forKey: "unplannableTasks") }
+        }
+    }
+
+    var excludedTaskTitleKeys: Set<String> { Set(unplannableTasks.keys) }
+
+    func isUnplannable(title: String) -> Bool {
+        let norm = SchedulingEngine.normalizeTaskTitle(title)
+        guard !norm.isEmpty else { return false }
+        return unplannableTasks[norm] != nil
+    }
+
+    func setUnplannable(title: String, _ excluded: Bool, withUndo: Bool = false) {
+        let display = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let norm = SchedulingEngine.normalizeTaskTitle(display)
+        guard !norm.isEmpty else { return }
+        let previous = unplannableTasks[norm]
+        if excluded {
+            unplannableTasks[norm] = display
+        } else {
+            unplannableTasks[norm] = nil
+        }
+        guard withUndo else { return }
+        let msg = excluded ? "Won’t auto-plan “\(display)”" : "Allowed “\(display)” in auto-planning"
+        show(msg) {
+            if let previous {
+                self.unplannableTasks[norm] = previous
+            } else {
+                self.unplannableTasks[norm] = nil
+            }
+        }
+    }
+
+    func clearUnplannable(keys: [String]) {
+        for key in keys { unplannableTasks[key] = nil }
+    }
     /// Draws hidden events too, dimmed.
     @Published var showHidden = false { didSet { visibleEvents = nil } }
     /// Hides Google/EventKit "Home" / "Office" working-location entries across calendar views.

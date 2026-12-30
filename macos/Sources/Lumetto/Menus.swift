@@ -57,6 +57,13 @@ struct TaskMenu: View {
             Button("Auto-Schedule…", systemImage: "calendar.badge.clock") { store.editor = .plan(.task(task)) }
             Button("Find a Time…", systemImage: "clock") { store.editor = .findTime(task) }
         }
+        let excluded = store.isUnplannable(title: task.title)
+        Button(
+            excluded ? "Allow in Auto-Planning" : "Exclude from Auto-Planning",
+            systemImage: excluded ? "calendar.badge.plus" : "calendar.badge.minus"
+        ) {
+            store.setUnplannable(title: task.title, !excluded, withUndo: true)
+        }
         IconMenu(title: task.title)
         if case .reminder(let r) = task, store.usingEventKit, r.recurrence != nil {
             Button("Stop Repeating", systemImage: "repeat") {

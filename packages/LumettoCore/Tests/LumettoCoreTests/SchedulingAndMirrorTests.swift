@@ -140,6 +140,26 @@ final class SchedulingAndMirrorTests: XCTestCase {
         XCTAssertEqual(res.pulledForwardCount, 1)
     }
 
+    func testOrganizeDaySkipsExcludedUnplannableTitlesCaseInsensitively() {
+        let now = date(2026, 3, 9, 8, 0)
+        let tasks = [
+            OrganizeDayTask(id: "r1", source: "reminder", title: "  daily   reset (10 min) ", listLabel: "Personal", due: now),
+            OrganizeDayTask(id: "c1", source: "trello", title: "DAILY RESET (10 MIN)", listLabel: "Routines", due: now),
+            OrganizeDayTask(id: "c2", source: "trello", title: "Write project memo (30m)", listLabel: "Work", due: now),
+        ]
+        let res = SchedulingEngine.organizeDay(
+            events: [],
+            tasks: tasks,
+            targetDate: now,
+            timeZone: utc,
+            workStartHour: 9,
+            workEndHour: 12,
+            excludedTaskTitles: ["Daily Reset (10 min)"],
+            now: now
+        )
+        XCTAssertEqual(res.blocks.map(\.taskId), ["c2"])
+    }
+
     // MARK: - Busy Mirroring loop prevention & reconciliation
 
     func testMirrorReconciliationPreventsLoopsAndClipsToWorkHours() {

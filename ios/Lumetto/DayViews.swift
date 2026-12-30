@@ -419,6 +419,11 @@ struct DayGrid: View {
         .frame(height: 44)
         .contentShape(Rectangle())
         .contextMenu {
+            let excluded = store.isUnplannable(title: task.title)
+            Button(excluded ? "Allow in Auto-Planning" : "Exclude from Auto-Planning",
+                   systemImage: excluded ? "calendar.badge.plus" : "calendar.badge.minus") {
+                store.setUnplannable(title: task.title, !excluded, withUndo: true)
+            }
             if store.canReschedule(task) {
                 Button("Due today", systemImage: "sun.max") { move(task, 0) }
                 Button("Due tomorrow", systemImage: "sunrise") { move(task, 1) }
@@ -505,6 +510,11 @@ struct DayGrid: View {
                         Button(task.checked ? "Reopen" : "Mark complete", systemImage: task.checked ? "arrow.uturn.backward" : "checkmark") {
                             Task { await mobile.toggle(task) }
                         }
+                        let excluded = store.isUnplannable(title: task.title)
+                        Button(excluded ? "Allow in Auto-Planning" : "Exclude from Auto-Planning",
+                               systemImage: excluded ? "calendar.badge.plus" : "calendar.badge.minus") {
+                            store.setUnplannable(title: task.title, !excluded, withUndo: true)
+                        }
                         if store.canReschedule(task) {
                             Button("Due today", systemImage: "sun.max") { move(task, 0) }
                             Button("Due tomorrow", systemImage: "sunrise") { move(task, 1) }
@@ -528,6 +538,11 @@ struct DayGrid: View {
                             .contextMenu {
                                 Button(task.checked ? "Reopen" : "Mark complete", systemImage: task.checked ? "arrow.uturn.backward" : "checkmark") {
                                     Task { await mobile.toggle(task) }
+                                }
+                                let excluded = store.isUnplannable(title: task.title)
+                                Button(excluded ? "Allow in Auto-Planning" : "Exclude from Auto-Planning",
+                                       systemImage: excluded ? "calendar.badge.plus" : "calendar.badge.minus") {
+                                    store.setUnplannable(title: task.title, !excluded, withUndo: true)
                                 }
                                 if store.canReschedule(task) {
                                     Button("Due today", systemImage: "sun.max") { move(task, 0) }

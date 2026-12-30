@@ -182,6 +182,7 @@ final class SettingsSync: ObservableObject {
             let reset = parts[0] == SyncGroup.calendarColors.rawValue && entry.value == .string("")
                 || parts[0] == SyncGroup.icons.rawValue && entry.value == .string(Self.automatic)
                 || parts[0] == SyncGroup.hiddenEvents.rawValue && entry.value == .string("")
+                || (parts[0] == SyncGroup.newItems.rawValue && parts[1].hasPrefix(SettingsMerge.unplannablePrefix) && entry.value == .string(""))
             if reset {
                 CloudKitSyncManager.shared.enqueuePreferenceDelete(group: parts[0], key: parts[1])
             } else {
@@ -280,6 +281,7 @@ final class SettingsSync: ObservableObject {
             let reset = parts[0] == SyncGroup.calendarColors.rawValue && value == .string("")
                 || parts[0] == SyncGroup.icons.rawValue && value == .string(Self.automatic)
                 || parts[0] == SyncGroup.hiddenEvents.rawValue && value == .string("")
+                || (parts[0] == SyncGroup.newItems.rawValue && parts[1].hasPrefix(SettingsMerge.unplannablePrefix) && value == .string(""))
             return ["group": parts[0], "key": parts[1], "value": reset ? NSNull() : value.json, "updatedAt": at]
         }
         let raw = try await API.send("PATCH", "/preferences", body: ["device": API.device, "items": items])
@@ -336,7 +338,8 @@ final class SettingsSync: ObservableObject {
             }
         case .appearance: return ["theme"]
         case .layout: return ["firstHour", "lastHour", "openHour", "hourHeight", "dayCount", "showDone"]
-        case .newItems: return SettingsMerge.newItemKeys
+        case .newItems:
+            return SettingsMerge.newItemKeys + store.unplannableTasks.keys.map { SettingsMerge.unplannablePrefix + $0 }
         case .icons: return Array(Glyphs.shared.choices.keys)
         case .hiddenEvents: return Array(store.hiddenEvents.keys)
         case .vault: return []
@@ -386,6 +389,10 @@ final class SettingsSync: ObservableObject {
             let stored = defaults.object(forKey: key == "dayCount" ? daysKey : key) as? Int
             return stored.map { .number(Double($0)) }
         case .newItems:
+            if key.hasPrefix(SettingsMerge.unplannablePrefix) {
+                let norm = String(key.dropFirst(SettingsMerge.unplannablePrefix.count))
+                return .string(store.unplannableTasks[norm] ?? "")
+            }
             guard SettingsMerge.newItemKeys.contains(key) else { return nil }
             if key == "defaultMinutes" { return (defaults.object(forKey: key) as? Int).map { .number(Double($0)) } }
             if key == "autoFocusTime" { return (defaults.object(forKey: key) as? Bool).map(PrefValue.bool) }
@@ -456,6 +463,16 @@ final class SettingsSync: ObservableObject {
             if key == "contextMode" {
                 if let mode = value?.text, ["all", "work", "focus", "home"].contains(mode) {
                     defaults.set(mode, forKey: "contextMode")
+                }
+                return true
+            }
+            if key.hasPrefix(SettingsMerge.unplannablePrefix) {
+                let norm = String(key.dropFirst(SettingsMerge.unplannablePrefix.count))
+                guard !norm.isEmpty else { return true }
+                if let label = value?.text, !label.isEmpty {
+                    if store.unplannableTasks[norm] != label { store.unplannableTasks[norm] = label }
+                } else {
+                    if store.unplannableTasks[norm] != nil { store.unplannableTasks[norm] = nil }
                 }
                 return true
             }

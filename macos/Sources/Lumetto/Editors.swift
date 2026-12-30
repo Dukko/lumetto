@@ -456,6 +456,10 @@ private struct ReminderDetail: View {
                     RecurrenceEditor(recurrence: $recurrence.value)
                 }
                 Toggle("Completed", isOn: $completed.value)
+                Toggle("Exclude from auto-planning", isOn: Binding(
+                    get: { store.isUnplannable(title: title.value.isEmpty ? (reminder.title ?? "") : title.value) },
+                    set: { store.setUnplannable(title: title.value.isEmpty ? (reminder.title ?? "") : title.value, $0) }
+                ))
                 if reminder.completed != true { AutoScheduleButton(task: .reminder(reminder)) }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Notes").font(.caption).foregroundStyle(.secondary)
@@ -517,6 +521,10 @@ private struct ReminderDetail: View {
                     LabeledContent("Repeat", value: rec.summary)
                 }
                 if let notes = reminder.notes, !notes.isEmpty { Text(notes).textSelection(.enabled) }
+                Toggle("Exclude from auto-planning", isOn: Binding(
+                    get: { store.isUnplannable(title: reminder.title ?? "") },
+                    set: { store.setUnplannable(title: reminder.title ?? "", $0) }
+                ))
                 if reminder.completed != true { AutoScheduleButton(task: .reminder(reminder)) }
             } actions: {
                 Button(reminder.completed == true ? "Reopen" : "Mark Complete") {
@@ -598,6 +606,10 @@ private struct CardEditor: View {
                 TextEditor(text: $desc.value).frame(minHeight: 90, maxHeight: 180).accessibilityLabel("Description")
             }
             TimeblockSection(card: current)
+            Toggle("Exclude from auto-planning", isOn: Binding(
+                get: { store.isUnplannable(title: name.value.isEmpty ? (card.name ?? "") : name.value) },
+                set: { store.setUnplannable(title: name.value.isEmpty ? (card.name ?? "") : name.value, $0) }
+            ))
             if current.dueComplete != true { Section { AutoScheduleButton(task: .card(current)) } }
             ObsidianSection(target: PinTarget(itemKey: "card:\(card.id)", label: card.name ?? "Card"),
                             title: card.name ?? "", date: card.due ?? "", account: "work", isEvent: false)

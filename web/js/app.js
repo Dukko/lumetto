@@ -111,6 +111,11 @@ const savedDefaultWorkCalendar = localStorage.getItem("lumetto.defaultWorkCalend
 const savedDefaultPersonalCalendar = localStorage.getItem("lumetto.defaultPersonalCalendar") || "";
 const savedDefaultTrelloList = localStorage.getItem("lumetto.defaultTrelloList") || "";
 const savedAutoFocusTime = localStorage.getItem("lumetto.autoFocusTime") !== "0";
+const savedUnplannableTasks = loadJsonLS("lumetto.unplannableTasks", {});
+
+function normalizeTaskTitle(raw) {
+  return String(raw || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
 const savedVaultUsageSync = localStorage.getItem("lumetto.vaultUsageSync") !== "0";
 const savedContextMode = ["all", "work", "focus", "home"].includes(localStorage.getItem("lumetto.contextMode"))
   ? localStorage.getItem("lumetto.contextMode")
@@ -134,6 +139,7 @@ const state = {
   defaultPersonalCalendar: savedDefaultPersonalCalendar,
   defaultTrelloList: savedDefaultTrelloList,
   autoFocusTime: savedAutoFocusTime,
+  unplannableTasks: savedUnplannableTasks && typeof savedUnplannableTasks === "object" ? { ...savedUnplannableTasks } : {},
   vaultUsageSync: savedVaultUsageSync,
   contextMode: savedContextMode,
   anchorDate: startOfToday(),
@@ -495,6 +501,7 @@ function saveLayoutAndDefaultsLS() {
     localStorage.setItem("lumetto.defaultPersonalCalendar", state.defaultPersonalCalendar || "");
     localStorage.setItem("lumetto.defaultTrelloList", state.defaultTrelloList || "");
     localStorage.setItem("lumetto.autoFocusTime", state.autoFocusTime ? "1" : "0");
+    localStorage.setItem("lumetto.unplannableTasks", JSON.stringify(state.unplannableTasks || {}));
     localStorage.setItem("lumetto.vaultUsageSync", state.vaultUsageSync ? "1" : "0");
   } catch { /* ignore storage errors */ }
 }
@@ -561,6 +568,16 @@ function applySyncedKnownPrefs(changedGroups = PREF_GROUPS) {
     }
     if (typeof ni.autoFocusTime === "boolean") {
       state.autoFocusTime = ni.autoFocusTime;
+    }
+    const nextUnplannable = {};
+    for (const [k, v] of Object.entries(ni)) {
+      if (k.startsWith("unplannable:") && typeof v === "string" && v.trim()) {
+        const norm = normalizeTaskTitle(k.slice("unplannable:".length));
+        if (norm) nextUnplannable[norm] = v.trim();
+      }
+    }
+    if (Object.keys(nextUnplannable).length || Object.keys(ni).some((k) => k.startsWith("unplannable:"))) {
+      state.unplannableTasks = nextUnplannable;
     }
     if (["all", "work", "focus", "home"].includes(ni.contextMode)) {
       state.contextMode = ni.contextMode;
@@ -1889,6 +1906,28 @@ function openEventEditor(ev = null, opts = {}) {
   });
 }
 
+function isTaskUnplannable(title) {
+  const norm = normalizeTaskTitle(title);
+  return Boolean(norm && state.unplannableTasks[norm]);
+}
+
+function setTaskUnplannable(title, excluded, { showToast = true } = {}) {
+  const display = String(title || "").trim();
+  const norm = normalizeTaskTitle(display);
+  if (!norm) return;
+  if (excluded) {
+    state.unplannableTasks[norm] = display;
+    setLocalPref("newItems", `unplannable:${norm}`, display);
+  } else {
+    delete state.unplannableTasks[norm];
+    setLocalPref("newItems", `unplannable:${norm}`, null);
+  }
+  saveLayoutAndDefaultsLS();
+  if (showToast) {
+    toast(excluded ? `Won't auto-plan "${display}"` : `Allowed "${display}" in auto-planning`);
+  }
+}
+
 function openReminderEditor(rem, { focusScheduler = false } = {}) {
   showDrawer();
   openReminderDrawer({
@@ -1898,6 +1937,8 @@ function openReminderEditor(rem, { focusScheduler = false } = {}) {
     lists: state.data.reminders?.lists || [],
     writableCalendars: getWritableGoogleCalendars(),
     focusScheduler,
+    isUnplannable: isTaskUnplannable(rem.title),
+    onToggleUnplannable: (excluded) => setTaskUnplannable(rem.title, excluded),
     onSave: async (payload, orig) => {
       try {
         await api.patchReminder(orig.id, payload);
@@ -2011,9 +2052,14 @@ function handleOpenOrganizeDay() {
     defaultWorkCalendar: state.defaultWorkCalendar,
     autoFocusTime: state.autoFocusTime,
     existingEvents: state.data?.calendar?.events || [],
+    unplannableTitles: Object.keys(state.unplannableTasks),
     writableCalendars: getWritableGoogleCalendars(),
     hiddenTaskLists,
-    onPlan: (payload) => api.organizeDay(payload),
+    onExcludeTask: (title) => setTaskUnplannable(title, true),
+    onPlan: (payload) => api.organizeDay({
+      ...payload,
+      excludeTitles: Object.keys(state.unplannableTasks),
+    }),
     onApply: async (payload) => {
       const res = await applyOrganizedBlocks({
         account: payload.account,
@@ -2053,6 +2099,8 @@ function openCardEditor(card = null, { focusScheduler = false } = {}) {
     boards,
     writableCalendars: getWritableGoogleCalendars(),
     focusScheduler,
+    isUnplannable: isTaskUnplannable(card?.name),
+    onToggleUnplannable: (excluded) => setTaskUnplannable(card?.name, excluded),
     onOpenObsidianNote: (path, pinTarget) => handleOpenObsidianNote(path, pinTarget, () => openCardEditor(card)),
     onFindObsidianPin: (pinTarget, query) => handleOpenVault({ initialQuery: query, pinTarget, onBack: () => openCardEditor(card) }),
     onObsidianError: (msg) => toast(msg, { type: "error" }),
@@ -2501,6 +2549,11 @@ async function handleOpenConnections(newlyCreatedToken = null) {
     vaultUsageSync: state.vaultUsageSync,
     reminderLists: state.data?.reminders?.lists || [],
     trelloBoards: state.data?.trello?.boards || [],
+    unplannableTasks: state.unplannableTasks,
+    onAllowTask: (normKey) => {
+      const display = state.unplannableTasks[normKey] || normKey;
+      setTaskUnplannable(display, false);
+    },
     displaySettings: {
       themePref: state.themePref,
       firstHour: state.firstHour,

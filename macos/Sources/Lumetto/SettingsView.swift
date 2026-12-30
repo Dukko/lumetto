@@ -427,6 +427,11 @@ private struct NewItemSettings: View {
                 Text("When Organize schedules several time-consuming tasks on a work day, Lumetto adds a protected Focus Time block to your default Work calendar.")
                     .foregroundStyle(.secondary)
             }
+            if !store.unplannableTasks.isEmpty {
+                Section("Excluded from auto-planning") {
+                    UnplannableTaskRows()
+                }
+            }
         }
         .formStyle(.grouped)
         .frame(height: 440)
