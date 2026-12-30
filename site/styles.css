@@ -1861,6 +1861,21 @@ th {
   color: var(--text-secondary);
 }
 
+.footer-badges {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.footer-badges a {
+  display: inline-flex;
+  line-height: 0;
+}
+
 /* Responsive */
 @media (max-width: 960px) {
   .hero-top,
