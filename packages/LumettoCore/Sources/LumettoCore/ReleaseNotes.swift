@@ -68,9 +68,24 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 25
+    public static let currentBuild: Int = 26
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.0-b26",
+            displayVersion: "1.0 (26)",
+            build: 26,
+            tag: "v1.0-b26",
+            date: "2026-12-30",
+            headline: nil,
+            subtitle: nil,
+            highlights: [],
+            added: [],
+            fixed: [],
+            changed: [
+                "Implement unified full-range search across server, iOS, macOS, and web",
+            ]
+        ),
         ReleaseEntry(
             id: "v1.0-b25",
             displayVersion: "1.0 (25)",
