@@ -7,5 +7,5 @@
 ## Versioning & Release
 
 - Single source of truth: `VERSION` (`MAJOR.MINOR.PATCH+BUILD`), managed via `scripts/bump_version.py`.
-- Pre-App-Store launch: stay on `1.0` (`1.0.0`) and run `python3 scripts/bump_version.py --build --changelog` before shipping each release (post-launch, use `--patch`, `--minor`, or `--major` as appropriate).
-- Always verify `python3 scripts/bump_version.py --check`, commit and push to `main`, create and push the corresponding annotated git tag (`v1.0-b<build>` pre-launch, `vX.Y.Z` post-launch), and archive/upload iOS (`Lumetto`) and macOS (`LumettoMac`) with `manageAppVersionAndBuildNumber = false` so TestFlight build numbers match git 1-to-1.
+- Post-App-Store launch: use Semantic Versioning via `python3 scripts/bump_version.py --patch --changelog` (bugfixes), `--minor --changelog` (new features), or `--major --changelog` before shipping each release (use `--build` only for follow-up TestFlight builds on the same unreleased version).
+- Always verify `python3 scripts/bump_version.py --check`, commit and push to `main`, create and push the corresponding annotated git tag (`vX.Y.Z`, or `vX.Y-b<build>` for follow-up TestFlight builds), and archive/upload iOS (`Lumetto`) and macOS (`LumettoMac`) with `manageAppVersionAndBuildNumber = false` so TestFlight build numbers match git 1-to-1.

@@ -68,9 +68,52 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 26
+    public static let currentBuild: Int = 27
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.1.0",
+            displayVersion: "1.1 (27)",
+            build: 27,
+            tag: "v1.1.0",
+            date: "2026-12-31",
+            headline: "What’s New in Lumetto 1.1",
+            subtitle: "Unified search, smarter day planning, and faster meeting joins.",
+            highlights: [
+                ReleaseHighlight(
+                    id: "27-0",
+                    icon: "magnifyingglass",
+                    title: "Unified Full-Range Search",
+                    summary: "Search across calendar events, reminders, Trello cards, and vault notes from one place on iOS, macOS, and Web.",
+                    action: nil,
+                    actionLabel: nil
+                ),
+                ReleaseHighlight(
+                    id: "27-1",
+                    icon: "sparkles",
+                    title: "Focus Time & Smarter Planning",
+                    summary: "Organize My Day auto-blocks Focus Time on busy workdays, respects working hours, and lets you exclude routine tasks from auto-planning.",
+                    action: nil,
+                    actionLabel: nil
+                ),
+                ReleaseHighlight(
+                    id: "27-2",
+                    icon: "video.fill",
+                    title: "One-Click Join & Streamlined Prep",
+                    summary: "Jump straight into Zoom, Meet, or Teams calls, delete single or full recurring series, and generate concise agenda-first meeting prep notes.",
+                    action: nil,
+                    actionLabel: nil
+                ),
+            ],
+            added: [
+                "Unified full-range search across events, tasks, and vault notes",
+                "Auto-block Focus Time on workdays, onboarding calendar defaults, and un-plannable task exclusions",
+                "One-click Join controls, streamlined agenda-first meeting prep, and single-vs-series recurring event deletion",
+                "Lamp Focus 3-hour spotlight, Trello cards on timeline, drag landing shadows, and in-app Changelog / What's New",
+            ],
+            fixed: [],
+            changed: []
+        ),
         ReleaseEntry(
             id: "v1.0-b26",
             displayVersion: "1.0 (26)",

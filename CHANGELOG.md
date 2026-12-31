@@ -4,6 +4,14 @@ All notable changes to Lumetto are documented in this file.
 
 Pre-launch TestFlight builds stay on marketing version `1.0` (`1.0.0`) with an explicit, incrementing build number tracked in `VERSION` (tagged `v1.0-b<build>`). Post-launch releases follow Semantic Versioning (`1.0.x`, `1.1.0`, … tagged `vX.Y.Z`).
 
+## [1.1 (27)] - 2026-12-31 (`v1.1.0`)
+
+### Added
+- feat(search): unified full-range search across events, tasks, and vault notes
+- feat(planner): auto-block Focus Time on workdays, onboarding calendar defaults, and un-plannable task exclusions
+- feat(meetings): one-click Join controls, streamlined agenda-first meeting prep, and single-vs-series recurring event deletion
+- feat(ux): Lamp Focus 3-hour spotlight, Trello cards on timeline, drag landing shadows, and in-app Changelog / What's New
+
 ## [1.0 (26)] - 2026-12-30 (`v1.0-b26`)
 
 ### Changed

@@ -1,4 +1,28 @@
 {
+  "27": {
+    "headline": "What’s New in Lumetto 1.1",
+    "subtitle": "Unified search, smarter day planning, and faster meeting joins.",
+    "highlights": [
+      {
+        "icon": "magnifyingglass",
+        "webIcon": "spark",
+        "title": "Unified Full-Range Search",
+        "summary": "Search across calendar events, reminders, Trello cards, and vault notes from one place on iOS, macOS, and Web."
+      },
+      {
+        "icon": "sparkles",
+        "webIcon": "lamp",
+        "title": "Focus Time & Smarter Planning",
+        "summary": "Organize My Day auto-blocks Focus Time on busy workdays, respects working hours, and lets you exclude routine tasks from auto-planning."
+      },
+      {
+        "icon": "video.fill",
+        "webIcon": "spark",
+        "title": "One-Click Join & Streamlined Prep",
+        "summary": "Jump straight into Zoom, Meet, or Teams calls, delete single or full recurring series, and generate concise agenda-first meeting prep notes."
+      }
+    ]
+  },
   "15": {
     "headline": "Meet Lamp Focus & What's New",
     "subtitle": "Warm, calm micro-experiences built for your evening study desk.",

@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from server import config
 import server.main as main_mod
 from server.main import app
+from server.version import APP_VERSION
 
 
 def test_self_hosted_unlocks_all_features_without_license(tmp_path: Path, monkeypatch):
@@ -31,7 +32,7 @@ def test_self_hosted_unlocks_all_features_without_license(tmp_path: Path, monkey
     # 1. Core endpoints work out of the box
     r_health = client.get("/api/v1/health")
     assert r_health.status_code == 200
-    assert r_health.json()["version"] == "1.0.0"
+    assert r_health.json()["version"] == APP_VERSION
 
     r_ent = client.get("/api/v1/entitlements")
     assert r_ent.status_code == 200

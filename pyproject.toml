@@ -1,6 +1,6 @@
 [project]
 name = "lumetto"
-version = "1.0.0"
+version = "1.1.0"
 description = "Calm local-first calendar, tasks, and optional Markdown/AI planning workspace (100% free self-hosted edition & Apple StoreKit Lumetto Pro)."
 requires-python = ">=3.11"
 dependencies = [
