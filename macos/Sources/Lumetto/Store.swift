@@ -263,6 +263,143 @@ final class Store: ObservableObject {
     func clearUnplannable(keys: [String]) {
         for key in keys { unplannableTasks[key] = nil }
     }
+
+    // MARK: Unified Search
+
+    struct UnifiedSearchResults {
+        var events: [Event] = []
+        var reminders: [Reminder] = []
+        var cards: [Card] = []
+        var notes: [VaultNote] = []
+
+        var isEmpty: Bool {
+            events.isEmpty && reminders.isEmpty && cards.isEmpty && notes.isEmpty
+        }
+    }
+
+    private struct UnifiedServerSearchReply: Decodable {
+        var events: [Event]?
+        var reminders: [Reminder]?
+        var cards: [Card]?
+        var notes: [VaultNote]?
+    }
+
+    func quickLocalSearch(query: String, scope: SearchScope = .all, limit: Int = 30) -> UnifiedSearchResults {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return UnifiedSearchResults() }
+        var out = UnifiedSearchResults()
+        if scope == .all || scope == .events {
+            let matched = events.filter { LumettoSearch.matches(query: trimmed, fields: LumettoSearch.eventFields($0)) }
+            out.events = Array(LumettoSearch.sortEvents(LumettoSearch.deduplicateEvents(matched)).prefix(limit))
+        }
+        if scope == .all || scope == .tasks {
+            out.reminders = Array(
+                allReminders
+                    .filter { LumettoSearch.matches(query: trimmed, fields: LumettoSearch.reminderFields($0)) }
+                    .prefix(limit)
+            )
+            out.cards = Array(
+                allCards
+                    .filter { LumettoSearch.matches(query: trimmed, fields: LumettoSearch.cardFields($0)) }
+                    .prefix(limit)
+            )
+        }
+        return out
+    }
+
+    func unifiedSearch(query: String, scope: SearchScope = .all, limit: Int = 30) async -> UnifiedSearchResults {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return UnifiedSearchResults() }
+        let now = Date.now
+        let cal = Calendar.current
+        let from = cal.date(byAdding: .day, value: -180, to: now) ?? now.addingTimeInterval(-180 * 86400)
+        let to = cal.date(byAdding: .day, value: 365, to: now) ?? now.addingTimeInterval(365 * 86400)
+
+        var out = UnifiedSearchResults()
+        let wantsEvents = scope == .all || scope == .events
+        let wantsTasks = scope == .all || scope == .tasks
+        let wantsNotes = scope == .all || scope == .notes
+
+        if isDemoMode {
+            if wantsEvents {
+                let rangeEvents = (try? await demoDataSource.fetchEvents(start: from, end: to).events) ?? []
+                let matched = (rangeEvents + events).filter { LumettoSearch.matches(query: trimmed, fields: LumettoSearch.eventFields($0)) }
+                out.events = Array(LumettoSearch.sortEvents(LumettoSearch.deduplicateEvents(matched), relativeTo: now).prefix(limit))
+            }
+            if wantsTasks {
+                out.reminders = Array(
+                    allReminders.filter { LumettoSearch.matches(query: trimmed, fields: LumettoSearch.reminderFields($0)) }.prefix(limit)
+                )
+                out.cards = Array(
+                    allCards.filter { LumettoSearch.matches(query: trimmed, fields: LumettoSearch.cardFields($0)) }.prefix(limit)
+                )
+            }
+            if wantsNotes {
+                out.notes = (try? await searchVault(query: trimmed, scope: "all", limit: limit)) ?? []
+            }
+            return out
+        }
+
+        if isLocalMode {
+            if wantsEvents {
+                let rangeEvents = await fetchLocalEvents(from: from, to: to).events
+                let matched = (rangeEvents + events).filter { LumettoSearch.matches(query: trimmed, fields: LumettoSearch.eventFields($0)) }
+                out.events = Array(LumettoSearch.sortEvents(LumettoSearch.deduplicateEvents(matched), relativeTo: now).prefix(limit))
+            }
+            if wantsTasks {
+                out.reminders = Array(
+                    allReminders.filter { LumettoSearch.matches(query: trimmed, fields: LumettoSearch.reminderFields($0)) }.prefix(limit)
+                )
+                out.cards = Array(
+                    allCards.filter { LumettoSearch.matches(query: trimmed, fields: LumettoSearch.cardFields($0)) }.prefix(limit)
+                )
+            }
+            if wantsNotes && isVaultConfigured {
+                out.notes = (try? await searchVault(query: trimmed, scope: "all", limit: limit)) ?? []
+            }
+            return out
+        }
+
+        // Self-Hosted: query server across full history + merge local iCloud/EventKit/subscribed items.
+        var serverReply: UnifiedServerSearchReply?
+        if let raw = try? await API.send("GET", "/search", query: [
+            "q": trimmed,
+            "scope": scope.apiValue,
+            "limit": String(limit),
+        ]) {
+            serverReply = try? JSONDecoder().decode(UnifiedServerSearchReply.self, from: raw)
+        }
+
+        if wantsEvents {
+            var pool: [Event] = serverReply?.events ?? []
+            pool += events.filter { LumettoSearch.matches(query: trimmed, fields: LumettoSearch.eventFields($0)) }
+            pool += subscribedEvents.filter { LumettoSearch.matches(query: trimmed, fields: LumettoSearch.eventFields($0)) }
+            if useICloud {
+                let localICloud = await iCloud.fetch(from: from, to: to).events
+                pool += localICloud.filter { LumettoSearch.matches(query: trimmed, fields: LumettoSearch.eventFields($0)) }
+            }
+            out.events = Array(LumettoSearch.sortEvents(LumettoSearch.deduplicateEvents(pool), relativeTo: now).prefix(limit))
+        }
+        if wantsTasks {
+            var remByID: [String: Reminder] = [:]
+            for r in (serverReply?.reminders ?? []) { remByID[r.id] = r }
+            for r in allReminders where LumettoSearch.matches(query: trimmed, fields: LumettoSearch.reminderFields(r)) {
+                remByID[r.id] = r
+            }
+            out.reminders = Array(remByID.values.sorted { ($0.title ?? "") < ($1.title ?? "") }.prefix(limit))
+
+            var cardByID: [String: Card] = [:]
+            for c in (serverReply?.cards ?? []) { cardByID[c.id] = c }
+            for c in allCards where LumettoSearch.matches(query: trimmed, fields: LumettoSearch.cardFields(c)) {
+                cardByID[c.id] = c
+            }
+            out.cards = Array(cardByID.values.sorted { ($0.name ?? "") < ($1.name ?? "") }.prefix(limit))
+        }
+        if wantsNotes {
+            out.notes = Array((serverReply?.notes ?? []).prefix(limit))
+        }
+        return out
+    }
     /// Draws hidden events too, dimmed.
     @Published var showHidden = false { didSet { visibleEvents = nil } }
     /// Hides Google/EventKit "Home" / "Office" working-location entries across calendar views.

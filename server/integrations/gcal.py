@@ -774,19 +774,24 @@ async def _fetch_calendar_events(
     *,
     calendar_name: str | None = None,
     read_only: bool = False,
+    query: str | None = None,
+    max_pages: int = 10,
 ) -> list[dict[str, Any]]:
     raw_items: list[dict[str, Any]] = []
     page_token: str | None = None
     client = get_http_client()
     encoded_cal = quote(calendar_id, safe="")
-    for _ in range(10):
+    clean_query = (query or "").strip()
+    for _ in range(max(1, int(max_pages))):
         params: dict[str, Any] = {
             "timeMin": start_dt.isoformat(),
             "timeMax": end_dt.isoformat(),
             "singleEvents": "true",
             "orderBy": "startTime",
-            "maxResults": 250,
+            "maxResults": 50 if clean_query else 250,
         }
+        if clean_query:
+            params["q"] = clean_query
         if page_token:
             params["pageToken"] = page_token
         try:
@@ -928,6 +933,97 @@ async def list_events(
         "errors": errors,
         "fetchedAt": datetime.now(timezone.utc).isoformat(),
     }
+
+
+async def search_events(
+    *,
+    query: str,
+    accounts: list[str],
+    client_id: str,
+    client_secret: str,
+    calendars_by_account: dict[str, list[dict[str, Any]]] | None = None,
+    days_back: int = 180,
+    days_ahead: int = 365,
+    limit: int = 40,
+) -> list[dict[str, Any]]:
+    clean_q = (query or "").strip()
+    if not clean_q or not client_id or not client_secret:
+        return []
+    tokens = load_google_tokens()
+    now_utc = datetime.now(timezone.utc)
+    start_dt = now_utc - timedelta(days=max(1, int(days_back)))
+    end_dt = now_utc + timedelta(days=max(1, int(days_ahead)))
+    valid_accounts = [acct for acct in accounts if acct in ACCOUNT_META and acct in tokens]
+    if not valid_accounts:
+        return []
+
+    async def _search_account(acct: str) -> list[dict[str, Any]]:
+        try:
+            access = await _get_access_token(acct, client_id, client_secret)
+            cals = list((calendars_by_account or {}).get(acct) or [])
+            if not cals:
+                cals = await _fetch_account_calendars(acct, access)
+            if not cals:
+                cals = [
+                    {
+                        "id": "primary",
+                        "account": acct,
+                        "name": ACCOUNT_META[acct]["label"],
+                        "readOnly": False,
+                        "primary": True,
+                    }
+                ]
+            cal_results = await asyncio.gather(
+                *(
+                    _fetch_calendar_events(
+                        acct,
+                        access,
+                        str(cal["id"]),
+                        start_dt,
+                        end_dt,
+                        calendar_name=str(cal.get("name") or ACCOUNT_META[acct]["label"]),
+                        read_only=bool(cal.get("readOnly", False)),
+                        query=clean_q,
+                        max_pages=1,
+                    )
+                    for cal in cals
+                ),
+                return_exceptions=True,
+            )
+            out: list[dict[str, Any]] = []
+            for res in cal_results:
+                if isinstance(res, Exception):
+                    continue
+                out.extend(res)
+            return out
+        except Exception:
+            return []
+
+    account_lists = await asyncio.gather(*(_search_account(acct) for acct in valid_accounts))
+    seen: set[tuple[str, str, str]] = set()
+    merged: list[dict[str, Any]] = []
+    for ev_list in account_lists:
+        for ev in ev_list:
+            key = (str(ev.get("account") or ""), str(ev.get("calendarId") or ""), str(ev.get("id") or ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(ev)
+
+    now_iso = now_utc.isoformat()
+
+    def _sort_key(ev: dict[str, Any]) -> tuple[int, float]:
+        s_raw = str(ev.get("start") or "")
+        dt = _parse_iso(s_raw) if s_raw else None
+        if dt is None:
+            return (2, 0.0)
+        ts = dt.timestamp()
+        if s_raw >= now_iso or dt >= now_utc:
+            return (0, ts)
+        return (1, -ts)
+
+    merged.sort(key=_sort_key)
+    return merged[: max(1, int(limit))]
 
 
 async def create_event(

@@ -566,3 +566,107 @@ public enum GranolaMarkdown {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
+
+public enum SearchScope: String, CaseIterable, Identifiable, Sendable {
+    case all = "All"
+    case events = "Events"
+    case tasks = "Tasks"
+    case notes = "Notes"
+
+    public var id: String { rawValue }
+
+    public var apiValue: String {
+        switch self {
+        case .all: "all"
+        case .events: "events"
+        case .tasks: "tasks"
+        case .notes: "notes"
+        }
+    }
+}
+
+/// Shared multi-token matcher, deduplicator, and ranker for unified Search across platforms.
+public enum LumettoSearch: Sendable {
+    public static func tokens(in query: String) -> [String] {
+        query
+            .lowercased()
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+            .filter { !$0.isEmpty }
+    }
+
+    public static func matches(query: String, fields: [String?]) -> Bool {
+        let terms = tokens(in: query)
+        guard !terms.isEmpty else { return false }
+        let haystack = fields
+            .compactMap { $0 }
+            .joined(separator: " ")
+            .lowercased()
+        guard !haystack.isEmpty else { return false }
+        return terms.allSatisfy { haystack.contains($0) }
+    }
+
+    public static func eventFields(_ event: Event) -> [String?] {
+        var fields: [String?] = [
+            event.summary,
+            event.location,
+            event.description,
+            event.calendarName,
+            event.account,
+            event.organizer?.name,
+            event.organizer?.email,
+        ]
+        for person in event.attendees ?? [] {
+            fields.append(person.name)
+            fields.append(person.email)
+        }
+        return fields
+    }
+
+    public static func reminderFields(_ reminder: Reminder) -> [String?] {
+        [reminder.title, reminder.notes, reminder.listTitle]
+    }
+
+    public static func cardFields(_ card: Card) -> [String?] {
+        var fields: [String?] = [card.name, card.desc, card.boardName, card.listName]
+        for cl in card.checklists ?? [] {
+            fields.append(cl.name)
+            for item in cl.items ?? [] {
+                fields.append(item.name)
+            }
+        }
+        return fields
+    }
+
+    public static func deduplicateEvents(_ events: [Event]) -> [Event] {
+        var seen = Set<String>()
+        var out: [Event] = []
+        for ev in events {
+            if seen.insert(ev.key).inserted {
+                out.append(ev)
+            }
+        }
+        return out
+    }
+
+    /// Upcoming events first (ascending), then past events (most-recent-first), then undated events.
+    public static func sortEvents(_ events: [Event], relativeTo now: Date = .now) -> [Event] {
+        events.sorted { lhs, rhs in
+            let ld = lhs.startDate
+            let rd = rhs.startDate
+            switch (ld, rd) {
+            case (nil, nil):
+                return (lhs.summary ?? "").localizedCaseInsensitiveCompare(rhs.summary ?? "") == .orderedAscending
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            case (let l?, let r?):
+                let lUp = l >= now
+                let rUp = r >= now
+                if lUp != rUp { return lUp }
+                return lUp ? (l < r) : (l > r)
+            }
+        }
+    }
+}

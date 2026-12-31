@@ -54,6 +54,7 @@ struct LumettoApp: App {
                 Button("Week Tab") { mobile.page = .week }.keyboardShortcut("2", modifiers: [.command])
                 Button("Tasks Tab") { mobile.page = .tasks }.keyboardShortcut("3", modifiers: [.command])
                 Button("Vault Tab") { mobile.page = .vault }.keyboardShortcut("4", modifiers: [.command])
+                Button("Search") { mobile.page = .search }.keyboardShortcut("k", modifiers: [.command])
                 Divider()
                 Button("Refresh") {
                     Task { await store.forceRefresh(showFeedback: true) }
@@ -92,7 +93,7 @@ struct LumettoApp: App {
     }
 }
 
-enum Page: Hashable { case today, week, tasks, vault }
+enum Page: Hashable { case today, week, tasks, vault, search }
 
 /// Everything that can be shown in a sheet.
 enum Route: Identifiable {
@@ -200,6 +201,7 @@ struct RootView: View {
             Tab("Week", systemImage: "calendar", value: Page.week) { WeekView() }
             Tab("Tasks", systemImage: "checklist", value: Page.tasks) { TasksView() }
             Tab("Vault", systemImage: "book.closed", value: Page.vault) { VaultTab() }
+            Tab("Search", systemImage: "magnifyingglass", value: Page.search, role: .search) { SearchTab() }
         }
         .tabViewStyle(.sidebarAdaptable)
         .tabBarMinimizeBehavior(.onScrollDown))

@@ -144,6 +144,10 @@ export const api = {
       body: { complete },
     }),
 
+  search: ({ q, scope = "all", limit = 30 }) => {
+    const qs = new URLSearchParams({ q: q || "", scope, limit: String(limit) });
+    return request(`/search?${qs.toString()}`);
+  },
   obsidianSearch: (q, scope = "all", limit = 25) => {
     const qs = new URLSearchParams({ q: q || "", scope, limit: String(limit) });
     return request(`/obsidian/search?${qs.toString()}`);

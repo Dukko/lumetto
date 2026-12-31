@@ -317,7 +317,7 @@ struct VaultView: View {
     }
 }
 
-private struct NoteReader: View {
+struct NoteReader: View {
     let path: String
     let pinTarget: PinTarget?
     let back: (() -> Void)?

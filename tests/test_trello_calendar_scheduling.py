@@ -208,7 +208,8 @@ def test_organize_day_apply_focus_blocks_only(monkeypatch):
 
 
 def test_organize_day_skips_excluded_unplannable_titles(monkeypatch):
-    from datetime import date
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
     from server import preferences, timeblocks
 
     wed = date(2026, 12, 30)
@@ -222,6 +223,7 @@ def test_organize_day_skips_excluded_unplannable_titles(monkeypatch):
         target_date=wed,
         tz_name="America/Chicago",
         excluded_task_titles={"Daily Reset (10 min)"},
+        now=datetime(2026, 12, 30, 8, 0, tzinfo=ZoneInfo("America/Chicago")),
     )
     assert [b["taskId"] for b in plan["blocks"]] == ["c-work"]
 

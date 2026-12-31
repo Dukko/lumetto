@@ -3080,13 +3080,21 @@ export function openSearchJumpDrawer({
   onSelectEvent,
   onSelectReminder,
   onSelectCard,
+  onSelectNote = null,
+  onRemoteSearch = null,
 }) {
   titleEl.textContent = "Search & Jump to Date";
   bodyEl.innerHTML = `
-    <div class="field" style="gap:14px">
+    <div class="field" style="gap:12px">
       <div class="field">
-        <label for="sjQuery">Search events &amp; tasks</label>
-        <input id="sjQuery" type="search" placeholder="Search titles, locations, lists, or boards…" autofocus>
+        <label for="sjQuery">Search events, tasks &amp; notes</label>
+        <input id="sjQuery" type="search" placeholder="Search titles, locations, attendees, or notes…" autofocus>
+      </div>
+      <div class="seg-tabs" role="tablist" aria-label="Search scope">
+        <button type="button" class="seg-tab active" data-sj-scope="all" role="tab" aria-selected="true">All</button>
+        <button type="button" class="seg-tab" data-sj-scope="events" role="tab" aria-selected="false">Events</button>
+        <button type="button" class="seg-tab" data-sj-scope="tasks" role="tab" aria-selected="false">Tasks</button>
+        <button type="button" class="seg-tab" data-sj-scope="notes" role="tab" aria-selected="false">Notes</button>
       </div>
       <form id="sjDateForm" class="field">
         <label for="sjDate">Jump to date</label>
@@ -3096,60 +3104,137 @@ export function openSearchJumpDrawer({
           <button type="button" class="btn-ghost" id="sjTodayBtn">Today</button>
         </div>
       </form>
+      <div id="sjStatus" class="hint" hidden></div>
       <div class="search-result-list" id="sjResults" aria-live="polite"></div>
     </div>
   `;
 
   const qInput = bodyEl.querySelector("#sjQuery");
   const resultsEl = bodyEl.querySelector("#sjResults");
+  const statusEl = bodyEl.querySelector("#sjStatus");
+  let scope = "all";
+  let remoteTimer = null;
+  let searchSeq = 0;
+  let remoteHits = null;
+
+  const tokenize = (raw) => String(raw || "").toLowerCase().split(/\s+/).filter(Boolean);
+  const matchesTokens = (tokens, fields) => {
+    if (!tokens.length) return true;
+    const hay = fields.filter(Boolean).join(" ").toLowerCase();
+    return tokens.every((t) => hay.includes(t));
+  };
+
+  const eventKey = (ev) => `${ev.account || ""}/${ev.calendarId || ""}/${ev.id || ""}`;
+  const sortEventHits = (list) => {
+    const nowMs = Date.now();
+    return list.sort((a, b) => {
+      const am = a.item?.start ? new Date(a.item.start).getTime() : NaN;
+      const bm = b.item?.start ? new Date(b.item.start).getTime() : NaN;
+      const aValid = Number.isFinite(am);
+      const bValid = Number.isFinite(bm);
+      if (!aValid && !bValid) return String(a.title).localeCompare(String(b.title));
+      if (!aValid) return 1;
+      if (!bValid) return -1;
+      const aUp = am >= nowMs;
+      const bUp = bm >= nowMs;
+      if (aUp !== bUp) return aUp ? -1 : 1;
+      return aUp ? am - bm : bm - am;
+    });
+  };
 
   const renderResults = () => {
-    const q = (qInput?.value || "").trim().toLowerCase();
-    const hits = [];
-    for (const ev of events || []) {
-      const hay = `${ev.summary || ""} ${ev.location || ""} ${ev.calendarName || ""} ${ev.account || ""}`.toLowerCase();
-      if (q && !hay.includes(q)) continue;
-      const dStr = String(ev.start || "").slice(0, 10);
-      hits.push({
-        kind: "event",
-        sortKey: String(ev.start || ""),
-        title: ev.summary || "Untitled",
-        meta: `${dStr}${ev.allDay ? " · All day" : ""}${ev.location ? ` · ${ev.location}` : ""}`,
-        pill: ev.account === "work" ? "Work" : ev.account === "icloud" ? "iCloud" : "Personal",
-        pillCls: ev.account === "work" ? "work" : ev.account === "icloud" ? "rem" : "personal",
-        item: ev,
-      });
+    const q = (qInput?.value || "").trim();
+    const tokens = tokenize(q);
+    const wantsEvents = scope === "all" || scope === "events";
+    const wantsTasks = scope === "all" || scope === "tasks";
+    const wantsNotes = scope === "all" || scope === "notes";
+
+    const evHits = [];
+    if (wantsEvents) {
+      const seenEv = new Set();
+      const evPool = [...(remoteHits?.events || []), ...(events || [])];
+      for (const ev of evPool) {
+        const k = eventKey(ev);
+        if (seenEv.has(k)) continue;
+        const att = (ev.attendees || []).flatMap((a) => [a?.name, a?.email]);
+        const fields = [ev.summary, ev.location, ev.description, ev.calendarName, ev.account, ev.organizer?.name, ev.organizer?.email, ...att];
+        const isRemote = (remoteHits?.events || []).includes(ev);
+        if (!isRemote && q && !matchesTokens(tokens, fields)) continue;
+        seenEv.add(k);
+        const dStr = String(ev.start || "").slice(0, 10);
+        evHits.push({
+          kind: "event",
+          title: ev.summary || "Untitled",
+          meta: `${dStr}${ev.allDay ? " · All day" : ""}${ev.location ? ` · ${ev.location}` : ""}`,
+          pill: ev.account === "work" ? "Work" : ev.account === "icloud" ? "iCloud" : "Personal",
+          pillCls: ev.account === "work" ? "work" : ev.account === "icloud" ? "rem" : "personal",
+          item: ev,
+        });
+      }
+      sortEventHits(evHits);
     }
-    for (const r of reminders || []) {
-      const hay = `${r.title || ""} ${r.listTitle || ""} ${r.notes || ""}`.toLowerCase();
-      if (q && !hay.includes(q)) continue;
-      hits.push({
-        kind: "reminder",
-        sortKey: String(r.due || "9999"),
-        title: r.title || "Untitled reminder",
-        meta: `${r.due ? String(r.due).slice(0, 10) : "Undated"} · ${r.listTitle || "Reminders"}`,
-        pill: "Rem",
-        pillCls: "rem",
-        item: r,
-      });
+
+    const taskHits = [];
+    if (wantsTasks) {
+      const seenRem = new Set();
+      const remPool = [...(remoteHits?.reminders || []), ...(reminders || [])];
+      for (const r of remPool) {
+        if (seenRem.has(r.id)) continue;
+        const isRemote = (remoteHits?.reminders || []).includes(r);
+        if (!isRemote && q && !matchesTokens(tokens, [r.title, r.listTitle, r.notes])) continue;
+        seenRem.add(r.id);
+        taskHits.push({
+          kind: "reminder",
+          sortKey: String(r.due || "9999"),
+          title: r.title || "Untitled reminder",
+          meta: `${r.due ? String(r.due).slice(0, 10) : "Undated"} · ${r.listTitle || "Reminders"}`,
+          pill: "Rem",
+          pillCls: "rem",
+          item: r,
+        });
+      }
+
+      const seenCard = new Set();
+      const cardPool = [...(remoteHits?.cards || []), ...(cards || [])];
+      for (const c of cardPool) {
+        if (seenCard.has(c.id)) continue;
+        const isRemote = (remoteHits?.cards || []).includes(c);
+        const clFields = (c.checklists || []).flatMap((cl) => [cl.name, ...(cl.items || []).map((ci) => ci.name)]);
+        if (!isRemote && q && !matchesTokens(tokens, [c.name, c.boardName, c.listName, c.desc, ...clFields])) continue;
+        seenCard.add(c.id);
+        taskHits.push({
+          kind: "card",
+          sortKey: String(c.due || "9999"),
+          title: c.name || "Untitled card",
+          meta: `${c.due ? String(c.due).slice(0, 10) : "Undated"} · ${c.boardName || "Trello"}`,
+          pill: "Trello",
+          pillCls: "trello",
+          item: c,
+        });
+      }
+      taskHits.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
     }
-    for (const c of cards || []) {
-      const hay = `${c.name || ""} ${c.boardName || ""} ${c.listName || ""} ${c.desc || ""}`.toLowerCase();
-      if (q && !hay.includes(q)) continue;
-      hits.push({
-        kind: "card",
-        sortKey: String(c.due || "9999"),
-        title: c.name || "Untitled card",
-        meta: `${c.due ? String(c.due).slice(0, 10) : "Undated"} · ${c.boardName || "Trello"}`,
-        pill: "Trello",
-        pillCls: "trello",
-        item: c,
-      });
+
+    const noteHits = [];
+    if (wantsNotes && remoteHits?.notes?.length) {
+      for (const n of remoteHits.notes) {
+        noteHits.push({
+          kind: "note",
+          title: n.title || n.relPath || n.path || "Untitled note",
+          meta: [n.folder, n.date, n.snippet].filter(Boolean).join(" · ").slice(0, 120),
+          pill: "Note",
+          pillCls: "work",
+          item: n,
+        });
+      }
     }
-    hits.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-    const shown = hits.slice(0, 40);
+
+    const shown = [...evHits.slice(0, 25), ...taskHits.slice(0, 25), ...noteHits.slice(0, 20)];
     if (!shown.length) {
-      resultsEl.innerHTML = `<div class="empty-state"><strong>No matches</strong><span>No loaded events or tasks match "${esc(q)}".</span></div>`;
+      const msg = q
+        ? `No matches for "${esc(q)}"${scope !== "all" ? ` in ${esc(scope)}` : ""}.`
+        : "Type to search events, reminders, Trello cards, and vault notes.";
+      resultsEl.innerHTML = `<div class="empty-state"><strong>${q ? "No matches" : "Search Lumetto"}</strong><span>${msg}</span></div>`;
       return;
     }
     resultsEl.innerHTML = shown.map((h, i) => `
@@ -3167,12 +3252,59 @@ export function openSearchJumpDrawer({
         if (!hit) return;
         if (hit.kind === "event") onSelectEvent?.(hit.item);
         else if (hit.kind === "reminder") onSelectReminder?.(hit.item);
-        else onSelectCard?.(hit.item);
+        else if (hit.kind === "card") onSelectCard?.(hit.item);
+        else if (hit.kind === "note") onSelectNote?.(hit.item);
       });
     });
   };
 
-  qInput?.addEventListener("input", renderResults);
+  const triggerSearch = () => {
+    clearTimeout(remoteTimer);
+    remoteHits = null;
+    renderResults();
+    const q = (qInput?.value || "").trim();
+    if (!onRemoteSearch || q.length < 2) {
+      if (statusEl) {
+        statusEl.hidden = true;
+        statusEl.textContent = "";
+      }
+      return;
+    }
+    const seq = ++searchSeq;
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = "Searching full history & vault…";
+    }
+    remoteTimer = setTimeout(async () => {
+      try {
+        const res = await onRemoteSearch({ q, scope });
+        if (seq !== searchSeq || !bodyEl.isConnected) return;
+        remoteHits = res || null;
+        renderResults();
+      } catch {
+        // Keep local results quietly on offline / error.
+      } finally {
+        if (seq === searchSeq && statusEl && statusEl.isConnected) {
+          statusEl.hidden = true;
+          statusEl.textContent = "";
+        }
+      }
+    }, 250);
+  };
+
+  bodyEl.querySelectorAll("[data-sj-scope]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      scope = btn.getAttribute("data-sj-scope") || "all";
+      bodyEl.querySelectorAll("[data-sj-scope]").forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+      });
+      triggerSearch();
+    });
+  });
+
+  qInput?.addEventListener("input", triggerSearch);
   bodyEl.querySelector("#sjDateForm")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const val = bodyEl.querySelector("#sjDate")?.value;

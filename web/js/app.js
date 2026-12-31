@@ -3037,6 +3037,8 @@ function handleOpenSearchJump() {
     },
     onSelectReminder: (rem) => openReminderEditor(rem),
     onSelectCard: (card) => openCardEditor(card),
+    onSelectNote: (note) => handleOpenObsidianNote(note.relPath || note.path, null, () => handleOpenSearchJump()),
+    onRemoteSearch: ({ q, scope }) => api.search({ q, scope, limit: 30 }),
   });
 }
 
@@ -3175,7 +3177,7 @@ function openShortcutsDrawer() {
     ["Cmd/Ctrl + K", "Quick capture"],
     ["N or C", "New event"],
     ["O", "New Work Out of Office"],
-    ["F", "Search events/tasks & jump to date"],
+    ["F or ⌘K", "Search events/tasks/notes & jump to date"],
     ["L", "Toggle Lamp Focus (next 3 hours)"],
     ["G", "Got Time? availability finder"],
     ["S or /", "Search Markdown Vault"],
@@ -3829,7 +3831,7 @@ function bindEvents() {
     const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(e.target?.isContentEditable);
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      openOmnibar("quick");
+      handleOpenSearchJump();
       return;
     }
     if (e.key === "Escape") {

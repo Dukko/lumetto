@@ -757,6 +757,51 @@ final class CarPlayCoreTests: XCTestCase {
         ).isEmpty)
     }
 
+    func testLumettoSearchMatchingSortingAndDeduplication() {
+        let now = ISO8601DateFormatter().date(from: "2026-12-30T12:00:00Z")!
+        let pastRecent = ISO8601DateFormatter().date(from: "2026-12-28T12:00:00Z")!
+        let pastOld = ISO8601DateFormatter().date(from: "2026-11-01T12:00:00Z")!
+        let upcomingSoon = ISO8601DateFormatter().date(from: "2027-01-02T12:00:00Z")!
+        let upcomingLater = ISO8601DateFormatter().date(from: "2027-01-15T12:00:00Z")!
+
+        let ev = Event(
+            id: "ev-1",
+            account: "work",
+            calendarId: "primary",
+            summary: "Kaltura Workflow",
+            location: "Room 204",
+            description: "Field experience video setup",
+            start: ISO8601DateFormatter().string(from: upcomingSoon),
+            end: ISO8601DateFormatter().string(from: upcomingSoon.addingTimeInterval(3600)),
+            attendees: [EventPerson(name: "Melissa Falldin", email: "melissa@umn.edu")]
+        )
+        XCTAssertTrue(LumettoSearch.matches(query: "kaltura melissa", fields: LumettoSearch.eventFields(ev)))
+        XCTAssertTrue(LumettoSearch.matches(query: "204 experience", fields: LumettoSearch.eventFields(ev)))
+        XCTAssertFalse(LumettoSearch.matches(query: "kaltura nonexistent", fields: LumettoSearch.eventFields(ev)))
+        XCTAssertFalse(LumettoSearch.matches(query: "   ", fields: LumettoSearch.eventFields(ev)))
+
+        let rem = Reminder(id: "r1", listId: "l1", listTitle: "Personal", title: "Buy gifts", notes: "Check bookstore")
+        XCTAssertTrue(LumettoSearch.matches(query: "bookstore gifts", fields: LumettoSearch.reminderFields(rem)))
+
+        let card = Card(
+            id: "c1", name: "Spring launch", desc: "Prepare slides", boardName: "Work", listName: "Doing",
+            checklists: [Checklist(id: "cl1", name: "QA", items: [CheckItem(id: "ci1", name: "Verify captions", complete: false)])]
+        )
+        XCTAssertTrue(LumettoSearch.matches(query: "launch captions", fields: LumettoSearch.cardFields(card)))
+
+        let eOld = Event(id: "old", account: "work", calendarId: "p", start: ISO8601DateFormatter().string(from: pastOld))
+        let eRec = Event(id: "rec", account: "work", calendarId: "p", start: ISO8601DateFormatter().string(from: pastRecent))
+        let eSoon = Event(id: "soon", account: "work", calendarId: "p", start: ISO8601DateFormatter().string(from: upcomingSoon))
+        let eLat = Event(id: "lat", account: "work", calendarId: "p", start: ISO8601DateFormatter().string(from: upcomingLater))
+        let eDup = Event(id: "soon", account: "work", calendarId: "p", start: ISO8601DateFormatter().string(from: upcomingSoon))
+
+        let deduped = LumettoSearch.deduplicateEvents([eOld, eSoon, eDup, eRec, eLat])
+        XCTAssertEqual(deduped.count, 4)
+
+        let sorted = LumettoSearch.sortEvents(deduped, relativeTo: now)
+        XCTAssertEqual(sorted.map(\.id), ["soon", "lat", "rec", "old"])
+    }
+
     func testGranolaMarkdownFormat() {
         let raw = """
         ---

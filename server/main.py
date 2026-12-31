@@ -2199,6 +2199,123 @@ async def patch_trello_check_item(
     return res
 
 
+# ---------- Unified Search ----------
+
+
+def _search_tokens(raw: str) -> list[str]:
+    return [tok for tok in raw.lower().split() if tok]
+
+
+def _matches_tokens(tokens: list[str], fields: list[Any]) -> bool:
+    if not tokens:
+        return False
+    hay = " ".join(str(f) for f in fields if f).lower()
+    if not hay:
+        return False
+    return all(tok in hay for tok in tokens)
+
+
+@app.get("/api/v1/search", tags=["search"])
+async def unified_search(
+    q: str = Query(default="", max_length=200),
+    scope: str = Query(default="all", pattern="^(all|events|tasks|notes)$"),
+    limit: int = Query(default=30, ge=1, le=100),
+) -> dict[str, Any]:
+    q_clean = q.strip()
+    if not q_clean:
+        return {"query": "", "scope": scope, "events": [], "reminders": [], "cards": [], "notes": []}
+
+    cfg = load_config()
+    tokens = _search_tokens(q_clean)
+
+    async def _search_events() -> list[dict[str, Any]]:
+        if scope not in ("all", "events"):
+            return []
+        try:
+            cals_by_acct: dict[str, list[dict[str, Any]]] = {}
+            try:
+                cal_payload = await sync_hub.get_calendars(cfg)
+                for c in (cal_payload.get("calendars") or []):
+                    acct = str(c.get("account") or "")
+                    if acct in ("work", "personal"):
+                        cals_by_acct.setdefault(acct, []).append(c)
+            except Exception:
+                pass
+            found = await gcal.search_events(
+                query=q_clean,
+                accounts=["work", "personal"],
+                client_id=cfg.get("google_client_id", ""),
+                client_secret=cfg.get("google_client_secret", ""),
+                calendars_by_account=cals_by_acct or None,
+                days_back=180,
+                days_ahead=365,
+                limit=limit,
+            )
+            return found[:limit]
+        except Exception:
+            return []
+
+    async def _search_tasks() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        if scope not in ("all", "tasks"):
+            return [], []
+
+        async def _get_rem() -> list[dict[str, Any]]:
+            try:
+                data = await sync_hub.get_reminders(cfg)
+                items = data.get("items") or []
+                return [
+                    r for r in items
+                    if _matches_tokens(tokens, [r.get("title"), r.get("notes"), r.get("listTitle")])
+                ][:limit]
+            except Exception:
+                return []
+
+        async def _get_cards() -> list[dict[str, Any]]:
+            try:
+                data = await sync_hub.get_trello(cfg)
+                cards = data.get("cards") or []
+                out: list[dict[str, Any]] = []
+                for c in cards:
+                    fields: list[Any] = [c.get("name"), c.get("desc"), c.get("boardName"), c.get("listName")]
+                    for cl in (c.get("checklists") or []):
+                        fields.append(cl.get("name"))
+                        for ci in (cl.get("items") or []):
+                            fields.append(ci.get("name"))
+                    if _matches_tokens(tokens, fields):
+                        out.append(c)
+                        if len(out) >= limit:
+                            break
+                return out
+            except Exception:
+                return []
+
+        return await asyncio.gather(_get_rem(), _get_cards())
+
+    async def _search_notes() -> list[dict[str, Any]]:
+        if scope not in ("all", "notes"):
+            return []
+        if not str(cfg.get("obsidian_vault_path") or "").strip():
+            return []
+        try:
+            return await asyncio.to_thread(_obsidian(cfg).search, q_clean, "all", limit)
+        except Exception:
+            return []
+
+    events, (reminders, cards), notes = await asyncio.gather(
+        _search_events(),
+        _search_tasks(),
+        _search_notes(),
+    )
+    return {
+        "query": q_clean,
+        "scope": scope,
+        "events": events[:limit],
+        "reminders": reminders[:limit],
+        "cards": cards[:limit],
+        "notes": notes[:limit],
+    }
+
+
 # ---------- Obsidian Vault ----------
 
 

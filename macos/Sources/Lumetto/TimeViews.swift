@@ -177,45 +177,32 @@ struct ShortcutsView: View {
     }
 }
 
-/// Quick search across loaded events/tasks plus jump-to-date on macOS (F or ⌘K).
+/// Unified full-range search across events (past 6 months & next year), reminders, Trello cards,
+/// and Vault notes, plus jump-to-date on macOS (F or ⌘K). Uses Box/@StateObject (no @State in SPM).
 struct CalendarSearchView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
     @StateObject private var query = Box("")
+    @StateObject private var scope = Box(SearchScope.all)
+    @StateObject private var results = Box(Store.UnifiedSearchResults())
+    @StateObject private var searching = Box(false)
     @StateObject private var jumpDate = Box(Date.now)
+    @StateObject private var openNotePath = Box<String?>(nil)
     @SwiftUI.FocusState private var searchFocused: Bool
 
     private var trimmed: String { query.value.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var matchedEvents: [Event] {
-        guard !trimmed.isEmpty else { return [] }
-        let q = trimmed.lowercased()
-        return store.events
-            .filter {
-                ($0.summary ?? "").lowercased().contains(q)
-                    || ($0.location ?? "").lowercased().contains(q)
-                    || ($0.calendarName ?? "").lowercased().contains(q)
-            }
-            .sorted { ($0.startDate ?? .distantFuture) < ($1.startDate ?? .distantFuture) }
-            .prefix(20)
-            .map { $0 }
-    }
-
-    private var matchedTasks: [TaskItem] {
-        guard !trimmed.isEmpty else { return [] }
-        let q = trimmed.lowercased()
-        let all = store.allReminders.map(TaskItem.reminder) + store.allCards.map(TaskItem.card)
-        return all
-            .filter { $0.title.lowercased().contains(q) || $0.context.lowercased().contains(q) }
-            .prefix(15)
-            .map { $0 }
-    }
-
     var body: some View {
         SheetShell(title: "Search & Jump to Date") {
             Section {
-                SheetField(label: "Search", text: $query.value, prompt: Text("Events, reminders, or cards…"))
+                SheetField(label: "Search", text: $query.value, prompt: Text("Events, tasks, or vault notes…"))
                     .focused($searchFocused)
+                Picker("Scope", selection: $scope.value) {
+                    ForEach(SearchScope.allCases) { s in
+                        Text(s.rawValue).tag(s)
+                    }
+                }
+                .pickerStyle(.segmented)
                 HStack {
                     DatePicker("Jump to date", selection: $jumpDate.value, displayedComponents: .date)
                     Button("Go") {
@@ -226,15 +213,28 @@ struct CalendarSearchView: View {
                 }
             }
             if !trimmed.isEmpty {
-                let events = matchedEvents
-                let tasks = matchedTasks
-                if events.isEmpty && tasks.isEmpty {
-                    Text("No matches for “\(trimmed)” in the loaded range.")
-                        .foregroundStyle(.secondary)
+                if searching.value {
+                    Section {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Searching full history…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
-                if !events.isEmpty {
-                    Section("Events") {
-                        ForEach(events, id: \.key) { event in
+                let matchedEvents = results.value.events
+                let matchedTasks = results.value.reminders.map(TaskItem.reminder) + results.value.cards.map(TaskItem.card)
+                let matchedNotes = results.value.notes
+                if !searching.value && results.value.isEmpty {
+                    Section {
+                        Text("No matches for “\(trimmed)”.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if !matchedEvents.isEmpty {
+                    Section("Events (\(matchedEvents.count))") {
+                        ForEach(matchedEvents, id: \.key) { event in
                             Button {
                                 if let start = event.startDate { store.jump(to: start) }
                                 store.editor = .event(event)
@@ -242,15 +242,19 @@ struct CalendarSearchView: View {
                                 HStack(spacing: 8) {
                                     Circle().fill(event.tint).frame(width: 8, height: 8)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(event.summary ?? "Untitled").lineLimit(1)
-                                        if let start = event.startDate {
-                                            Text(event.allDay == true
-                                                 ? start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
-                                                 : start.formatted(date: .abbreviated, time: .shortened))
-                                                .font(.caption)
-                                                .monospacedDigit()
-                                                .foregroundStyle(.secondary)
+                                        HStack(spacing: 5) {
+                                            Text(event.summary ?? "Untitled").lineLimit(1)
+                                            if event.meetingURL != nil {
+                                                Image(systemName: "video.fill")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(Color.brass)
+                                            }
                                         }
+                                        Text(eventSubtitle(event))
+                                            .font(.caption)
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
                                     }
                                     Spacer()
                                 }
@@ -260,9 +264,9 @@ struct CalendarSearchView: View {
                         }
                     }
                 }
-                if !tasks.isEmpty {
-                    Section("Tasks") {
-                        ForEach(tasks) { task in
+                if !matchedTasks.isEmpty {
+                    Section("Tasks (\(matchedTasks.count))") {
+                        ForEach(matchedTasks) { task in
                             Button {
                                 switch task {
                                 case .reminder(let r): store.editor = .reminder(r)
@@ -272,8 +276,45 @@ struct CalendarSearchView: View {
                                 HStack(spacing: 8) {
                                     Circle().fill(task.tint).frame(width: 8, height: 8)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(task.title).lineLimit(1)
-                                        Text(task.context).font(.caption).foregroundStyle(.secondary)
+                                        Text(task.title).strikethrough(task.done).lineLimit(1)
+                                        Text(taskSubtitle(task))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                if !matchedNotes.isEmpty {
+                    Section("Notes (\(matchedNotes.count))") {
+                        ForEach(matchedNotes) { note in
+                            Button {
+                                openNotePath.value = note.relPath
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "doc.text")
+                                        .font(.caption)
+                                        .foregroundStyle(Color.brass)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(note.title ?? note.relPath).lineLimit(1)
+                                        let meta = [note.folder, note.date].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                                        if !meta.isEmpty {
+                                            Text(meta)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        if let snippet = note.snippet, !snippet.isEmpty {
+                                            Text(snippet)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
                                     }
                                     Spacer()
                                 }
@@ -288,7 +329,71 @@ struct CalendarSearchView: View {
             Spacer()
             Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
         }
+        .frame(minHeight: 420, maxHeight: 660)
         .defaultFocus($searchFocused, true)
         .task { searchFocused = true }
+        .task(id: "\(query.value)|\(scope.value.rawValue)") {
+            let q = trimmed
+            guard !q.isEmpty else {
+                results.value = Store.UnifiedSearchResults()
+                searching.value = false
+                return
+            }
+            results.value = store.quickLocalSearch(query: q, scope: scope.value)
+            searching.value = true
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            let full = await store.unifiedSearch(query: q, scope: scope.value)
+            guard !Task.isCancelled else { return }
+            results.value = full
+            searching.value = false
+        }
+        .sheet(isPresented: Binding(
+            get: { openNotePath.value != nil },
+            set: { if !$0 { openNotePath.value = nil } }
+        )) {
+            if let notePath = openNotePath.value {
+                NoteReader(
+                    path: notePath,
+                    pinTarget: nil,
+                    back: { openNotePath.value = nil },
+                    isPinned: false,
+                    togglePin: {},
+                    backLabel: "Back to Search"
+                )
+                .environmentObject(store)
+                .padding()
+                .frame(minWidth: 520, minHeight: 460)
+            }
+        }
+    }
+
+    private func taskSubtitle(_ task: TaskItem) -> String {
+        guard let due = task.due else { return task.context }
+        let when = task.allDay
+            ? due.formatted(.dateTime.month(.abbreviated).day().year())
+            : due.formatted(date: .abbreviated, time: .shortened)
+        return task.context.isEmpty ? when : "\(when) · \(task.context)"
+    }
+
+    private func eventSubtitle(_ event: Event) -> String {
+        var parts: [String] = []
+        if let start = event.startDate {
+            parts.append(
+                event.allDay == true
+                    ? start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
+                    : start.formatted(date: .abbreviated, time: .shortened)
+            )
+        }
+        if let loc = event.location, !loc.isEmpty, event.meetingURL?.absoluteString != loc {
+            parts.append(loc)
+        } else if let calName = event.calendarName, !calName.isEmpty {
+            parts.append(calName)
+        }
+        return parts.joined(separator: " · ")
     }
 }

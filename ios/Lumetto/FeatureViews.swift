@@ -218,3 +218,206 @@ struct TimeblockSection: View {
         }
     }
 }
+
+/// Native iOS 26 unified Search tab spanning 18 months of events, reminders, Trello cards, and Vault notes.
+struct SearchTab: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var mobile: Mobile
+    @State private var query = ""
+    @State private var scope: SearchScope = .all
+    @State private var results = Store.UnifiedSearchResults()
+    @State private var searching = false
+    @State private var jumpDate = Date.now
+
+    private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if trimmed.isEmpty {
+                    Section("Jump to Date") {
+                        DatePicker("Date", selection: $jumpDate, displayedComponents: .date)
+                        HStack {
+                            Button("Go to Date") {
+                                mobile.select(jumpDate)
+                                mobile.page = .today
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color.brass)
+                            Spacer()
+                            Button("Today") {
+                                mobile.select(.now)
+                                mobile.page = .today
+                            }
+                        }
+                    }
+                    Section {
+                        Text("Search across 18 months of events, reminders, Trello cards, and vault notes.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Section {
+                        Picker("Scope", selection: $scope) {
+                            ForEach(SearchScope.allCases) { s in
+                                Text(s.rawValue).tag(s)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                        .listRowBackground(Color.clear)
+                    }
+
+                    if searching {
+                        Section {
+                            HStack(spacing: 10) {
+                                ProgressView().controlSize(.small)
+                                Text("Searching past 6 months & next year…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    if !results.events.isEmpty {
+                        Section("Events (\(results.events.count))") {
+                            ForEach(results.events, id: \.key) { event in
+                                Button {
+                                    if let start = event.startDate { mobile.select(start) }
+                                    mobile.route = .event(event)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Circle().fill(event.tint).frame(width: 8, height: 8)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 6) {
+                                                Text(event.summary ?? "Untitled")
+                                                    .foregroundStyle(Color.parchment)
+                                                    .lineLimit(1)
+                                                if event.meetingURL != nil {
+                                                    Image(systemName: "video.fill")
+                                                        .font(.caption2)
+                                                        .foregroundStyle(Color.brass)
+                                                }
+                                            }
+                                            Text(eventSubtitle(event))
+                                                .font(.caption)
+                                                .monospacedDigit()
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    let matchedTasks = results.reminders.map(TaskItem.reminder) + results.cards.map(TaskItem.card)
+                    if !matchedTasks.isEmpty {
+                        Section("Tasks (\(matchedTasks.count))") {
+                            ForEach(matchedTasks) { task in
+                                Button {
+                                    mobile.route = Route(task)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Circle().fill(task.tint).frame(width: 8, height: 8)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(task.title)
+                                                .foregroundStyle(Color.parchment)
+                                                .strikethrough(task.done)
+                                                .lineLimit(1)
+                                            Text(task.dueLabel.map { "\($0) · \(task.context)" } ?? task.context)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    if !results.notes.isEmpty {
+                        Section("Notes (\(results.notes.count))") {
+                            ForEach(results.notes) { note in
+                                NavigationLink {
+                                    NoteReader(path: note.relPath)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(note.title ?? note.relPath)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(Color.parchment)
+                                            .lineLimit(1)
+                                        let meta = [note.folder, note.date].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                                        if !meta.isEmpty {
+                                            Text(meta)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        if let snippet = note.snippet, !snippet.isEmpty {
+                                            Text(snippet)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(2)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .canvasBackground()
+            .navigationTitle("Search")
+            .searchable(text: $query, prompt: "Events, tasks, notes…")
+            .overlay {
+                if !trimmed.isEmpty && !searching && results.isEmpty {
+                    ContentUnavailableView.search(text: trimmed)
+                }
+            }
+            .task(id: "\(query)|\(scope.rawValue)") {
+                let q = trimmed
+                guard !q.isEmpty else {
+                    results = Store.UnifiedSearchResults()
+                    searching = false
+                    return
+                }
+                results = store.quickLocalSearch(query: q, scope: scope)
+                searching = true
+                do {
+                    try await Task.sleep(for: .milliseconds(250))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                let full = await store.unifiedSearch(query: q, scope: scope)
+                guard !Task.isCancelled else { return }
+                results = full
+                searching = false
+            }
+        }
+    }
+
+    private func eventSubtitle(_ event: Event) -> String {
+        var parts: [String] = []
+        if let start = event.startDate {
+            parts.append(
+                event.allDay == true
+                    ? start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
+                    : start.formatted(date: .abbreviated, time: .shortened)
+            )
+        }
+        if let loc = event.location, !loc.isEmpty, event.meetingURL?.absoluteString != loc {
+            parts.append(loc)
+        } else if let calName = event.calendarName, !calName.isEmpty {
+            parts.append(calName)
+        }
+        return parts.joined(separator: " · ")
+    }
+}
