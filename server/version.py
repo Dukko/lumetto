@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-FALLBACK_VERSION = "1.1.0+29"
+FALLBACK_VERSION = "1.1.0+30"
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)\+(\d+)$")
 _CHANGELOG_HEADING_RE = re.compile(r"^## \[([^\]]+)\]\s*-\s*(\S+)\s*\(`([^`]+)`\)\s*$")
 _BUILD_IN_DISPLAY_RE = re.compile(r"\((\d+)\)\s*$")

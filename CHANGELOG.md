@@ -4,6 +4,18 @@ All notable changes to Lumetto are documented in this file.
 
 Pre-launch TestFlight builds stay on marketing version `1.0` (`1.0.0`) with an explicit, incrementing build number tracked in `VERSION` (tagged `v1.0-b<build>`). Post-launch releases follow Semantic Versioning (`1.0.x`, `1.1.0`, … tagged `vX.Y.Z`).
 
+## [1.1 (30)] - 2027-01-01 (`v1.1-b30`)
+
+### Changed
+- Pause hidden-tab web sync, memoize icon inference, debounce rail search, and hoist calendar Trello index
+- Parallelize bounded batch calendar/Trello writes and batch timeblocks.json persistence
+- Warm allCalendars cache with coalescing, add in-memory CacheStore/config caching, and avoid double JSON dumps
+- Enable GZip with SSE bypass, fix static/avatar Cache-Control, and keep Obsidian cache warm
+- Consume cached Store collections and eliminate redundant view work on iOS and macOS
+- Coalesce Store refreshes, cache derived collections, offload widget/prefs I/O, and diff Alerts
+- Parallelize calendar/widget fetches, cache iCal parses, and skip completed widget reminders
+- Optimize LumettoCore regexes, date parsing, Trello index, and vault reads
+
 ## [1.1 (29)] - 2027-01-01 (`v1.1-b29`)
 
 ### Changed

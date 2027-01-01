@@ -68,9 +68,31 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 29
+    public static let currentBuild: Int = 30
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.1-b30",
+            displayVersion: "1.1 (30)",
+            build: 30,
+            tag: "v1.1-b30",
+            date: "2027-01-01",
+            headline: nil,
+            subtitle: nil,
+            highlights: [],
+            added: [],
+            fixed: [],
+            changed: [
+                "Pause hidden-tab web sync, memoize icon inference, debounce rail search, and hoist calendar Trello index",
+                "Parallelize bounded batch calendar/Trello writes and batch timeblocks.json persistence",
+                "Warm allCalendars cache with coalescing, add in-memory CacheStore/config caching, and avoid double JSON dumps",
+                "Enable GZip with SSE bypass, fix static/avatar Cache-Control, and keep Obsidian cache warm",
+                "Consume cached Store collections and eliminate redundant view work on iOS and macOS",
+                "Coalesce Store refreshes, cache derived collections, offload widget/prefs I/O, and diff Alerts",
+                "Parallelize calendar/widget fetches, cache iCal parses, and skip completed widget reminders",
+                "Optimize LumettoCore regexes, date parsing, Trello index, and vault reads",
+            ]
+        ),
         ReleaseEntry(
             id: "v1.1-b29",
             displayVersion: "1.1 (29)",
