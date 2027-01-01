@@ -15,6 +15,7 @@ enum OnboardingState {
             || EKEventStore.authorizationStatus(for: .reminder) != .notDetermined
             || API.credentials.cookie != nil
             || API.credentials.token != nil
+            || API.credentials.hasCFAccessServiceToken
             || DemoMode.isEnabled
     }
 }
@@ -50,6 +51,9 @@ struct OnboardingView: View {
     // Self-hosted server inputs & test state
     @State private var serverAddress = API.credentials.server ?? ""
     @State private var serverToken = ""
+    @State private var cfClientId = API.credentials.cfAccessClientId ?? ""
+    @State private var cfClientSecret = ""
+    @State private var cfExpanded = API.credentials.hasCFAccessServiceToken
     @State private var serverTesting = false
     @State private var serverState: ServerConnectionState = .idle
     @State private var showingSignIn = false
@@ -460,6 +464,31 @@ struct OnboardingView: View {
                         .background(Color.canvas, in: RoundedRectangle(cornerRadius: 10))
                         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.hairline, lineWidth: 1))
                 }
+
+                DisclosureGroup("Cloudflare Access Service Token (stay signed in)", isExpanded: $cfExpanded) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        TextField("CF Client ID", text: $cfClientId, prompt: Text("Ends in .access"))
+                            .textFieldStyle(.plain)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .padding(10)
+                            .background(Color.canvas, in: RoundedRectangle(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.hairline, lineWidth: 1))
+                        SecureField("CF Client Secret", text: $cfClientSecret, prompt: Text(API.credentials.cfAccessClientSecret != nil ? "Saved" : "Client secret"))
+                            .textFieldStyle(.plain)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .padding(10)
+                            .background(Color.canvas, in: RoundedRectangle(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.hairline, lineWidth: 1))
+                        Text("Requires a Service Auth policy for this token in Cloudflare Zero Trust.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 8)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
 
                 HStack(spacing: 10) {
                     Button {
@@ -1033,16 +1062,37 @@ struct OnboardingView: View {
         }
         let normalized = url.flatMap { $0 == ServerAddress.usual ? nil : $0.absoluteString }
         let newToken = serverToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let typedId = cfClientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newSecret = cfClientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        let serverChanged = API.credentials.server != normalized
+        let existingSecret = serverChanged ? nil : API.credentials.cfAccessClientSecret
+        let willHaveId = !typedId.isEmpty
+        let willHaveSecret = !newSecret.isEmpty || (willHaveId && existingSecret != nil)
+        if willHaveId != willHaveSecret {
+            serverState = .failed("Enter both CF Client ID and CF Client Secret.")
+            return false
+        }
         API.update {
-            if $0.server != normalized {
+            if serverChanged {
                 $0.cookie = nil
                 $0.token = nil
+                $0.cfAccessClientId = nil
+                $0.cfAccessClientSecret = nil
             }
             $0.server = normalized
             if !newToken.isEmpty { $0.token = newToken }
+            if typedId.isEmpty {
+                $0.cfAccessClientId = nil
+                $0.cfAccessClientSecret = nil
+            } else {
+                $0.cfAccessClientId = typedId
+                if !newSecret.isEmpty { $0.cfAccessClientSecret = newSecret }
+                $0.cookie = nil
+            }
         }
         serverAddress = normalized ?? ""
         serverToken = ""
+        cfClientSecret = ""
         return true
     }
 

@@ -95,8 +95,11 @@ async def auth_and_cache_headers(request: Request, call_next):
             )
             has_cf_access = bool(
                 cfg.get("trust_cf_access")
-                and request.headers.get("cf-access-authenticated-user-email")
                 and request.headers.get("cf-access-jwt-assertion")
+                and (
+                    request.headers.get("cf-access-authenticated-user-email")
+                    or request.headers.get("cf-access-client-id")
+                )
             )
             if cfg.get("require_api_token") and not exempt and not has_cf_access:
                 return JSONResponse({"detail": "API Bearer token required."}, status_code=401)

@@ -359,12 +359,17 @@ final class CaptureModel: ObservableObject {
     }
 }
 
-/// Another address for the server, and an API token, both optional.
+/// Another address for the server, an optional API token, and optional Cloudflare Access Service
+/// Token credentials for permanent non-interactive login. Uses Box/@StateObject (no @State in SPM).
 struct ServerSettings: View {
     var changed: () -> Void
     @StateObject private var address = Box(API.credentials.server ?? "")
     @StateObject private var token = Box("")
     @StateObject private var hasToken = Box(API.credentials.token != nil)
+    @StateObject private var cfClientId = Box(API.credentials.cfAccessClientId ?? "")
+    @StateObject private var cfClientSecret = Box("")
+    @StateObject private var hasCFSecret = Box(API.credentials.cfAccessClientSecret != nil)
+    @StateObject private var testing = Box(false)
     @StateObject private var message = Box<String?>(nil)
 
     var body: some View {
@@ -376,23 +381,67 @@ struct ServerSettings: View {
                 .keyboardType(.URL)
                 #endif
             SecureField("API token", text: $token.value, prompt: Text(hasToken.value ? "Saved" : "Optional, starts lm_"))
-            Button("Save server settings", action: save)
-            if hasToken.value || API.credentials.server != nil {
+        } header: {
+            Text("Server")
+        } footer: {
+            Text("Leave empty unless you reach Lumetto another way, such as over Tailscale.")
+        }
+
+        Section {
+            TextField("CF Client ID", text: $cfClientId.value, prompt: Text("Optional, ends .access"))
+                .autocorrectionDisabled()
+                #if !os(macOS)
+                .textInputAutocapitalization(.never)
+                #endif
+            SecureField("CF Client Secret", text: $cfClientSecret.value, prompt: Text(hasCFSecret.value ? "Saved" : "Optional client secret"))
+                .autocorrectionDisabled()
+                #if !os(macOS)
+                .textInputAutocapitalization(.never)
+                #endif
+            if API.credentials.hasCFAccessServiceToken {
+                Label("Permanent Cloudflare Access token saved", systemImage: "checkmark.shield.fill")
+                    .font(.caption)
+                    .foregroundStyle(Color.personal)
+            }
+            Button {
+                saveAndTest()
+            } label: {
+                HStack(spacing: 8) {
+                    if testing.value { ProgressView().controlSize(.small) }
+                    Text(testing.value ? "Saving & Testing…" : "Save & Test Server Settings")
+                }
+            }
+            .disabled(testing.value)
+            if hasCFSecret.value || !cfClientId.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button("Clear Cloudflare token", role: .destructive) {
+                    cfClientId.value = ""
+                    cfClientSecret.value = ""
+                    API.update {
+                        $0.cfAccessClientId = nil
+                        $0.cfAccessClientSecret = nil
+                    }
+                    hasCFSecret.value = false
+                    done("Cleared Cloudflare Access token. Browser sign-in will be used.")
+                }
+            }
+            if hasToken.value || hasCFSecret.value || API.credentials.server != nil {
                 Button("Forget token and use the usual server", role: .destructive) {
                     address.value = ""
                     token.value = ""
+                    cfClientId.value = ""
+                    cfClientSecret.value = ""
                     API.update { $0 = Credentials() }
                     done("Back to the usual server. Sign in again if asked.")
                 }
             }
         } header: {
-            Text("Server")
+            Text("Cloudflare Access (Permanent Login)")
         } footer: {
-            Text(message.value ?? "Leave empty unless you reach Lumetto another way, such as over Tailscale.")
+            Text(message.value ?? "Paste a Cloudflare Zero Trust Service Token (Client ID & Secret) backed by a Service Auth policy to stay signed in without periodic browser logins.")
         }
     }
 
-    private func save() {
+    private func saveAndTest() {
         let typed = address.value.trimmingCharacters(in: .whitespacesAndNewlines)
         let url = typed.isEmpty ? nil : ServerAddress.url(typed)
         guard typed.isEmpty || url != nil else {
@@ -400,22 +449,171 @@ struct ServerSettings: View {
             return
         }
         let server = url.flatMap { $0 == ServerAddress.usual ? nil : $0.absoluteString }
-        let new = token.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newToken = token.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let typedId = cfClientId.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newSecret = cfClientSecret.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let serverChanged = API.credentials.server != server
+        let existingSecret = serverChanged ? nil : API.credentials.cfAccessClientSecret
+        let willHaveId = !typedId.isEmpty
+        let willHaveSecret = !newSecret.isEmpty || (willHaveId && existingSecret != nil)
+        if willHaveId != willHaveSecret {
+            message.value = "Enter both CF Client ID and CF Client Secret."
+            return
+        }
+
         API.update {
-            // A cookie or token belongs to the server it was made for.
-            if $0.server != server { ($0.cookie, $0.token) = (nil, nil) }
+            // Credentials belong to the server they were made for.
+            if serverChanged {
+                $0.cookie = nil
+                $0.token = nil
+                $0.cfAccessClientId = nil
+                $0.cfAccessClientSecret = nil
+            }
             $0.server = server
-            if !new.isEmpty { $0.token = new }
+            if !newToken.isEmpty { $0.token = newToken }
+            if typedId.isEmpty {
+                $0.cfAccessClientId = nil
+                $0.cfAccessClientSecret = nil
+            } else {
+                $0.cfAccessClientId = typedId
+                if !newSecret.isEmpty { $0.cfAccessClientSecret = newSecret }
+                $0.cookie = nil
+            }
         }
         address.value = server ?? ""
         token.value = ""
-        done("Saved")
+        cfClientSecret.value = ""
+        hasToken.value = API.credentials.token != nil
+        hasCFSecret.value = API.credentials.cfAccessClientSecret != nil
+
+        guard server != nil || API.credentials.hasCFAccessServiceToken else {
+            done("Saved")
+            return
+        }
+        testing.value = true
+        message.value = "Testing connection…"
+        Task { @MainActor in
+            defer { testing.value = false }
+            do {
+                try await API.testConnection()
+                done("Saved & connected")
+            } catch is NeedsSignIn {
+                if API.credentials.hasCFAccessServiceToken {
+                    done("Saved, but Cloudflare asked to sign in — verify your Access app has a Service Auth policy for this token.")
+                } else {
+                    done("Saved — sign in when prompted.")
+                }
+            } catch {
+                done("Saved — couldn’t reach server: \(error.localizedDescription)")
+            }
+        }
     }
 
     private func done(_ text: String) {
         hasToken.value = API.credentials.token != nil
+        hasCFSecret.value = API.credentials.cfAccessClientSecret != nil
         message.value = text
         changed()
+    }
+}
+
+/// Compact Service Token form shown inside the Sign-In sheet on macOS and iOS.
+/// Uses Box/@StateObject (no @State in SPM targets).
+struct ServiceTokenSignInView: View {
+    let onSignedIn: () -> Void
+    @StateObject private var clientId = Box(API.credentials.cfAccessClientId ?? "")
+    @StateObject private var clientSecret = Box("")
+    @StateObject private var busy = Box(false)
+    @StateObject private var message = Box<String?>(nil)
+
+    private var hasSavedSecret: Bool { API.credentials.cfAccessClientSecret != nil }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("CF Client ID", text: $clientId.value, prompt: Text("Ends in .access"))
+                    .autocorrectionDisabled()
+                    #if !os(macOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                SecureField("CF Client Secret", text: $clientSecret.value, prompt: Text(hasSavedSecret ? "Saved — paste to replace" : "Client secret"))
+                    .autocorrectionDisabled()
+                    #if !os(macOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                Button {
+                    connect()
+                } label: {
+                    HStack(spacing: 8) {
+                        if busy.value { ProgressView().controlSize(.small) }
+                        Text(busy.value ? "Verifying…" : "Save & Connect")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.brass)
+                .disabled(busy.value)
+            } header: {
+                Text("Cloudflare Access Service Token")
+            } footer: {
+                Text(message.value ?? "Create a Service Token in Cloudflare Zero Trust, attach it to your Lumetto Access app with a Service Auth policy, and paste both values here to stay permanently signed in.")
+                    .foregroundStyle(message.value != nil ? Color.danger : .secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func connect() {
+        let id = clientId.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secret = clientSecret.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalSecret = secret.isEmpty ? API.credentials.cfAccessClientSecret : secret
+        guard !id.isEmpty, let finalSecret, !finalSecret.isEmpty else {
+            message.value = "Enter both CF Client ID and CF Client Secret."
+            return
+        }
+        API.update {
+            $0.cfAccessClientId = id
+            $0.cfAccessClientSecret = finalSecret
+            $0.cookie = nil
+        }
+        busy.value = true
+        message.value = nil
+        Task { @MainActor in
+            defer { busy.value = false }
+            do {
+                try await API.testConnection()
+                clientSecret.value = ""
+                onSignedIn()
+            } catch is NeedsSignIn {
+                message.value = "Cloudflare rejected this token. Confirm your Access app has a Service Auth policy (not Allow) covering this Service Token."
+            } catch {
+                message.value = "Could not connect: \(error.localizedDescription)"
+            }
+        }
+    }
+}
+
+/// Sign-in sheet picker allowing switch between Browser Sign In and permanent Service Token.
+struct SignInSheetContent: View {
+    let onSignedIn: () -> Void
+    @StateObject private var mode = Box(API.credentials.hasCFAccessServiceToken ? 1 : 0)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Sign-in method", selection: $mode.value) {
+                Text("Browser Sign In").tag(0)
+                Text("Service Token").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            Divider()
+            if mode.value == 0 {
+                SignInView(onSignedIn: onSignedIn)
+            } else {
+                ServiceTokenSignInView(onSignedIn: onSignedIn)
+            }
+        }
     }
 }
 

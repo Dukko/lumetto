@@ -11,19 +11,56 @@ public struct Credentials: Codable, Equatable, Sendable {
     public var token: String?
     /// Another address for the server. Nil is the usual one.
     public var server: String?
+    /// Optional Cloudflare Access Service Token credentials for permanent non-interactive login.
+    public var cfAccessClientId: String?
+    public var cfAccessClientSecret: String?
 
-    public init(cookie: String? = nil, token: String? = nil, server: String? = nil) {
+    public init(
+        cookie: String? = nil,
+        token: String? = nil,
+        server: String? = nil,
+        cfAccessClientId: String? = nil,
+        cfAccessClientSecret: String? = nil
+    ) {
         self.cookie = cookie
         self.token = token
         self.server = server
+        self.cfAccessClientId = cfAccessClientId
+        self.cfAccessClientSecret = cfAccessClientSecret
     }
 
-    public var isEmpty: Bool { cookie == nil && token == nil && server == nil }
+    public var hasCFAccessServiceToken: Bool {
+        !(cfAccessClientId?.isEmpty ?? true) && !(cfAccessClientSecret?.isEmpty ?? true)
+    }
+
+    public var isEmpty: Bool {
+        cookie == nil && token == nil && server == nil && cfAccessClientId == nil && cfAccessClientSecret == nil
+    }
     public var serverURL: URL { server.flatMap(ServerAddress.url) ?? ServerAddress.usual }
 
     public func sign(_ request: inout URLRequest) {
-        if let cookie { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        if hasCFAccessServiceToken, let cfAccessClientId, let cfAccessClientSecret {
+            request.setValue(cfAccessClientId, forHTTPHeaderField: "CF-Access-Client-Id")
+            request.setValue(cfAccessClientSecret, forHTTPHeaderField: "CF-Access-Client-Secret")
+        } else if let cookie {
+            request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        }
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+    }
+
+    /// Strips sensitive auth headers before following a redirect to a different host.
+    public static func strippedCrossOriginRedirect(_ newRequest: URLRequest, originalHost: String?) -> URLRequest {
+        let targetHost = newRequest.url?.host?.lowercased()
+        let originHost = originalHost?.lowercased()
+        guard let originHost, targetHost == originHost else {
+            var copy = newRequest
+            copy.setValue(nil, forHTTPHeaderField: "CF-Access-Client-Id")
+            copy.setValue(nil, forHTTPHeaderField: "CF-Access-Client-Secret")
+            copy.setValue(nil, forHTTPHeaderField: "Authorization")
+            copy.setValue(nil, forHTTPHeaderField: "Cookie")
+            return copy
+        }
+        return newRequest
     }
 }
 

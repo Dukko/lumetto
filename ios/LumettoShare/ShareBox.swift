@@ -2,11 +2,24 @@ import Foundation
 
 /// What the share sheet gets from the app, and how it saves what the phone can't save itself.
 /// The App Group folder is described in `Shared.swift`, the sign-in in `SessionStore.swift`.
+private final class ShareRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(Credentials.strippedCrossOriginRedirect(request, originalHost: task.originalRequest?.url?.host))
+    }
+}
+
 enum ShareBox {
     /// Saved: the server has it. Queued: the app sends it the next time it is opened.
     enum Outcome { case saved, queued }
 
-    private static let urlSession = URLSession(configuration: .ephemeral)
+    private static let redirectDelegate = ShareRedirectDelegate()
+    private static let urlSession = URLSession(configuration: .ephemeral, delegate: redirectDelegate, delegateQueue: nil)
 
     private struct ServerError: LocalizedError { let errorDescription: String? }
 
@@ -34,7 +47,7 @@ enum ShareBox {
 
     static func add(_ path: String, _ body: [String: Any]) async throws -> Outcome {
         let saved = SessionStore.shared.load()
-        guard saved.cookie != nil || saved.token != nil else { return try queue(path, body) }
+        guard saved.cookie != nil || saved.token != nil || saved.hasCFAccessServiceToken else { return try queue(path, body) }
         let server = saved.serverURL
         var request = URLRequest(url: URL(string: "/api/v1" + path, relativeTo: server)!, timeoutInterval: 12)
         request.httpMethod = "POST"

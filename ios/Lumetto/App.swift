@@ -215,7 +215,7 @@ struct RootView: View {
         .sheet(item: $mobile.route) { RouteSheet(route: $0).toastOverlay() }
         .sheet(isPresented: $store.needsSignIn) {
             NavigationStack {
-                SignInView {
+                SignInSheetContent {
                     store.needsSignIn = false
                     Task { await mobile.reload(force: true) }
                 }
@@ -225,7 +225,7 @@ struct RootView: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { store.needsSignIn = false } }
                     // The way out when the address or token in Settings is wrong.
-                    if API.credentials.server != nil || API.credentials.token != nil {
+                    if API.credentials.server != nil || API.credentials.token != nil || API.credentials.hasCFAccessServiceToken {
                         ToolbarItem(placement: .primaryAction) {
                             Button("Use usual server") {
                                 API.update { $0 = Credentials() }

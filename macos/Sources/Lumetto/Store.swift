@@ -606,7 +606,12 @@ final class Store: ObservableObject {
         await WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
                                                       modifiedSince: .distantPast)
         removeSavedCopy()
-        API.update { $0.cookie = nil; $0.token = nil }
+        API.update {
+            $0.cookie = nil
+            $0.token = nil
+            $0.cfAccessClientId = nil
+            $0.cfAccessClientSecret = nil
+        }
         forgetPending()
         Alerts.shared.clear()
         data = Overview()

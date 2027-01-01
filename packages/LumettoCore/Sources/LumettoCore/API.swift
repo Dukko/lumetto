@@ -17,8 +17,21 @@ public struct NeedsSignIn: LocalizedError {
     public var errorDescription: String? { "Sign in to continue." }
 }
 
+private final class SameHostRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(Credentials.strippedCrossOriginRedirect(request, originalHost: task.originalRequest?.url?.host))
+    }
+}
+
 public enum API {
-    private static let session = URLSession(configuration: .ephemeral)
+    private static let redirectDelegate = SameHostRedirectDelegate()
+    private static let session = URLSession(configuration: .ephemeral, delegate: redirectDelegate, delegateQueue: nil)
 
     nonisolated(unsafe) private static var held: Credentials?
     /// The saved sign-in, token and address.
@@ -47,6 +60,11 @@ public enum API {
 
     public static func escape(_ part: String) -> String {
         part.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-_.~")))!
+    }
+
+    @MainActor
+    public static func testConnection(timeout: TimeInterval = 15) async throws {
+        _ = try await send("GET", "/overview", query: ["days": "1"], timeout: timeout)
     }
 
     @MainActor
@@ -142,12 +160,25 @@ public enum API {
         var request = URLRequest(url: components.url!)
         request.httpMethod = method
         request.httpShouldHandleCookies = false
+        let creds = credentials
+        if creds.hasCFAccessServiceToken {
+            Credentials(
+                token: creds.token,
+                cfAccessClientId: creds.cfAccessClientId,
+                cfAccessClientSecret: creds.cfAccessClientSecret
+            ).sign(&request)
+            return request
+        }
         let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
             .filter { serverURL.host()!.hasSuffix($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) }
-        for (field, value) in HTTPCookie.requestHeaderFields(with: cookies) {
-            request.setValue(value, forHTTPHeaderField: field)
+        if !cookies.isEmpty {
+            for (field, value) in HTTPCookie.requestHeaderFields(with: cookies) {
+                request.setValue(value, forHTTPHeaderField: field)
+            }
+        } else if let savedCookie = creds.cookie {
+            request.setValue(savedCookie, forHTTPHeaderField: "Cookie")
         }
-        Credentials(token: credentials.token).sign(&request)
+        Credentials(token: creds.token).sign(&request)
         return request
     }
 }

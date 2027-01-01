@@ -302,6 +302,42 @@ final class SessionStoreTests: XCTestCase {
         Credentials(cookie: "a=1", token: "lm_x").sign(&request)
         XCTAssertEqual(request.value(forHTTPHeaderField: "Cookie"), "a=1")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer lm_x")
+
+        // Service Token requires both Client ID and Client Secret, and omits Cookie when active.
+        XCTAssertFalse(Credentials(cfAccessClientId: "id.access").hasCFAccessServiceToken)
+        XCTAssertFalse(Credentials(cfAccessClientSecret: "secret").hasCFAccessServiceToken)
+        let cfCreds = Credentials(cookie: "stale=1", token: "lm_y", cfAccessClientId: "id.access", cfAccessClientSecret: "sec123")
+        XCTAssertTrue(cfCreds.hasCFAccessServiceToken)
+        var cfRequest = URLRequest(url: URL(string: "https://desk.example.com/api/v1/overview")!)
+        cfCreds.sign(&cfRequest)
+        XCTAssertEqual(cfRequest.value(forHTTPHeaderField: "CF-Access-Client-Id"), "id.access")
+        XCTAssertEqual(cfRequest.value(forHTTPHeaderField: "CF-Access-Client-Secret"), "sec123")
+        XCTAssertEqual(cfRequest.value(forHTTPHeaderField: "Authorization"), "Bearer lm_y")
+        XCTAssertNil(cfRequest.value(forHTTPHeaderField: "Cookie"))
+
+        // Backward-compatible decoding of legacy JSON and round-trip encoding with CF fields.
+        let legacy = try? JSONDecoder().decode(Credentials.self, from: Data(#"{"cookie":"a=1","token":"lm_x"}"#.utf8))
+        XCTAssertEqual(legacy?.cookie, "a=1")
+        XCTAssertNil(legacy?.cfAccessClientId)
+        XCTAssertNil(legacy?.cfAccessClientSecret)
+        let roundTrip = (try? JSONEncoder().encode(cfCreds)).flatMap { try? JSONDecoder().decode(Credentials.self, from: $0) }
+        XCTAssertEqual(roundTrip, cfCreds)
+
+        // Cross-origin redirects strip sensitive headers; same-host redirects keep them.
+        var sameHost = cfRequest
+        sameHost.url = URL(string: "https://desk.example.com/api/v1/other")!
+        let kept = Credentials.strippedCrossOriginRedirect(sameHost, originalHost: "desk.example.com")
+        XCTAssertEqual(kept.value(forHTTPHeaderField: "CF-Access-Client-Id"), "id.access")
+        XCTAssertEqual(kept.value(forHTTPHeaderField: "CF-Access-Client-Secret"), "sec123")
+        XCTAssertEqual(kept.value(forHTTPHeaderField: "Authorization"), "Bearer lm_y")
+
+        var crossHost = cfRequest
+        crossHost.url = URL(string: "https://login.cloudflareaccess.com/cdn-cgi/access/login")!
+        let stripped = Credentials.strippedCrossOriginRedirect(crossHost, originalHost: "desk.example.com")
+        XCTAssertNil(stripped.value(forHTTPHeaderField: "CF-Access-Client-Id"))
+        XCTAssertNil(stripped.value(forHTTPHeaderField: "CF-Access-Client-Secret"))
+        XCTAssertNil(stripped.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertNil(stripped.value(forHTTPHeaderField: "Cookie"))
     }
 }
 

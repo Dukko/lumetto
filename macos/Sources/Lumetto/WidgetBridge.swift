@@ -27,10 +27,12 @@ enum WidgetBridge {
     static func publish(overview raw: Data?) async {
         guard Shared.folder != nil else { return }
         if let raw { Shared.write(raw, .overview) }
-        let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
-            .filter { serverURL.host()!.hasSuffix($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) }
-        if let cookie = HTTPCookie.requestHeaderFields(with: cookies)["Cookie"], cookie != API.credentials.cookie {
-            API.update { $0.cookie = cookie }
+        if !API.credentials.hasCFAccessServiceToken {
+            let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+                .filter { serverURL.host()!.hasSuffix($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) }
+            if let cookie = HTTPCookie.requestHeaderFields(with: cookies)["Cookie"], cookie != API.credentials.cookie {
+                API.update { $0.cookie = cookie }
+            }
         }
         reload()
     }

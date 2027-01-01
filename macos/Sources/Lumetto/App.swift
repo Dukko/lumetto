@@ -148,14 +148,14 @@ struct ContentView: View {
         }
         .sheet(isPresented: $store.needsSignIn) {
             VStack(spacing: 0) {
-                SignInView {
+                SignInSheetContent {
                     store.needsSignIn = false
                     Task { await store.refresh() }
                 }
                 Divider()
                 HStack {
                     // The way out when the address or token in Settings is wrong.
-                    if API.credentials.server != nil || API.credentials.token != nil {
+                    if API.credentials.server != nil || API.credentials.token != nil || API.credentials.hasCFAccessServiceToken {
                         Button("Use Usual Server") {
                             API.update { $0 = Credentials() }
                             store.needsSignIn = false
@@ -166,7 +166,7 @@ struct ContentView: View {
                     Button("Cancel") { store.needsSignIn = false }.keyboardShortcut(.cancelAction)
                 }.padding(8)
             }
-            .frame(width: 520, height: 620)
+            .frame(width: 520, height: 640)
         }
         .task { await store.refresh() }
         .task { await store.startEventKit() }
@@ -178,7 +178,7 @@ struct ContentView: View {
                 && defaults.object(forKey: "theme") == nil
                 && !defaults.bool(forKey: WhatsNewState.launchedKey)
             let macOnboarded = defaults.object(forKey: MacSetupAssistantView.completedKey) as? Bool
-                ?? (!isFresh || API.credentials.cookie != nil || API.credentials.token != nil)
+                ?? (!isFresh || API.credentials.cookie != nil || API.credentials.token != nil || API.credentials.hasCFAccessServiceToken)
             if macOnboarded {
                 defaults.set(true, forKey: MacSetupAssistantView.completedKey)
             }
