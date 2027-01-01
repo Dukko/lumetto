@@ -68,9 +68,24 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 28
+    public static let currentBuild: Int = 29
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.1-b29",
+            displayVersion: "1.1 (29)",
+            build: 29,
+            tag: "v1.1-b29",
+            date: "2027-01-01",
+            headline: nil,
+            subtitle: nil,
+            highlights: [],
+            added: [],
+            fixed: [],
+            changed: [
+                "Add timeline event resize lips and fix widget Service Token auth",
+            ]
+        ),
         ReleaseEntry(
             id: "v1.1-b28",
             displayVersion: "1.1 (28)",
