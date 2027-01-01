@@ -54,12 +54,14 @@ class CacheStore:
         self._lock = threading.Lock()
         self._conn: sqlite3.Connection | None = None
         self._conn_path: str | None = None
+        self._mem: dict[tuple[str, str], tuple[Any, str, float]] = {}
 
     def _db_path(self) -> Path:
         return Path(config.CACHE_DB_PATH)
 
     def close(self) -> None:
         with self._lock:
+            self._mem.clear()
             if self._conn is not None:
                 try:
                     self._conn.close()
@@ -108,6 +110,18 @@ class CacheStore:
         return conn
 
     def get(self, key: str) -> dict[str, Any] | None:
+        db_key = str(self._db_path())
+        mem_key = (db_key, key)
+        with self._lock:
+            hit = self._mem.get(mem_key)
+            if hit is not None:
+                payload, etag, fetched_at = hit
+                return {
+                    "payload": dict(payload) if isinstance(payload, dict) else payload,
+                    "etag": etag,
+                    "fetched_at": fetched_at,
+                    "age_seconds": max(0.0, time.time() - fetched_at),
+                }
         try:
             with self._lock:
                 conn = self._conn_locked()
@@ -124,17 +138,21 @@ class CacheStore:
         except ValueError:
             return None
         fetched_at = float(row[2])
+        etag = row[1]
+        with self._lock:
+            self._mem[mem_key] = (payload, etag, fetched_at)
         return {
-            "payload": payload,
-            "etag": row[1],
+            "payload": dict(payload) if isinstance(payload, dict) else payload,
+            "etag": etag,
             "fetched_at": fetched_at,
             "age_seconds": max(0.0, time.time() - fetched_at),
         }
 
     def set(self, key: str, payload: Any) -> tuple[str, bool]:
-        etag = _hash_payload(payload)
-        encoded = json.dumps(payload, separators=(",", ":"), default=str)
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+        etag = hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
         now = time.time()
+        db_key = str(self._db_path())
         changed = True
         try:
             with self._lock:
@@ -154,13 +172,16 @@ class CacheStore:
                     (key, encoded, etag, now),
                 )
                 conn.commit()
+                self._mem[(db_key, key)] = (payload, etag, now)
         except sqlite3.Error:
             pass
         return etag, changed
 
     def delete(self, key: str) -> None:
+        db_key = str(self._db_path())
         try:
             with self._lock:
+                self._mem.pop((db_key, key), None)
                 conn = self._conn_locked()
                 conn.execute("DELETE FROM snapshots WHERE key = ?", (key,))
                 conn.commit()
@@ -168,8 +189,11 @@ class CacheStore:
             pass
 
     def delete_prefix(self, prefix: str) -> None:
+        db_key = str(self._db_path())
         try:
             with self._lock:
+                for mk in [k for k in self._mem if k[0] == db_key and k[1].startswith(prefix)]:
+                    self._mem.pop(mk, None)
                 conn = self._conn_locked()
                 conn.execute("DELETE FROM snapshots WHERE key LIKE ?", (f"{prefix}%",))
                 conn.commit()
@@ -178,8 +202,15 @@ class CacheStore:
 
     def prune_prefix(self, prefix: str, max_age_seconds: float) -> int:
         cutoff = time.time() - max_age_seconds
+        db_key = str(self._db_path())
         try:
             with self._lock:
+                for mk in [
+                    k
+                    for k, (_, _, fetched_at) in self._mem.items()
+                    if k[0] == db_key and k[1].startswith(prefix) and fetched_at < cutoff
+                ]:
+                    self._mem.pop(mk, None)
                 conn = self._conn_locked()
                 cur = conn.execute(
                     "DELETE FROM snapshots WHERE key LIKE ? AND fetched_at < ?",
@@ -343,21 +374,24 @@ class SyncHub:
             if cached and cached["age_seconds"] <= self.ttl_seconds:
                 cals = list((cached["payload"] or {}).get("calendars") or [])
                 return cals, None
-        client = self._skykeep_client(cfg)
-        if not client.resolve_binary():
-            stale = self.cache.get("icloud:calendars")
-            stale_cals = list((stale["payload"] or {}).get("calendars") or []) if stale else []
-            return stale_cals, "SkyKeep unavailable"
-        try:
-            cals = await asyncio.to_thread(client.get_calendars)
-        except SkyKeepError as exc:
-            stale = self.cache.get("icloud:calendars")
-            if stale:
-                stale_cals = list((stale["payload"] or {}).get("calendars") or [])
-                return stale_cals, f"SkyKeep failed ({exc.code}); showing last cached iCloud calendars"
-            return [], str(exc)
-        self.cache.set("icloud:calendars", {"calendars": cals})
-        return cals, None
+        async def _fetch_cals() -> tuple[list[dict[str, Any]], str | None]:
+            client = self._skykeep_client(cfg)
+            if not client.resolve_binary():
+                stale = self.cache.get("icloud:calendars")
+                stale_cals = list((stale["payload"] or {}).get("calendars") or []) if stale else []
+                return stale_cals, "SkyKeep unavailable"
+            try:
+                cals = await asyncio.to_thread(client.get_calendars)
+            except SkyKeepError as exc:
+                stale = self.cache.get("icloud:calendars")
+                if stale:
+                    stale_cals = list((stale["payload"] or {}).get("calendars") or [])
+                    return stale_cals, f"SkyKeep failed ({exc.code}); showing last cached iCloud calendars"
+                return [], str(exc)
+            self.cache.set("icloud:calendars", {"calendars": cals})
+            return cals, None
+
+        return await self._coalesce("icloud:calendars", _fetch_cals)
 
     async def _get_icloud_events(
         self,
@@ -394,26 +428,29 @@ class SyncHub:
                 evs = list((cached["payload"] or {}).get("events") or [])
                 return _filter(evs), "skykeep", None
 
-        client = self._skykeep_client(cfg)
-        if not client.resolve_binary():
-            stale = self.cache.get("icloud:events")
-            if stale:
-                evs = list((stale["payload"] or {}).get("events") or [])
-                return _filter(evs), "skykeep-cached", "iCloud sync failed; showing cached events (binary_missing)"
-            return [], "skykeep-error", "SkyKeep binary not found."
+        async def _fetch_ic_events() -> tuple[list[dict[str, Any]], str, str | None]:
+            client = self._skykeep_client(cfg)
+            if not client.resolve_binary():
+                stale = self.cache.get("icloud:events")
+                if stale:
+                    evs = list((stale["payload"] or {}).get("events") or [])
+                    return _filter(evs), "skykeep-cached", "iCloud sync failed; showing cached events (binary_missing)"
+                return [], "skykeep-error", "SkyKeep binary not found."
 
-        try:
-            data = await asyncio.to_thread(client.get_events, days=days_needed)
-        except SkyKeepError as exc:
-            stale = self.cache.get("icloud:events")
-            if stale:
-                evs = list((stale["payload"] or {}).get("events") or [])
-                return _filter(evs), "skykeep-cached", f"iCloud sync failed; showing cached events ({exc.code})"
-            return [], "skykeep-error", str(exc)
+            try:
+                data = await asyncio.to_thread(client.get_events, days=days_needed)
+            except SkyKeepError as exc:
+                stale = self.cache.get("icloud:events")
+                if stale:
+                    evs = list((stale["payload"] or {}).get("events") or [])
+                    return _filter(evs), "skykeep-cached", f"iCloud sync failed; showing cached events ({exc.code})"
+                return [], "skykeep-error", str(exc)
 
-        self.cache.set("icloud:events", data)
-        self.cache.set("icloud:calendars", {"calendars": data.get("calendars") or []})
-        return _filter(list(data.get("events") or [])), "skykeep", None
+            self.cache.set("icloud:events", data)
+            self.cache.set("icloud:calendars", {"calendars": data.get("calendars") or []})
+            return _filter(list(data.get("events") or [])), "skykeep", None
+
+        return await self._coalesce(f"icloud:events:{days_needed}", _fetch_ic_events)
 
     async def get_calendars(
         self,
@@ -441,14 +478,18 @@ class SyncHub:
                             ),
                             "errors": dict(payload.get("errors") or {}),
                         }
-            data = await gcal.list_calendars(
-                accounts=["work", "personal"],
-                client_id=cfg["google_client_id"],
-                client_secret=cfg["google_client_secret"],
-                include_meta=True,
-            )
-            if not data.get("errors"):
-                self.cache.set("calendar:list", data)
+            async def _fetch_gcal_list() -> dict[str, Any]:
+                data = await gcal.list_calendars(
+                    accounts=["work", "personal"],
+                    client_id=cfg["google_client_id"],
+                    client_secret=cfg["google_client_secret"],
+                    include_meta=True,
+                )
+                if not data.get("errors"):
+                    self.cache.set("calendar:list", data)
+                return data
+
+            data = await self._coalesce("calendar:list", _fetch_gcal_list)
             cals = data.get("calendars") or []
             return {
                 "calendars": (
@@ -546,6 +587,24 @@ class SyncHub:
             range_key = f"calendar:all:range:{','.join(sorted(accts))}:{_range_cache_part(start_iso, req_s)}:{_range_cache_part(end_iso, req_e)}"
             cals_by_acct: dict[str, list[dict[str, Any]]] = {}
             if not force_refresh:
+                default_all = self.cache.get("calendar:all:default")
+                if default_all and default_all["age_seconds"] <= self.ttl_seconds:
+                    meta = default_all["payload"]
+                    win_s = config.parse_iso(meta.get("windowStart"), default_tz=tz)
+                    win_e = config.parse_iso(meta.get("windowEnd"), default_tz=tz)
+                    if req_s and req_e and win_s and win_e and req_s >= win_s and req_e <= win_e:
+                        acct_set = set(accts)
+                        filtered = [
+                            ev for ev in (meta.get("events") or [])
+                            if ev.get("account") in acct_set and _event_overlaps(ev, req_s, req_e, tz)
+                        ]
+                        return {
+                            "events": filtered,
+                            "sources": {k: v for k, v in (meta.get("sources") or {}).items() if k in acct_set},
+                            "errors": {k: v for k, v in (meta.get("errors") or {}).items() if k in acct_set},
+                            "fetchedAt": meta.get("fetchedAt"),
+                            "cached": True,
+                        }
                 range_entry = self.cache.get(range_key)
                 if range_entry and range_entry["age_seconds"] <= self.ttl_seconds:
                     data = dict(range_entry["payload"])
@@ -557,26 +616,30 @@ class SyncHub:
                         acct_name = cal.get("account")
                         if acct_name:
                             cals_by_acct.setdefault(acct_name, []).append(cal)
-            kwargs: dict[str, Any] = {"all_calendars": True}
-            if cals_by_acct:
-                kwargs["calendars_by_account"] = cals_by_acct
-            data = await gcal.list_events(
-                start_iso=start_iso,
-                end_iso=end_iso,
-                accounts=accts,
-                client_id=cfg["google_client_id"],
-                client_secret=cfg["google_client_secret"],
-                **kwargs,
-            )
-            if not data.get("errors"):
-                data_to_store = {
-                    **data,
-                    "windowStart": start_iso,
-                    "windowEnd": end_iso,
-                    "fetchedAt": data.get("fetchedAt") or datetime.now(timezone.utc).isoformat(),
-                }
-                self.cache.set(range_key, data_to_store)
-            return data
+
+            async def _fetch_all() -> dict[str, Any]:
+                kwargs: dict[str, Any] = {"all_calendars": True}
+                if cals_by_acct:
+                    kwargs["calendars_by_account"] = cals_by_acct
+                data = await gcal.list_events(
+                    start_iso=start_iso,
+                    end_iso=end_iso,
+                    accounts=accts,
+                    client_id=cfg["google_client_id"],
+                    client_secret=cfg["google_client_secret"],
+                    **kwargs,
+                )
+                if not data.get("errors"):
+                    data_to_store = {
+                        **data,
+                        "windowStart": start_iso,
+                        "windowEnd": end_iso,
+                        "fetchedAt": data.get("fetchedAt") or datetime.now(timezone.utc).isoformat(),
+                    }
+                    self.cache.set(range_key, data_to_store)
+                return data
+
+            return await self._coalesce(range_key, _fetch_all)
 
         if not force_refresh:
             default_entry = self.cache.get("calendar:default")
@@ -607,58 +670,81 @@ class SyncHub:
         else:
             range_key = f"calendar:range:{','.join(sorted(accts))}:{_range_cache_part(start_iso, req_s)}:{_range_cache_part(end_iso, req_e)}"
 
-        data = await gcal.list_events(
-            start_iso=start_iso,
-            end_iso=end_iso,
-            accounts=accts,
-            client_id=cfg["google_client_id"],
-            client_secret=cfg["google_client_secret"],
-        )
-        # Store fetched snapshot if no hard errors or nothing cached yet
-        if not data.get("errors"):
-            data_to_store = {
-                **data,
-                "windowStart": start_iso,
-                "windowEnd": end_iso,
-                "fetchedAt": data.get("fetchedAt") or datetime.now(timezone.utc).isoformat(),
-            }
-            if set(accts) == {"work", "personal"}:
-                def_s, def_e = self._default_calendar_window(cfg["timezone"])
-                ds, de = config.parse_iso(def_s, default_tz=tz), config.parse_iso(def_e, default_tz=tz)
-                if req_s and req_e and ds and de and req_s <= ds and req_e >= de:
-                    etag, changed = self.cache.set("calendar:default", data_to_store)
-                    if changed and force_refresh:
-                        self.broadcast("calendar", action="sync", etag=etag)
+        async def _fetch_primary() -> dict[str, Any]:
+            data = await gcal.list_events(
+                start_iso=start_iso,
+                end_iso=end_iso,
+                accounts=accts,
+                client_id=cfg["google_client_id"],
+                client_secret=cfg["google_client_secret"],
+            )
+            # Store fetched snapshot if no hard errors or nothing cached yet
+            if not data.get("errors"):
+                data_to_store = {
+                    **data,
+                    "windowStart": start_iso,
+                    "windowEnd": end_iso,
+                    "fetchedAt": data.get("fetchedAt") or datetime.now(timezone.utc).isoformat(),
+                }
+                if set(accts) == {"work", "personal"}:
+                    def_s, def_e = self._default_calendar_window(cfg["timezone"])
+                    ds, de = config.parse_iso(def_s, default_tz=tz), config.parse_iso(def_e, default_tz=tz)
+                    if req_s and req_e and ds and de and req_s <= ds and req_e >= de:
+                        etag, changed = self.cache.set("calendar:default", data_to_store)
+                        if changed and force_refresh:
+                            self.broadcast("calendar", action="sync", etag=etag)
+                    else:
+                        self.cache.set(range_key, data_to_store)
                 else:
                     self.cache.set(range_key, data_to_store)
-            else:
-                self.cache.set(range_key, data_to_store)
-        return data
+            return data
+
+        return await self._coalesce(range_key, _fetch_primary)
 
     async def refresh_default_calendar(self, cfg: dict[str, Any]) -> bool:
         start_iso, end_iso = self._default_calendar_window(cfg["timezone"])
+        cals_by_acct: dict[str, list[dict[str, Any]]] = {}
+        try:
+            cal_list = await self.get_calendars(cfg, include_meta=True)
+            for cal in cal_list.get("calendars") or []:
+                acct_name = cal.get("account")
+                if acct_name:
+                    cals_by_acct.setdefault(acct_name, []).append(cal)
+        except Exception:
+            pass
+        kwargs: dict[str, Any] = {"all_calendars": True}
+        if cals_by_acct:
+            kwargs["calendars_by_account"] = cals_by_acct
         data = await gcal.list_events(
             start_iso=start_iso,
             end_iso=end_iso,
             accounts=["work", "personal"],
             client_id=cfg["google_client_id"],
             client_secret=cfg["google_client_secret"],
+            **kwargs,
         )
         if data.get("errors"):
             self._poll_errors["calendar"] = "; ".join(f"{k}: {v}" for k, v in data["errors"].items())
             return False
         self._poll_errors.pop("calendar", None)
-        payload = {
+        fetched_at = data.get("fetchedAt") or datetime.now(timezone.utc).isoformat()
+        all_payload = {
             **data,
             "windowStart": start_iso,
             "windowEnd": end_iso,
-            "fetchedAt": data.get("fetchedAt") or datetime.now(timezone.utc).isoformat(),
+            "fetchedAt": fetched_at,
         }
-        etag, changed = self.cache.set("calendar:default", payload)
+        primary_payload = {
+            **all_payload,
+            "events": [ev for ev in (data.get("events") or []) if ev.get("calendarId") == "primary"],
+        }
+        etag_all, changed_all = self.cache.set("calendar:all:default", all_payload)
+        etag_pri, changed_pri = self.cache.set("calendar:default", primary_payload)
+        changed = changed_all or changed_pri
         if changed:
             self.cache.delete_prefix("calendar:all:range:")
             self.cache.delete_prefix("calendar:range:")
-            self.broadcast("calendar", action="sync", etag=etag)
+            self.broadcast("calendar", action="sync", etag=etag_all if changed_all else etag_pri)
         return changed
 
     async def get_reminders(self, cfg: dict[str, Any], *, force_refresh: bool = False) -> dict[str, Any]:
@@ -771,7 +857,11 @@ class SyncHub:
                 if days_ahead <= DEFAULT_CAL_FUTURE_DAYS and "calendar" not in self._poll_errors:
                     cached_cal = self.cache.get("calendar:default")
                     if cached_cal and cached_cal["age_seconds"] <= 15.0:
-                        prefetched = cached_cal["payload"]
+                        raw_payload = cached_cal["payload"]
+                        prefetched = {
+                            **raw_payload,
+                            "events": [ev for ev in (raw_payload.get("events") or []) if ev.get("calendarId") == "primary"],
+                        }
                 res = await reconcile_mirrors(cfg, dry_run=False, prefetched_calendar=prefetched)
                 if res.get("toCreate") or res.get("toUpdate") or res.get("toDelete"):
                     self.invalidate("calendar", action="mirror_synced")

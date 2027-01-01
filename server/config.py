@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import os
 import tempfile
@@ -39,6 +40,7 @@ ACCOUNT_META: dict[str, dict[str, str]] = {
 }
 
 _json_lock = threading.RLock()
+_json_cache: dict[str, tuple[int, int, dict[str, Any]]] = {}
 _config_file_cache: tuple[str, float, int, dict[str, Any]] | None = None
 
 
@@ -59,6 +61,23 @@ def _read_json(path: Path) -> dict[str, Any]:
         return {}
 
 
+def _read_json_cached(path: Path) -> dict[str, Any]:
+    path_str = str(path)
+    with _json_lock:
+        try:
+            st = path.stat()
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            _json_cache.pop(path_str, None)
+            return {}
+        hit = _json_cache.get(path_str)
+        if hit and hit[0] == sig[0] and hit[1] == sig[1]:
+            return copy.deepcopy(hit[2])
+        data = _read_json(path)
+        _json_cache[path_str] = (sig[0], sig[1], copy.deepcopy(data))
+        return data
+
+
 def _write_secure_json(path: Path, data: dict[str, Any]) -> None:
     _ensure_data_dir()
     fd, tmp_name = tempfile.mkstemp(dir=str(DATA_DIR), prefix=f".{path.name}.", suffix=".tmp")
@@ -69,6 +88,8 @@ def _write_secure_json(path: Path, data: dict[str, Any]) -> None:
             os.fsync(fh.fileno())
         os.chmod(tmp_name, 0o600)
         os.replace(tmp_name, path)
+        with _json_lock:
+            _json_cache.pop(str(path), None)
     except Exception:
         try:
             os.unlink(tmp_name)
@@ -289,7 +310,7 @@ def clear_config_key(key: str) -> None:
 
 
 def load_google_tokens() -> dict[str, Any]:
-    return _read_json(TOKENS_PATH)
+    return _read_json_cached(TOKENS_PATH)
 
 
 def save_google_token(account: str, token_data: dict[str, Any]) -> None:
@@ -308,7 +329,7 @@ def delete_google_token(account: str) -> None:
 
 
 def load_obsidian_links() -> dict[str, list[str]]:
-    raw = _read_json(OBSIDIAN_LINKS_PATH)
+    raw = _read_json_cached(OBSIDIAN_LINKS_PATH)
     cleaned: dict[str, list[str]] = {}
     for k, v in raw.items():
         if isinstance(v, list):
@@ -331,7 +352,7 @@ def save_obsidian_usage(data: dict[str, Any]) -> None:
 
 
 def load_preferences() -> dict[str, Any]:
-    return _read_json(PREFERENCES_PATH)
+    return _read_json_cached(PREFERENCES_PATH)
 
 
 def save_preferences(data: dict[str, Any]) -> None:
@@ -340,7 +361,7 @@ def save_preferences(data: dict[str, Any]) -> None:
 
 
 def load_api_tokens() -> list[dict[str, Any]]:
-    raw = _read_json(API_TOKENS_PATH)
+    raw = _read_json_cached(API_TOKENS_PATH)
     items = raw.get("tokens")
     return items if isinstance(items, list) else []
 
@@ -351,7 +372,7 @@ def save_api_tokens(tokens: list[dict[str, Any]]) -> None:
 
 
 def load_timeblocks() -> dict[str, dict[str, Any]]:
-    raw = _read_json(TIMEBLOCKS_PATH)
+    raw = _read_json_cached(TIMEBLOCKS_PATH)
     cleaned: dict[str, dict[str, Any]] = {}
     for k, v in raw.items():
         if isinstance(v, dict):
@@ -391,7 +412,7 @@ def save_autoprep_state(state: dict[str, Any]) -> None:
 
 
 def load_granola_auth() -> dict[str, Any]:
-    raw = _read_json(GRANOLA_TOKENS_PATH)
+    raw = _read_json_cached(GRANOLA_TOKENS_PATH)
     if not isinstance(raw.get("clients"), dict):
         raw["clients"] = {}
     return raw

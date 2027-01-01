@@ -60,3 +60,39 @@ def test_obsidian_file_cache_stays_warm_across_invalidate(tmp_path: Path):
     assert reads == ["beta.md"]
     titles = {e["title"] for e in second}
     assert titles == {"Alpha", "Beta Updated"}
+
+
+def test_cache_store_mem_and_config_json_cache(tmp_path: Path, monkeypatch):
+    from server import config, sync
+
+    db = tmp_path / "cache.db"
+    monkeypatch.setattr(config, "CACHE_DB_PATH", db)
+    store = sync.CacheStore()
+    try:
+        etag1, changed1 = store.set("k:1", {"items": [1, 2]})
+        assert changed1 is True
+        etag2, changed2 = store.set("k:1", {"items": [1, 2]})
+        assert etag1 == etag2 and changed2 is False
+
+        # Warm memory hit returns shallow copy
+        got = store.get("k:1")
+        assert got is not None and got["payload"] == {"items": [1, 2]}
+        got["payload"]["cached"] = True
+        assert "cached" not in store.get("k:1")["payload"]
+
+        store.delete_prefix("k:")
+        assert store.get("k:1") is None
+    finally:
+        store.close()
+
+    # _read_json_cached returns deepcopy and invalidates on _write_secure_json
+    jf = tmp_path / "tokens.json"
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    config._write_secure_json(jf, {"work": {"token": "abc"}})
+    d1 = config._read_json_cached(jf)
+    d1["work"]["token"] = "mutated"
+    d2 = config._read_json_cached(jf)
+    assert d2["work"]["token"] == "abc"
+    config._write_secure_json(jf, {"work": {"token": "xyz"}})
+    assert config._read_json_cached(jf)["work"]["token"] == "xyz"
+

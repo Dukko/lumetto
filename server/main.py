@@ -1019,12 +1019,13 @@ async def get_overview(
         "errors": errors,
         "status": status,
     }
+    encoded = json.dumps(payload_out, separators=(",", ":"), default=str)
     etag_val = '"' + _hashlib.sha256(
         json.dumps(stable_for_etag, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
     ).hexdigest()[:16] + '"'
     if not refresh and _etag_matches(request.headers.get("if-none-match"), etag_val):
         return Response(status_code=304, headers={"ETag": etag_val})
-    return JSONResponse(content=payload_out, headers={"ETag": etag_val})
+    return Response(content=encoded, media_type="application/json", headers={"ETag": etag_val})
 
 
 # ---------- Linked Time-Blocks & Free-Slot Finder ----------
