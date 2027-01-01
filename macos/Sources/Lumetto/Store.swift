@@ -89,7 +89,7 @@ final class Store: ObservableObject {
             guard dataMode != oldValue else { return }
             LumettoMode.current = dataMode
             overviewETag = nil
-            visibleEvents = nil
+            invalidateDerived()
             if dataMode == .local {
                 needsSignIn = false
             }
@@ -139,7 +139,7 @@ final class Store: ObservableObject {
 
     private var localCalendarObserver: NSObjectProtocol?
 
-    @Published var data = Overview() { didSet { visibleEvents = nil } }
+    @Published var data = Overview() { didSet { invalidateDerived() } }
     @Published var error: String?
     @Published var isRefreshing = false
     @Published var hasLoadedOnce = false
@@ -152,8 +152,8 @@ final class Store: ObservableObject {
             WidgetBridge.signedOut()
         }
     }
-    @Published var localReminders: RemindersData?
-    @Published var usingEventKit = false
+    @Published var localReminders: RemindersData? { didSet { invalidateDerived() } }
+    @Published var usingEventKit = false { didSet { invalidateDerived() } }
     private var askedForReminders = false
     /// False until the lists are the ones this device will keep: Apple's ids differ from the server's.
     var reminderListsReady: Bool { usingEventKit ? localReminders != nil : askedForReminders }
@@ -170,7 +170,7 @@ final class Store: ObservableObject {
         .compactMap(Source.init(rawValue:))) {
         didSet {
             if !isDemoMode { UserDefaults.standard.set(hidden.map(\.rawValue).sorted(), forKey: "hiddenSources") }
-            visibleEvents = nil
+            invalidateDerived()
             publishWidgetPrefs()
         }
     }
@@ -178,7 +178,7 @@ final class Store: ObservableObject {
     @Published var hiddenAccounts = Set(UserDefaults.standard.stringArray(forKey: "hiddenAccounts") ?? []) {
         didSet {
             if !isDemoMode { UserDefaults.standard.set(hiddenAccounts.sorted(), forKey: "hiddenAccounts") }
-            visibleEvents = nil
+            invalidateDerived()
             publishWidgetPrefs()
         }
     }
@@ -186,7 +186,7 @@ final class Store: ObservableObject {
     /// `isShown`. Kept on this device.
     @Published var hiddenLists = Set(UserDefaults.standard.stringArray(forKey: "hiddenLists") ?? []) {
         didSet {
-            visibleEvents = nil
+            invalidateDerived()
             if !isDemoMode { UserDefaults.standard.set(hiddenLists.sorted(), forKey: "hiddenLists") }
             publishWidgetPrefs()
         }
@@ -217,7 +217,7 @@ final class Store: ObservableObject {
     /// Hidden events by their shared key, with the name to list them under. See Models.swift.
     @Published var hiddenEvents = UserDefaults.standard.dictionary(forKey: "hiddenEvents") as? [String: String] ?? [:] {
         didSet {
-            visibleEvents = nil
+            invalidateDerived()
             if !isDemoMode { UserDefaults.standard.set(hiddenEvents, forKey: "hiddenEvents") }
             // With nothing left to show, the next one hidden shouldn't stay on screen.
             if hiddenEvents.isEmpty && showHidden { showHidden = false }
@@ -401,11 +401,11 @@ final class Store: ObservableObject {
         return out
     }
     /// Draws hidden events too, dimmed.
-    @Published var showHidden = false { didSet { visibleEvents = nil } }
+    @Published var showHidden = false { didSet { invalidateDerived() } }
     /// Hides Google/EventKit "Home" / "Office" working-location entries across calendar views.
     @Published var hideWorkLocations = UserDefaults.standard.bool(forKey: "hideWorkLocations") {
         didSet {
-            visibleEvents = nil
+            invalidateDerived()
             if !isDemoMode { UserDefaults.standard.set(hideWorkLocations, forKey: "hideWorkLocations") }
             publishWidgetPrefs()
         }
@@ -423,14 +423,14 @@ final class Store: ObservableObject {
     var iCloudGeneration = 0
     @Published var useICloud = UserDefaults.standard.bool(forKey: "useICloud") {
         didSet {
-            visibleEvents = nil
+            invalidateDerived()
             if !isDemoMode { UserDefaults.standard.set(useICloud, forKey: "useICloud") }
             publishWidgetPrefs()
         }
     }
-    @Published var iCloudEvents: [Event] = [] { didSet { visibleEvents = nil } }
+    @Published var iCloudEvents: [Event] = [] { didSet { invalidateDerived() } }
     @Published var iCloudCalendars: [CalendarInfo] = []
-    @Published var subscribedEvents: [Event] = [] { didSet { visibleEvents = nil } }
+    @Published var subscribedEvents: [Event] = [] { didSet { invalidateDerived() } }
     @Published var subscribedCalendars: [CalendarInfo] = [] { didSet { applyColors() } }
     private var subscribedGeneration = 0
     @Published var showSidebar = true
@@ -453,7 +453,13 @@ final class Store: ObservableObject {
     @Published var railSource = RailSource.all
     @Published var scope = "all"
     @Published var showDone = UserDefaults.standard.bool(forKey: "showDone") {
-        didSet { if !isDemoMode { UserDefaults.standard.set(showDone, forKey: "showDone") } }
+        didSet {
+            if !isDemoMode { UserDefaults.standard.set(showDone, forKey: "showDone") }
+            invalidateDerived()
+            if showDone && !oldValue && usingEventKit && !isDemoMode {
+                Task { await reloadEventKit() }
+            }
+        }
     }
     @Published var undatedOpen = true
     /// Lists only what has no date. Not kept between launches, as on the web.
@@ -472,6 +478,7 @@ final class Store: ObservableObject {
 
     private var generation = 0
     private var calendarGeneration = 0
+    private var activeRefresh: (key: String, task: Task<Void, Never>)?
     private var lastWrite = Date.distantPast
     /// Lets the server answer "unchanged". Cleared whenever `data` is changed here.
     var overviewETag: String?
@@ -637,13 +644,47 @@ final class Store: ObservableObject {
 
     // MARK: Derived data
 
-    /// Views ask for `events` many times in one redraw, so the list is filtered once per change.
+    /// Views ask for `events`, `reminders`, `cards`, and `tasksByDay` many times per redraw.
     private var visibleEvents: [Event]?
+    private var cachedReminders: [Reminder]?
+    private var cachedCards: [Card]?
+    private var cachedTasksByDay: (tz: String, map: [Date: [TaskItem]])?
+
+    private func invalidateDerived() {
+        visibleEvents = nil
+        cachedReminders = nil
+        cachedCards = nil
+        cachedTasksByDay = nil
+    }
+
     var events: [Event] {
         if let visibleEvents { return visibleEvents }
         let found = shown(allEvents)
         visibleEvents = found
         return found
+    }
+
+    /// Dated reminders and deduplicated Trello cards grouped by day, cached until Store state or timezone changes.
+    var tasksByDay: [Date: [TaskItem]] {
+        let tz = Calendar.current.timeZone.identifier
+        if let cachedTasksByDay, cachedTasksByDay.tz == tz { return cachedTasksByDay.map }
+        var tasks: [TaskItem] = []
+        if !hidden.contains(.reminders) { tasks += reminders.map(TaskItem.reminder) }
+        if !hidden.contains(.trello) {
+            let filterIndex = TrelloCalendarFilter.Index(visibleEvents: events, timeblocks: data.timeblocks ?? [])
+            tasks += cards.filter { c in
+                guard let due = DateParser.parse(c.due) else { return false }
+                return !filterIndex.isRepresented(card: c, due: due)
+            }.map(TaskItem.card)
+        }
+        var days: [Date: [TaskItem]] = [:]
+        let cal = Calendar.current
+        for task in tasks {
+            guard let due = task.due, showDone || !task.done else { continue }
+            days[cal.startOfDay(for: due), default: []].append(task)
+        }
+        cachedTasksByDay = (tz, days)
+        return days
     }
     /// Every loaded event, switched off and hidden ones too.
     /// In Local-First mode, `LocalCalendarService` already reads iCloud + all other EventKit sources,
@@ -824,8 +865,18 @@ final class Store: ObservableObject {
         return nil
     }
     /// Without the hidden lists. Look things up by id in `allReminders` and `allCards`.
-    var reminders: [Reminder] { allReminders.filter { !hiddenLists.contains(Store.reminderKey($0.listId ?? "")) } }
-    var cards: [Card] { allCards.filter { !hiddenLists.contains(Store.trelloKey($0.listId ?? "")) } }
+    var reminders: [Reminder] {
+        if let cachedReminders { return cachedReminders }
+        let found = allReminders.filter { !hiddenLists.contains(Store.reminderKey($0.listId ?? "")) }
+        cachedReminders = found
+        return found
+    }
+    var cards: [Card] {
+        if let cachedCards { return cachedCards }
+        let found = allCards.filter { !hiddenLists.contains(Store.trelloKey($0.listId ?? "")) }
+        cachedCards = found
+        return found
+    }
     var allReminders: [Reminder] { (usingEventKit ? localReminders?.items : nil) ?? data.reminders?.items ?? [] }
     var allCards: [Card] { data.trello?.cards ?? [] }
     var lists: [ReminderList] { (usingEventKit ? localReminders?.lists : nil) ?? data.reminders?.lists ?? [] }
@@ -862,9 +913,14 @@ final class Store: ObservableObject {
         if isDemoMode { return !hiddenLists.contains(key) }
         return hiddenLists.contains(key) == Store.startsHidden(key)
     }
-    /// Shows or hides every list on a board at once.
+    /// Shows or hides every list on a board at once (single `hiddenLists` write).
     func setShown(_ board: Board, _ shown: Bool) {
-        for list in board.lists ?? [] { setShown(Store.trelloKey(list.id), shown) }
+        var next = hiddenLists
+        for list in board.lists ?? [] {
+            let key = Store.trelloKey(list.id)
+            if shown == Store.startsHidden(key) { next.insert(key) } else { next.remove(key) }
+        }
+        if next != hiddenLists { hiddenLists = next }
     }
     func allShown(_ board: Board) -> Bool { (board.lists ?? []).allSatisfy { isShown(Store.trelloKey($0.id)) } }
     /// "5/12 lists" while some are hidden.
@@ -1336,6 +1392,22 @@ final class Store: ObservableObject {
     }
 
     func refresh(force: Bool = false, skipSideLoads: Bool = false) async {
+        let key = "\(dataMode.rawValue)-\(anchor.timeIntervalSince1970)-\(dayCount)"
+        if !force, let active = activeRefresh, active.key == key {
+            await active.task.value
+            return
+        }
+        let work = Task { @MainActor in
+            await self.performRefresh(force: force, skipSideLoads: skipSideLoads)
+        }
+        activeRefresh = (key, work)
+        await work.value
+        if activeRefresh?.task == work {
+            activeRefresh = nil
+        }
+    }
+
+    private func performRefresh(force: Bool, skipSideLoads: Bool) async {
         if isLocalMode {
             generation += 1
             let mine = generation
@@ -1362,12 +1434,17 @@ final class Store: ObservableObject {
                     localReminders = rem
                     usingEventKit = true
                 } else {
-                    if let encoded = try? JSONEncoder().encode(overview) {
-                        saveCopy(encoded)
-                        let today = cal.startOfDay(for: .now)
-                        let offset = cal.dateComponents([.day], from: today, to: anchor).day ?? 0
-                        let coversWidgets = offset - Store.loadedMargin <= 0 && offset + dayCount + Store.loadedMargin >= 8
-                        Task { await WidgetBridge.publish(overview: coversWidgets ? encoded : nil) }
+                    let today = cal.startOfDay(for: .now)
+                    let offset = cal.dateComponents([.day], from: today, to: anchor).day ?? 0
+                    let coversWidgets = offset - Store.loadedMargin <= 0 && offset + dayCount + Store.loadedMargin >= 8
+                    let snapshot = overview
+                    Task.detached(priority: .utility) {
+                        if let encoded = try? JSONEncoder().encode(snapshot) {
+                            await MainActor.run {
+                                self.saveCopy(encoded)
+                                Task { await WidgetBridge.publish(overview: coversWidgets ? encoded : nil) }
+                            }
+                        }
                     }
                     SettingsSync.shared.dataLoaded()
                 }
@@ -1444,9 +1521,7 @@ final class Store: ObservableObject {
 
         await refresh(force: true, skipSideLoads: true)
 
-        if isLocalMode {
-            await loadCalendars(force: false)
-        } else {
+        if !isLocalMode {
             await loadCalendars(force: true)
             if !isDemoMode {
                 await reloadSubscribedAndWait(force: true)
@@ -1461,9 +1536,7 @@ final class Store: ObservableObject {
         }
 
         if !isDemoMode {
-            await SettingsSync.shared.sync()
             await Alerts.shared.sync()
-            WidgetBridge.reload()
             #if os(iOS)
             await LiveMeeting.sync(self, canStart: true)
             #endif
@@ -1756,7 +1829,11 @@ final class Store: ObservableObject {
             usingEventKit = false
             return
         }
-        let found = await eventKit.fetch(refreshSources: force)
+        let found = await eventKit.fetch(
+            refreshSources: force,
+            includeCompleted: showDone,
+            recentCompletedDays: showDone ? nil : 7
+        )
         SourceColors.lists = Dictionary((found?.lists ?? []).compactMap { l in l.color.map { (l.id, $0) } },
                                         uniquingKeysWith: { first, _ in first })
         // Publishing redraws the window, so skip it when nothing changed.

@@ -36,9 +36,27 @@ final class SettingsSync: ObservableObject {
     private var again = false
     private let defaults = UserDefaults.standard
 
+    private var cachedEntries: [String: Entry]?
+    private var entriesDirty = false
+
     private var entries: [String: Entry] {
-        get { defaults.data(forKey: "prefEntries").flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) } ?? [:] }
-        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: "prefEntries") }
+        get {
+            if let cachedEntries { return cachedEntries }
+            let loaded = defaults.data(forKey: "prefEntries").flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) } ?? [:]
+            cachedEntries = loaded
+            return loaded
+        }
+        set {
+            cachedEntries = newValue
+            defaults.set(try? JSONEncoder().encode(newValue), forKey: "prefEntries")
+            entriesDirty = false
+        }
+    }
+
+    private func flushEntries() {
+        guard entriesDirty, let cachedEntries else { return }
+        defaults.set(try? JSONEncoder().encode(cachedEntries), forKey: "prefEntries")
+        entriesDirty = false
     }
     /// Groups whose server values have been taken in since they were switched on.
     private var joined: Set<String> {
@@ -232,12 +250,13 @@ final class SettingsSync: ObservableObject {
                 again = true
                 return
             }
-            for item in reply.items { take(item, store) }
+            for item in reply.items { take(item, store, flush: false) }
+            flushEntries()
             version = reply.version
         }
         if !new.isEmpty {
             let reply = try await get(new, since: nil)
-            for item in reply.items { take(item, store) }
+            for item in reply.items { take(item, store, flush: false) }
             // This device's own choices go up only where the server has none.
             var all = entries
             for group in new where group.isOn {
@@ -254,7 +273,7 @@ final class SettingsSync: ObservableObject {
     }
 
     /// A value from the server or CloudKit. A newer change made here wins over it.
-    private func take(_ item: Item, _ store: Store) {
+    private func take(_ item: Item, _ store: Store, flush: Bool = true) {
         // Alert dismissals share a group with these settings, and are Alerts' business.
         guard let group = SyncGroup(rawValue: item.group), group.isOn,
               !item.key.hasPrefix(Alerts.slotPrefix) else { return }
@@ -266,7 +285,9 @@ final class SettingsSync: ObservableObject {
         } else {
             all[id] = Entry(value: item.value, waiting: true)
         }
-        entries = all
+        cachedEntries = all
+        entriesDirty = true
+        if flush { flushEntries() }
     }
 
     private func send() async throws {
@@ -296,7 +317,8 @@ final class SettingsSync: ObservableObject {
             unchanged.insert(id)
         }
         entries = all
-        for item in reply.items where unchanged.contains(item.group + "|" + item.key) { take(item, store) }
+        for item in reply.items where unchanged.contains(item.group + "|" + item.key) { take(item, store, flush: false) }
+        flushEntries()
         if entries.contains(where: { $0.value.dirty && !early.contains($0.key) }) { again = true }
     }
 

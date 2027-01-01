@@ -76,7 +76,7 @@ final class Alerts: NSObject, ObservableObject {
     /// The system has notifications switched off for Lumetto.
     @Published private(set) var blocked = false
 
-    private struct Planned {
+    private struct Planned: Equatable {
         /// The same on every device, so a dismissal can name it.
         var id: String
         var title: String
@@ -102,6 +102,8 @@ final class Alerts: NSObject, ObservableObject {
     private var watching: AnyCancellable?
     private var planning = false
     private var planAgain = false
+    private var lastPlanned: [Planned]?
+    private var lastZoneID: String?
     /// Opens a meeting link. Each app sets this, since opening is AppKit's or UIKit's.
     var openLink: @MainActor (URL) -> Void = { _ in }
 
@@ -162,6 +164,8 @@ final class Alerts: NSObject, ObservableObject {
 
     /// Forgets every alert, for signing out.
     func clear() {
+        lastPlanned = nil
+        lastZoneID = nil
         center.removeAllPendingNotificationRequests()
         center.removeAllDeliveredNotifications()
         defaults.removeObject(forKey: "alerts.unsent")
@@ -209,10 +213,11 @@ final class Alerts: NSObject, ObservableObject {
                 let name = event.account == ICloudCalendars.account ? event.summary ?? "" : event.id
                 var body = "Starts at \(start.formatted(date: .omitted, time: .shortened))"
                 if let place = event.location, !place.isEmpty { body += " · \(place)" }
+                let meetingURL = event.meetingURL
                 wanted.append(Planned(id: Self.id(.event, "\(event.account ?? "personal")|\(name)", start),
                                       title: event.summary ?? "Untitled", body: body,
                                       at: start - TimeInterval(lead * 60),
-                                      buttons: event.meetingURL == nil ? .event : .meeting, link: event.meetingURL))
+                                      buttons: meetingURL == nil ? .event : .meeting, link: meetingURL))
             }
         }
 
@@ -254,17 +259,23 @@ final class Alerts: NSObject, ObservableObject {
             .filter { $0.at > now && $0.at < now + Self.horizon && done[$0.id] == nil && seen.insert($0.id).inserted }
             .sorted { $0.at < $1.at }
             .prefix(48)
-        let keep = Set(next.map { Self.prefix + $0.id })
+        let nextArray = Array(next)
+        let keep = Set(nextArray.map { Self.prefix + $0.id })
         let stale = await center.pendingNotificationRequests().map(\.identifier).filter { identifier in
             guard identifier.hasPrefix(Self.prefix), !keep.contains(identifier),
                   let kind = Kind(rawValue: String(identifier.dropFirst(Self.prefix.count).prefix { $0 != "|" }))
             else { return false }
             return known.contains(kind)
         }
-        center.removePendingNotificationRequests(withIdentifiers: stale)
-        clearDelivered(finished.union(done.keys))
+        let zoneID = cal.timeZone.identifier
+        let cleared = finished.union(done.keys)
+        if !stale.isEmpty { center.removePendingNotificationRequests(withIdentifiers: stale) }
+        clearDelivered(cleared)
+        if nextArray == lastPlanned && lastZoneID == zoneID && stale.isEmpty { return }
+        lastPlanned = nextArray
+        lastZoneID = zoneID
 
-        for alert in next {
+        for alert in nextArray {
             let content = UNMutableNotificationContent()
             content.title = alert.title
             content.body = alert.body
@@ -311,6 +322,7 @@ final class Alerts: NSObject, ObservableObject {
     }
 
     private func dismiss(_ id: String) async {
+        lastPlanned = nil
         snoozed[id] = nil
         remember([id])
         await tell(id, id)
@@ -318,6 +330,7 @@ final class Alerts: NSObject, ObservableObject {
 
     /// Schedules it again here at once, without waiting for data, and tells the other devices.
     private func snooze(_ id: String, _ content: UNNotificationContent, until: Date) async {
+        lastPlanned = nil
         keep(id, until: until)
         let wait = max(1, until.timeIntervalSinceNow)
         try? await center.add(UNNotificationRequest(
