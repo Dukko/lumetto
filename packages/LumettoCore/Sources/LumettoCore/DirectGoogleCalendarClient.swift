@@ -320,19 +320,38 @@ public final class DirectGoogleCalendarClient: @unchecked Sendable {
                 guard !acctCals.isEmpty else { continue }
                 group.addTask {
                     guard let token = try? await self.validAccessToken(for: acct.accountSlug) else { return [] }
-                    var allEvents: [Event] = []
-                    for cal in acctCals {
-                        if let list = try? await self.fetchCalendarEvents(
-                            account: acct,
-                            calendar: cal,
-                            token: token,
-                            timeMin: timeMin,
-                            timeMax: timeMax
-                        ) {
-                            allEvents.append(contentsOf: list)
+                    let maxConcurrent = 6
+                    return await withTaskGroup(of: [Event].self) { calGroup in
+                        var iter = acctCals.makeIterator()
+                        for _ in 0..<maxConcurrent {
+                            guard let cal = iter.next() else { break }
+                            calGroup.addTask {
+                                (try? await self.fetchCalendarEvents(
+                                    account: acct,
+                                    calendar: cal,
+                                    token: token,
+                                    timeMin: timeMin,
+                                    timeMax: timeMax
+                                )) ?? []
+                            }
                         }
+                        var allEvents: [Event] = []
+                        while let list = await calGroup.next() {
+                            allEvents.append(contentsOf: list)
+                            if let cal = iter.next() {
+                                calGroup.addTask {
+                                    (try? await self.fetchCalendarEvents(
+                                        account: acct,
+                                        calendar: cal,
+                                        token: token,
+                                        timeMin: timeMin,
+                                        timeMax: timeMax
+                                    )) ?? []
+                                }
+                            }
+                        }
+                        return allEvents
                     }
-                    return allEvents
                 }
             }
             var combined: [Event] = []

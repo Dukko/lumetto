@@ -980,7 +980,17 @@ public final class ICalSubscriptionService: @unchecked Sendable {
         }
     }
 
+    private struct CachedParse {
+        let syncedAt: Date?
+        let name: String
+        let start: TimeInterval
+        let end: TimeInterval
+        let tz: String
+        let events: [Event]
+    }
+
     private let lock = NSLock()
+    private var parsedCache: [String: CachedParse] = [:]
     private let defaults: UserDefaults
     private let defaultsKey = "lumetto.ical.subscriptions"
     private let cacheDirectory: URL
@@ -1070,6 +1080,7 @@ public final class ICalSubscriptionService: @unchecked Sendable {
         )
         try writeCache(data, for: sub.id)
         lock.withLock {
+            parsedCache.removeValue(forKey: sub.id)
             var all = loadLocked()
             all.append(sub)
             saveLocked(all)
@@ -1104,6 +1115,7 @@ public final class ICalSubscriptionService: @unchecked Sendable {
         }
 
         lock.withLock {
+            parsedCache.removeValue(forKey: id)
             var items = loadLocked()
             if let idx = items.firstIndex(where: { $0.id == id }) {
                 items[idx] = updated
@@ -1115,6 +1127,7 @@ public final class ICalSubscriptionService: @unchecked Sendable {
 
     public func delete(id: String) {
         lock.withLock {
+            parsedCache.removeValue(forKey: id)
             let items = loadLocked().filter { $0.id != id }
             saveLocked(items)
             try? FileManager.default.removeItem(at: cacheURL(for: id))
@@ -1160,6 +1173,7 @@ public final class ICalSubscriptionService: @unchecked Sendable {
             lock.withLock {
                 var items = loadLocked()
                 for (id, syncedAt, err) in updates {
+                    if syncedAt != nil { parsedCache.removeValue(forKey: id) }
                     guard let idx = items.firstIndex(where: { $0.id == id }) else { continue }
                     if let syncedAt { items[idx].lastSyncedAt = syncedAt }
                     items[idx].lastError = err
@@ -1169,10 +1183,32 @@ public final class ICalSubscriptionService: @unchecked Sendable {
         }
 
         let current = list()
+        let startTs = start.timeIntervalSince1970
+        let endTs = end.timeIntervalSince1970
+        let tzID = TimeZone.current.identifier
         var events: [Event] = []
         for sub in current {
+            if let hit = lock.withLock({ parsedCache[sub.id] }),
+               hit.syncedAt == sub.lastSyncedAt,
+               hit.name == sub.name,
+               hit.start == startTs,
+               hit.end == endTs,
+               hit.tz == tzID {
+                events.append(contentsOf: hit.events)
+                continue
+            }
             guard let text = readCacheText(for: sub.id) else { continue }
             let parsed = ICalParser.parse(text, subscription: sub, windowStart: start, windowEnd: end)
+            lock.withLock {
+                parsedCache[sub.id] = CachedParse(
+                    syncedAt: sub.lastSyncedAt,
+                    name: sub.name,
+                    start: startTs,
+                    end: endTs,
+                    tz: tzID,
+                    events: parsed.events
+                )
+            }
             events.append(contentsOf: parsed.events)
         }
         return (current.map { $0.toCalendarInfo() }, events)

@@ -324,5 +324,15 @@ final class ICalSubscriptionTests: XCTestCase {
         let forced = await service.fetchEvents(from: date(2026, 4, 30), to: date(2026, 5, 5), force: true)
         XCTAssertEqual(box.count, 2)
         XCTAssertTrue(forced.events.contains(where: { $0.summary == "Updated Event" }))
+
+        // Second non-forced fetch hits parsedCache without needing to re-read disk; delete invalidates it.
+        let cachedAgain = await service.fetchEvents(from: date(2026, 4, 30), to: date(2026, 5, 5), force: false)
+        XCTAssertEqual(box.count, 2)
+        XCTAssertTrue(cachedAgain.events.contains(where: { $0.summary == "Updated Event" }))
+        if let id = service.list().first?.id {
+            service.delete(id: id)
+        }
+        let afterDelete = await service.fetchEvents(from: date(2026, 4, 30), to: date(2026, 5, 5), force: false)
+        XCTAssertTrue(afterDelete.events.isEmpty)
     }
 }

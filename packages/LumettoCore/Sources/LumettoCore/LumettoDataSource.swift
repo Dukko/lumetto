@@ -317,17 +317,18 @@ public final class LocalDataSource: LumettoDataSource, @unchecked Sendable {
         async let calTask = calendars.fetch(from: start, to: end, refreshSources: force)
         async let subTask = subscriptions.fetchEvents(from: start, to: end, force: force)
         async let gcalTask = google.fetchEvents(from: start, to: end)
+        async let trelloTask: TrelloData = {
+            guard trello.isConfigured else { return TrelloData(boards: [], cards: [], error: nil, code: nil) }
+            do {
+                return try await trello.fetchAll()
+            } catch {
+                return TrelloData(boards: [], cards: [], error: error.localizedDescription, code: "trello_error")
+            }
+        }()
         let calResult = await calTask
         let subResult = await subTask
         let gcalResult = await gcalTask
-        var trelloData = TrelloData(boards: [], cards: [], error: nil, code: nil)
-        if trello.isConfigured {
-            do {
-                trelloData = try await trello.fetchAll()
-            } catch {
-                trelloData = TrelloData(boards: [], cards: [], error: error.localizedDescription, code: "trello_error")
-            }
-        }
+        let trelloData = await trelloTask
         var sources = Dictionary(uniqueKeysWithValues: Set(calResult.calendars.map(\.account)).map { ($0, "eventkit") })
         for cal in gcalResult.calendars {
             sources[cal.account] = "google-direct"

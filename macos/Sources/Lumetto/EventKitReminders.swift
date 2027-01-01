@@ -53,7 +53,7 @@ final class EventKitReminders {
         }
     }
 
-    func fetch(refreshSources: Bool = false) async -> RemindersData? {
+    func fetch(refreshSources: Bool = false, includeCompleted: Bool = true, recentCompletedDays: Int? = nil) async -> RemindersData? {
         guard isAuthorized else { return nil }
         if refreshSources {
             store.refreshSourcesIfNecessary()
@@ -62,8 +62,25 @@ final class EventKitReminders {
         let lists = calendars
             .map { ReminderList(id: $0.calendarIdentifier, title: $0.title, color: $0.cgColor?.hex) }
             .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-        let predicate = store.predicateForReminders(in: calendars)
-        let items: [Reminder] = await withCheckedContinuation { (cont: CheckedContinuation<[Reminder], Never>) in
+        let items: [Reminder]
+        if includeCompleted {
+            items = await fetchReminders(matching: store.predicateForReminders(in: calendars))
+        } else if let days = recentCompletedDays, days > 0 {
+            let cutoff = Date.now.addingTimeInterval(-Double(days) * 86400)
+            async let open = fetchReminders(matching: store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: calendars))
+            async let recent = fetchReminders(matching: store.predicateForCompletedReminders(withCompletionDateStarting: cutoff, ending: nil, calendars: calendars))
+            var merged: [String: Reminder] = [:]
+            for item in await open { merged[item.id] = item }
+            for item in await recent where merged[item.id] == nil { merged[item.id] = item }
+            items = Self.sortReminders(Array(merged.values))
+        } else {
+            items = await fetchReminders(matching: store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: calendars))
+        }
+        return RemindersData(lists: lists, items: items, error: nil, code: nil)
+    }
+
+    private func fetchReminders(matching predicate: NSPredicate) async -> [Reminder] {
+        await withCheckedContinuation { (cont: CheckedContinuation<[Reminder], Never>) in
             store.fetchReminders(matching: predicate) { fetched in
                 let mapped = (fetched ?? []).map { ek -> Reminder in
                     let dueInfo = Self.readDue(from: ek)
@@ -80,19 +97,22 @@ final class EventKitReminders {
                         recurrence: Self.readRecurrence(from: ek)
                     )
                 }
-                // Every reminder ever completed is in here, so sort before coming back to the main thread.
-                cont.resume(returning: mapped.sorted { lhs, rhs in
-                    let lDone = lhs.completed == true ? 1 : 0
-                    let rDone = rhs.completed == true ? 1 : 0
-                    if lDone != rDone { return lDone < rDone }
-                    let lDue = lhs.due ?? "9999-12-31T00:00:00Z"
-                    let rDue = rhs.due ?? "9999-12-31T00:00:00Z"
-                    if lDue != rDue { return lDue < rDue }
-                    return (lhs.title ?? "").localizedCaseInsensitiveCompare(rhs.title ?? "") == .orderedAscending
-                })
+                // Every reminder ever completed may be in here, so sort before coming back to the main thread.
+                cont.resume(returning: Self.sortReminders(mapped))
             }
         }
-        return RemindersData(lists: lists, items: items, error: nil, code: nil)
+    }
+
+    private static func sortReminders(_ items: [Reminder]) -> [Reminder] {
+        items.sorted { lhs, rhs in
+            let lDone = lhs.completed == true ? 1 : 0
+            let rDone = rhs.completed == true ? 1 : 0
+            if lDone != rDone { return lDone < rDone }
+            let lDue = lhs.due ?? "9999-12-31T00:00:00Z"
+            let rDue = rhs.due ?? "9999-12-31T00:00:00Z"
+            if lDue != rDue { return lDue < rDue }
+            return (lhs.title ?? "").localizedCaseInsensitiveCompare(rhs.title ?? "") == .orderedAscending
+        }
     }
 
     @discardableResult

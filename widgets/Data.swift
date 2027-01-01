@@ -168,6 +168,9 @@ extension Snapshot {
         let today = cal.startOfDay(for: now)
         let from = cal.date(byAdding: .day, value: -1, to: today)!, to = cal.date(byAdding: .day, value: 8, to: today)!
 
+        async let icloudTask: [Event] = prefs.useICloud ? ICloudCalendars().fetch(from: from, to: to).events : []
+        async let localRemTask: RemindersData? = EventKitReminders().fetch(includeCompleted: false)
+
         var overview: Overview?
         do {
             let raw = try await WidgetAPI.send("GET", "/overview", query: ["allCalendars": "1", "days": "7",
@@ -186,7 +189,7 @@ extension Snapshot {
         }
 
         var events = overview?.calendar?.events ?? []
-        if prefs.useICloud { events += await ICloudCalendars().fetch(from: from, to: to).events }
+        if prefs.useICloud { events += await icloudTask }
         let hidden = Set(prefs.hiddenEvents ?? [])
         // Filtered before collapsing, so a copy on a switched-off calendar doesn't stand for the rest.
         events = events.filter { e in
@@ -206,7 +209,7 @@ extension Snapshot {
 
         var reminders = overview?.reminders?.items ?? []
         var lists = overview?.reminders?.lists ?? []
-        if let local = await EventKitReminders().fetch() {
+        if let local = await localRemTask {
             reminders = local.items ?? []
             lists = local.lists ?? []
         }
