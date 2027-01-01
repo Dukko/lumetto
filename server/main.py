@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.middleware.gzip import GZipMiddleware
 
 from server import auth, autoprep, entitlements, granola_sync, mirror, obsidian_usage, preferences, timeblocks
 from server.capture import parse_capture
@@ -74,6 +75,25 @@ app = FastAPI(
 )
 
 
+class _SelectiveGZipMiddleware:
+    """Apply GZip compression to JSON/static assets while leaving SSE streams unbuffered."""
+
+    _SSE_PATHS = frozenset({"/api/v1/stream", "/api/v1/ai/chat"})
+
+    def __init__(self, asgi_app: Any, minimum_size: int = 500) -> None:
+        self._app = asgi_app
+        self._gzip = GZipMiddleware(asgi_app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "http" and scope.get("path") in self._SSE_PATHS:
+            await self._app(scope, receive, send)
+            return
+        await self._gzip(scope, receive, send)
+
+
+app.add_middleware(_SelectiveGZipMiddleware, minimum_size=500)
+
+
 @app.middleware("http")
 async def auth_and_cache_headers(request: Request, call_next):
     path = request.url.path
@@ -108,7 +128,9 @@ async def auth_and_cache_headers(request: Request, call_next):
     if path == "/api/v1/stream":
         response.headers["Cache-Control"] = "no-cache"
         response.headers["X-Accel-Buffering"] = "no"
-    elif path == "/" or path.startswith(("/api/", "/js/", "/styles.css")):
+    elif path == "/" or path.startswith(("/js/", "/styles.css")):
+        response.headers["Cache-Control"] = "no-cache"
+    elif path.startswith("/api/") and "cache-control" not in response.headers:
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     return response
 
@@ -138,6 +160,7 @@ async def _build_status(
     *,
     quick_eventkit: bool = False,
     eventkit_override: dict[str, Any] | None = None,
+    obsidian_override: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     trello_configured = bool(cfg["trello_api_key"] and cfg["trello_token"])
     acct_meta = get_account_meta(cfg)
@@ -146,7 +169,9 @@ async def _build_status(
         if k in raw_accounts:
             raw_accounts[k]["label"] = m["label"]
             raw_accounts[k]["email"] = m["email"]
-    obsidian_health = await asyncio.to_thread(_obsidian(cfg).health) if cfg.get("obsidian_vault_path") else {"configured": False, "vaultFound": False}
+    obsidian_health = obsidian_override if obsidian_override is not None else (
+        await asyncio.to_thread(_obsidian(cfg).health) if cfg.get("obsidian_vault_path") else {"configured": False, "vaultFound": False}
+    )
     ai_key = str(cfg.get("ai_api_key") or "")
     ai_provider = str(cfg.get("ai_provider") or "openai")
     skykeep_override = eventkit_override if eventkit_override is not None else (
@@ -957,8 +982,13 @@ async def get_overview(
                 str(exc),
             )
 
-    calendar_data, (reminders_data, eventkit_health, rem_err), (trello_data, tr_err) = await asyncio.gather(
-        _load_cal(), _load_rem(), _load_trello()
+    async def _load_obs_health() -> dict[str, Any]:
+        if not cfg.get("obsidian_vault_path"):
+            return {"configured": False, "vaultFound": False}
+        return await asyncio.to_thread(_obsidian(cfg).health)
+
+    calendar_data, (reminders_data, eventkit_health, rem_err), (trello_data, tr_err), obsidian_health = await asyncio.gather(
+        _load_cal(), _load_rem(), _load_trello(), _load_obs_health()
     )
     if calendar_data.get("errors"):
         errors["calendar"] = "; ".join(f"{k}: {v}" for k, v in calendar_data["errors"].items())
@@ -967,7 +997,7 @@ async def get_overview(
     if tr_err:
         errors["trello"] = tr_err
 
-    status = await _build_status(cfg, request, eventkit_override=eventkit_health)
+    status = await _build_status(cfg, request, eventkit_override=eventkit_health, obsidian_override=obsidian_health)
 
     payload_out = {
         "status": status,

@@ -211,7 +211,7 @@ BULLET_RE = re.compile(r"^\s*[-*+]\s+(?:\[[ xX]\]\s+)?(.+)$")
 _INDEX_TTL_SECONDS = 60.0
 _index_lock = threading.Lock()
 _index_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
-_file_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+_file_cache: dict[tuple[str, str], tuple[tuple[int, int], dict[str, Any]]] = {}
 
 
 class ObsidianError(RuntimeError):
@@ -222,8 +222,8 @@ class ObsidianError(RuntimeError):
 
 def invalidate_obsidian_cache() -> None:
     with _index_lock:
+        # Keep _file_cache warm; _load_index validates per-file (st_mtime_ns, st_size).
         _index_cache.clear()
-        _file_cache.clear()
 
 
 def _extra_excluded_segments() -> set[str]:
@@ -231,15 +231,15 @@ def _extra_excluded_segments() -> set[str]:
     return {seg.strip().lower() for seg in raw.split(",") if seg.strip()}
 
 
-def _is_excluded_rel(rel_parts: tuple[str, ...]) -> bool:
+def _is_excluded_rel(rel_parts: tuple[str, ...], excluded: set[str] | None = None) -> bool:
     if not rel_parts:
         return True
-    excluded = EXCLUDED_SEGMENTS | _extra_excluded_segments()
+    blocked = excluded if excluded is not None else (EXCLUDED_SEGMENTS | _extra_excluded_segments())
     for part in rel_parts:
         low = part.lower()
         if part.startswith("."):
             return True
-        if low in excluded:
+        if low in blocked:
             return True
         if "private" in low:
             return True
@@ -429,25 +429,28 @@ class ObsidianClient:
                         rel_parts = full.relative_to(root).parts
                     except ValueError:
                         continue
-                    if _is_excluded_rel(rel_parts):
+                    if _is_excluded_rel(rel_parts, excluded):
                         continue
-                    # Prevent symlink escapes into excluded paths or outside vault root
-                    try:
-                        resolved = full.resolve()
-                        resolved_rel = resolved.relative_to(root)
-                    except (OSError, ValueError):
-                        continue
-                    if _is_excluded_rel(resolved_rel.parts):
-                        continue
+                    # Only resolve symlinks to prevent escapes outside vault root (os.walk has followlinks=False).
+                    if full.is_symlink():
+                        try:
+                            resolved = full.resolve()
+                            resolved_rel = resolved.relative_to(root)
+                        except (OSError, ValueError):
+                            continue
+                        if _is_excluded_rel(resolved_rel.parts, excluded):
+                            continue
                     rel_posix = "/".join(rel_parts)
                     try:
-                        mtime = full.stat().st_mtime
+                        st = full.stat()
                     except OSError:
                         continue
+                    file_sig = (st.st_mtime_ns, st.st_size)
+                    mtime = st.st_mtime
                     cache_key = (key, rel_posix)
                     seen_keys.add(cache_key)
                     cached_file = _file_cache.get(cache_key)
-                    if cached_file and cached_file[0] == mtime:
+                    if cached_file and cached_file[0] == file_sig:
                         entries.append(cached_file[1])
                         continue
                     try:
@@ -475,7 +478,7 @@ class ObsidianClient:
                         "titleTokens": _tokenize(re.sub(FILENAME_DATE_RE, "", title)),
                         "mtime": mtime,
                     }
-                    _file_cache[cache_key] = (mtime, entry)
+                    _file_cache[cache_key] = (file_sig, entry)
                     entries.append(entry)
             for old_key in [k for k in _file_cache if k[0] == key and k not in seen_keys]:
                 _file_cache.pop(old_key, None)
