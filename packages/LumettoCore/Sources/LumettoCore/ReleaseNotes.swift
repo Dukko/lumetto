@@ -68,9 +68,24 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 27
+    public static let currentBuild: Int = 28
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.1-b28",
+            displayVersion: "1.1 (28)",
+            build: 28,
+            tag: "v1.1-b28",
+            date: "2027-01-01",
+            headline: nil,
+            subtitle: nil,
+            highlights: [],
+            added: [],
+            fixed: [],
+            changed: [
+                "Support permanent Cloudflare Access Service Token authentication",
+            ]
+        ),
         ReleaseEntry(
             id: "v1.1.0",
             displayVersion: "1.1 (27)",
