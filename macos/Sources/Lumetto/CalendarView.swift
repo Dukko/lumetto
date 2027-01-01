@@ -301,16 +301,10 @@ struct CalendarView: View {
             }
         }
         if !store.hidden.contains(.trello) {
-            let timeblocks = store.data.timeblocks ?? []
+            let filterIndex = TrelloCalendarFilter.Index(visibleEvents: visibleEvents, timeblocks: store.data.timeblocks ?? [], calendar: cal)
             for c in store.cards where store.showDone || !c.isDone {
                 guard let due = DateParser.parse(c.due), due >= stripStart, due < stripEnd else { continue }
-                if TrelloCalendarFilter.isRepresentedByEvent(
-                    card: c,
-                    due: due,
-                    visibleEvents: visibleEvents,
-                    timeblocks: timeblocks,
-                    calendar: cal
-                ) { continue }
+                if filterIndex.isRepresented(card: c, due: due) { continue }
                 tasksByDay[cal.startOfDay(for: due), default: []].append(.card(c))
             }
         }
@@ -929,7 +923,8 @@ private struct GridBlock: View {
     @ViewBuilder private func eventBlock(_ event: Event) -> some View {
         let past = (event.endDate ?? .now) < .now
         let tall = yFor(placed.end) - yFor(placed.start) >= 38
-        let joinURL = (!past && !event.isDeclined && !event.isOOO) ? event.meetingURL : nil
+        let meetingURL = event.meetingURL
+        let joinURL = (!past && !event.isDeclined && !event.isOOO) ? meetingURL : nil
         let showJoinText = joinURL != nil && tall && columnWidth >= 120
         let block = VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
@@ -938,14 +933,14 @@ private struct GridBlock: View {
                 else if !event.isOOO { Circle().fill(event.tint).frame(width: 6, height: 6) }
                 if event.isHiddenPreview == true { Image(systemName: "eye.slash") }
                 GlyphTitle(title: event.summary ?? "").fontWeight(.semibold).lineLimit(tall ? 2 : 1)
-                if joinURL == nil && event.meetingURL != nil { Image(systemName: "video").foregroundStyle(.secondary) }
+                if joinURL == nil && meetingURL != nil { Image(systemName: "video").foregroundStyle(.secondary) }
                 if event.isReadOnly { Image(systemName: "lock") }
                 if joinURL != nil {
                     Spacer(minLength: showJoinText ? 48 : 22)
                 }
             }
             if tall, let s = event.startDate, let e = event.endDate {
-                Text("\(time(s)) – \(time(e))" + (event.meetingURL == nil && !(event.location ?? "").isEmpty ? " · \(event.location!)" : ""))
+                Text("\(time(s)) – \(time(e))" + (meetingURL == nil && !(event.location ?? "").isEmpty ? " · \(event.location!)" : ""))
                     .foregroundStyle(Color.muted).lineLimit(1).monospacedDigit()
             }
             Spacer(minLength: 0)
@@ -1033,7 +1028,7 @@ private struct GridBlock: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { store.editor = .event(event) }
 
-        if let url = event.meetingURL {
+        if let url = meetingURL {
             block.accessibilityAction(named: event.meetingJoinLabel) { openURL(url) }
         } else {
             block

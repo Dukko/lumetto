@@ -93,7 +93,7 @@ struct WeekView: View {
     }
 
     var body: some View {
-        let tasks = tasksByDay(store)
+        let tasks = store.tasksByDay
         let columns = days.map { column($0, tasks[$0] ?? []) }
         let weekBlocks = columns.flatMap(\.weekBlocks)
         let first = min(firstHour, weekBlocks.map { $0.start / 60 }.min() ?? firstHour)
@@ -797,7 +797,8 @@ struct WeekView: View {
         let isCompact = height < 36 || denseColumn
         let showTime = height >= 42 && !narrow && !denseColumn
         let showLocation = height >= 68 && !narrow && !denseColumn && !(event.location ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let joinURL = (!isPast && !event.isDeclined && !event.isOOO) ? event.meetingURL : nil
+        let meetingURL = event.meetingURL
+        let joinURL = (!isPast && !event.isDeclined && !event.isOOO) ? meetingURL : nil
         let showJoinPill = joinURL != nil && !narrow && !denseColumn && height >= 30
         let showJoinText = showJoinPill && height >= 44
 
@@ -882,7 +883,7 @@ struct WeekView: View {
         }
 
         return ZStack(alignment: .topTrailing) {
-            if let url = event.meetingURL {
+            if let url = meetingURL {
                 withResizeAction.accessibilityAction(named: event.meetingJoinLabel) { openURL(url) }
             } else {
                 withResizeAction
@@ -1272,8 +1273,8 @@ struct WeekView: View {
             day: day,
             allDay: events.filter { $0.allDay == true },
             above: tasks.filter { !onGrid($0) },
-            blocks: layout(timedEvents, timedTasks, on: day),
-            weekBlocks: weekLayout(timedEvents, timedTasks, on: day)
+            blocks: effectiveMode == .agenda ? layout(timedEvents, timedTasks, on: day) : [],
+            weekBlocks: effectiveMode == .agenda ? [] : weekLayout(timedEvents, timedTasks, on: day)
         )
     }
 

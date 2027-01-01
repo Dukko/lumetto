@@ -63,12 +63,13 @@ struct TasksView: View {
     private var taskListPane: some View {
         let all = items
         let dated = all.filter { $0.due != nil }.sorted { ($0.done ? 1 : 0, $0.due!) < ($1.done ? 1 : 0, $1.due!) }
+        let grouped = Dictionary(grouping: dated) { Bucket.of($0.due!) }
         let undated = all.filter { $0.due == nil }.sorted { ($0.done ? 1 : 0, $0.title) < ($1.done ? 1 : 0, $1.title) }
 
         return List {
             Notices()
             ForEach(store.undatedOnly ? [] : Bucket.allCases, id: \.self) { bucket in
-                let rows = dated.filter { Bucket.of($0.due!) == bucket }
+                let rows = grouped[bucket] ?? []
                 if !rows.isEmpty {
                     Section {
                         ForEach(rows) { TaskCell(task: $0) }

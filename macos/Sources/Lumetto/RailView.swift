@@ -74,10 +74,11 @@ struct RailView: View {
     }
 
     @ViewBuilder private func tasks(dated: [TaskItem], undated: [TaskItem]) -> some View {
+        let grouped = Dictionary(grouping: dated) { Bucket.of($0.due!) }
         List {
             notices
             ForEach(store.undatedOnly ? [] : Bucket.allCases, id: \.self) { bucket in
-                let rows = dated.filter { Bucket.of($0.due!) == bucket }
+                let rows = grouped[bucket] ?? []
                 if !rows.isEmpty {
                     Section {
                         ForEach(rows) { TaskRow(task: $0, overdue: bucket == .overdue && !$0.done) }

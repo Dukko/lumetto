@@ -207,6 +207,7 @@ struct DayStrip: View {
     @EnvironmentObject var mobile: Mobile
     @State private var expanded = false
     @State private var monthEvents: [Event] = []
+    @State private var shownMonthEvents: [Event] = []
     @State private var loadedMonth: Date?
     @GestureState(resetTransaction: Transaction(animation: .snappy)) private var pull = Pull()
 
@@ -229,9 +230,9 @@ struct DayStrip: View {
         let height = min(full, max(rowHeight, (expanded ? full : rowHeight) + pull.y))
         let open = (height - rowHeight) / max(1, full - rowHeight)
         let events = open > 0 && loadedMonth == month.start
-            ? store.shown(monthEvents)
+            ? shownMonthEvents
             : store.events
-        let tasks = tasksByDay(store)
+        let tasks = store.tasksByDay
         // Read once: this body runs on every frame of the pull, and there are up to 42 cells.
         let eventsByDay = events.filter { $0.isHiddenPreview != true }.byDay((0..<rows * 7).map { cal.date(byAdding: .day, value: $0, to: start)! })
         let symbols = cal.veryShortWeekdaySymbols
@@ -274,6 +275,12 @@ struct DayStrip: View {
         .contentShape(Rectangle())
         .highPriorityGesture(swipe)
         .task(id: "\(month.start.timeIntervalSince1970)-\(store.refreshCount)") { await load(from: start, days: rows * 7, month: month.start) }
+        .onChange(of: store.hidden) { _, _ in shownMonthEvents = store.shown(monthEvents) }
+        .onChange(of: store.hiddenAccounts) { _, _ in shownMonthEvents = store.shown(monthEvents) }
+        .onChange(of: store.hiddenLists) { _, _ in shownMonthEvents = store.shown(monthEvents) }
+        .onChange(of: store.hiddenEvents) { _, _ in shownMonthEvents = store.shown(monthEvents) }
+        .onChange(of: store.showHidden) { _, _ in shownMonthEvents = store.shown(monthEvents) }
+        .onChange(of: store.hideWorkLocations) { _, _ in shownMonthEvents = store.shown(monthEvents) }
     }
 
     private func cell(_ date: Date, events mine: [Event], tasks: [TaskItem]) -> some View {
@@ -330,6 +337,7 @@ struct DayStrip: View {
             let local = await store.fetchLocalEvents(from: start, to: end).events
             if Task.isCancelled { return }
             monthEvents = local
+            shownMonthEvents = store.shown(local)
             loadedMonth = month
             return
         }
@@ -340,7 +348,9 @@ struct DayStrip: View {
             if Task.isCancelled { return }
             let iCloud = store.useICloud ? await store.iCloud.fetch(from: start, to: end).events : []
             if Task.isCancelled { return }
-            monthEvents = (found.events ?? []) + iCloud
+            let combined = (found.events ?? []) + iCloud
+            monthEvents = combined
+            shownMonthEvents = store.shown(combined)
             loadedMonth = month
         } catch is NeedsSignIn {
             store.needsSignIn = true

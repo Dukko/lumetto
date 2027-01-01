@@ -42,31 +42,7 @@ func layout(_ events: [Event], _ reminders: [TaskItem], on day: Date) -> [Block]
     return blocks
 }
 
-/// Reminders and deduplicated Trello cards due on each day, as the Mac calendar shows them.
-@MainActor func tasksByDay(_ store: Store) -> [Date: [TaskItem]] {
-    var tasks: [TaskItem] = []
-    if !store.hidden.contains(.reminders) { tasks += store.reminders.map(TaskItem.reminder) }
-    if !store.hidden.contains(.trello) {
-        let visibleEvents = store.events
-        let timeblocks = store.data.timeblocks ?? []
-        tasks += store.cards.filter { c in
-            guard let due = DateParser.parse(c.due) else { return false }
-            return !TrelloCalendarFilter.isRepresentedByEvent(
-                card: c,
-                due: due,
-                visibleEvents: visibleEvents,
-                timeblocks: timeblocks
-            )
-        }.map(TaskItem.card)
-    }
-    var days: [Date: [TaskItem]] = [:]
-    for task in tasks {
-        guard let due = task.due, store.showDone || !task.done else { continue }
-        days[Calendar.current.startOfDay(for: due), default: []].append(task)
-    }
-    return days
-}
-
+/// Puts overlapping events and reminders side by side.
 private struct DayTaskCluster: Identifiable {
     let id: String
     let day: Date
@@ -156,7 +132,7 @@ struct DayGrid: View {
         let allDay = events.filter { $0.allDay == true }
         let timed = events.filter { $0.allDay != true }
         // Timed reminders and dated Trello cards sit on the grid; all-day reminders sit above it.
-        let tasks = tasksByDay(store)[day] ?? []
+        let tasks = store.tasksByDay[day] ?? []
         let onGrid = { (task: TaskItem) in !task.allDay }
         let above = tasks.filter { !onGrid($0) }
         // Widen the chosen hours rather than hide an event.
@@ -645,7 +621,8 @@ struct DayGrid: View {
     private func tile(_ event: Event, day: Date, startMinutes: Int, endMinutes: Int, height: CGFloat, first: Int, last: Int, tileWidth: CGFloat, isResizing: Bool) -> some View {
         let lampDim = store.lampFocus && !LampFocusWindow.contains(event: event)
         let past = (event.endDate ?? .distantFuture) < .now
-        let joinURL = (!past && !event.isDeclined && !event.isOOO) ? event.meetingURL : nil
+        let meetingURL = event.meetingURL
+        let joinURL = (!past && !event.isDeclined && !event.isOOO) ? meetingURL : nil
         let showJoinText = joinURL != nil && height >= 34
         let baseButton = Button {
             resizeSession = nil
@@ -711,7 +688,7 @@ struct DayGrid: View {
             InviteMenu(event: event)
             CopyButtons(event: event)
             HideButtons(event: event)
-            if let url = event.meetingURL {
+            if let url = meetingURL {
                 Button(event.meetingJoinLabel, systemImage: "video.fill") { openURL(url) }
                 Button("Copy Meeting Link", systemImage: "doc.on.doc") {
                     UIPasteboard.general.string = url.absoluteString
@@ -735,7 +712,7 @@ struct DayGrid: View {
         }
 
         return ZStack(alignment: height >= 34 ? .topTrailing : .trailing) {
-            if let url = event.meetingURL {
+            if let url = meetingURL {
                 withResizeAction.accessibilityAction(named: event.meetingJoinLabel) { openURL(url) }
             } else {
                 withResizeAction
