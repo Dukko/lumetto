@@ -133,6 +133,7 @@ struct DayGrid: View {
     @State private var pinchScale: CGFloat = 1
     @State private var hoverMinutes: Int? = nil
     @State private var snapHapticTick = 0
+    @State private var resizeSession: EventResizeSession? = nil
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -202,8 +203,12 @@ struct DayGrid: View {
                                 }
                                 .frame(height: hourHeight)
                                 .contentShape(Rectangle())
+                                .onTapGesture {
+                                    if resizeSession != nil { resizeSession = nil }
+                                }
                                 // Press and hold an empty slot to add an event there.
                                 .onLongPressGesture {
+                                    guard resizeSession == nil else { return }
                                     mobile.route = .newEvent(Calendar.current.date(bySettingHour: hour % 24, minute: 0, second: 0, of: day)!)
                                 }
                                 .id(hour)
@@ -213,11 +218,18 @@ struct DayGrid: View {
                             let width = geo.size.width - gutter - 8
                             ForEach(blocks) { block in
                                 let w = width / CGFloat(block.columns)
-                                let h = CGFloat(block.end - block.start) / 60 * hourHeight - 2
-                                tile(block, day: day, height: h)
+                                let isResizingEvent: Bool = {
+                                    guard case .event(let ev) = block.item, let session = resizeSession else { return false }
+                                    return session.eventKey == ev.key
+                                }()
+                                let shownStart = isResizingEvent ? (resizeSession?.startMinutes ?? block.start) : block.start
+                                let shownEnd = isResizingEvent ? (resizeSession?.endMinutes ?? block.end) : block.end
+                                let h = CGFloat(shownEnd - shownStart) / 60 * hourHeight - 2
+                                tile(block, day: day, height: h, first: first, last: last, tileWidth: max(1, w - 3), isResizing: isResizingEvent)
                                     .frame(width: w - 3, height: max(28, h), alignment: .topLeading)
                                     .offset(x: gutter + w * CGFloat(block.column),
-                                            y: CGFloat(block.start - first * 60) / 60 * hourHeight)
+                                            y: CGFloat(shownStart - first * 60) / 60 * hourHeight)
+                                    .zIndex(isResizingEvent ? 25 : 0)
                             }
                             if let mins = hoverMinutes {
                                 let cal = Calendar.current
@@ -258,6 +270,7 @@ struct DayGrid: View {
                         LampBeamOverlay(day: day, firstHour: first, lastHour: last, hourHeight: hourHeight, active: store.lampFocus, gutter: gutter)
                         if Calendar.current.isDateInToday(day) { nowLine(first: first, last: last) }
                     }
+                    .coordinateSpace(name: "dayGrid")
                     .onDrop(
                         of: [.utf8PlainText],
                         delegate: DayGridDropDelegate(
@@ -267,11 +280,15 @@ struct DayGrid: View {
                             hourHeight: hourHeight,
                             store: store,
                             hoverMinutes: $hoverMinutes,
-                            snapHapticTick: $snapHapticTick
+                            snapHapticTick: $snapHapticTick,
+                            onArmResize: { ev, startDate, endDate in
+                                armResize(ev, on: day, startDate: startDate, endDate: endDate)
+                            }
                         )
                     )
                     .padding(.bottom, 90)
                 }
+                .scrollDisabled(resizeSession?.activeEdge != nil)
                 .refreshable { await Task { await mobile.forceRefresh(showFeedback: true) }.value }
                 .overlay(alignment: .top) {
                     if !store.hasLoadedOnce && store.data.calendar == nil {
@@ -300,6 +317,9 @@ struct DayGrid: View {
                             proxy.scrollTo(OpenHour.scrollHour(OpenHour.currentTime, first: first, last: last), anchor: .top)
                         }
                     }
+                }
+                .onChange(of: mobile.day) { _, _ in
+                    resizeSession = nil
                 }
             }
         }
@@ -481,9 +501,9 @@ struct DayGrid: View {
         .foregroundStyle(Color.parchment)
     }
 
-    @ViewBuilder private func tile(_ block: DayGridBlock, day: Date, height: CGFloat) -> some View {
+    @ViewBuilder private func tile(_ block: DayGridBlock, day: Date, height: CGFloat, first: Int, last: Int, tileWidth: CGFloat, isResizing: Bool) -> some View {
         switch block.item {
-        case .event(let event): tile(event, height: height)
+        case .event(let event): tile(event, day: day, startMinutes: block.start, endMinutes: block.end, height: height, first: first, last: last, tileWidth: tileWidth, isResizing: isResizing)
         case .tasks(let tasks):
             if tasks.count == 1, let task = tasks.first {
                 let isCard: Bool = { if case .card = task { return true }; return false }()
@@ -584,12 +604,53 @@ struct DayGrid: View {
         }
     }
 
-    private func tile(_ event: Event, height: CGFloat) -> some View {
+    private func armResize(_ event: Event, on day: Date, startDate: Date? = nil, endDate: Date? = nil, fallbackStart: Int? = nil, fallbackEnd: Int? = nil) {
+        let cal = Calendar.current
+        let nextDay = cal.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86400)
+        func clock(_ date: Date) -> Int { cal.component(.hour, from: date) * 60 + cal.component(.minute, from: date) }
+        let startMins: Int
+        let endMins: Int
+        if let s = startDate ?? event.startDate, let e = endDate ?? event.endDate {
+            startMins = s < day ? 0 : clock(s)
+            endMins = max(startMins + EventResizeMath.minDurationMinutes, e >= nextDay ? 24 * 60 : clock(e))
+        } else if let fs = fallbackStart, let fe = fallbackEnd {
+            startMins = fs
+            endMins = max(fs + EventResizeMath.minDurationMinutes, fe)
+        } else {
+            return
+        }
+        let target = EventResizeSession.armed(for: event, on: day, startMinutes: startMins, endMinutes: endMins)
+        if reduceMotion {
+            resizeSession = target
+        } else {
+            withAnimation(.snappy(duration: 0.2)) { resizeSession = target }
+        }
+        snapHapticTick += 1
+    }
+
+    private func commitResize(event: Event, day: Date, edge: EventResizeEdge, startMinutes: Int, endMinutes: Int) {
+        guard let oldStart = event.startDate, let oldEnd = event.endDate else { return }
+        let (newStart, newEnd) = EventResizeMath.dates(
+            edge: edge,
+            on: day,
+            startMinutes: startMinutes,
+            endMinutes: endMinutes,
+            originalStart: oldStart,
+            originalEnd: oldEnd
+        )
+        guard newStart != oldStart || newEnd != oldEnd else { return }
+        Task { await store.move(event, start: newStart, end: newEnd, verb: "Resized") }
+    }
+
+    private func tile(_ event: Event, day: Date, startMinutes: Int, endMinutes: Int, height: CGFloat, first: Int, last: Int, tileWidth: CGFloat, isResizing: Bool) -> some View {
         let lampDim = store.lampFocus && !LampFocusWindow.contains(event: event)
         let past = (event.endDate ?? .distantFuture) < .now
         let joinURL = (!past && !event.isDeclined && !event.isOOO) ? event.meetingURL : nil
         let showJoinText = joinURL != nil && height >= 34
-        let baseButton = Button { mobile.route = .event(event) } label: {
+        let baseButton = Button {
+            resizeSession = nil
+            mobile.route = .event(event)
+        } label: {
             HStack(alignment: .top, spacing: 5) {
                 if event.copies == nil {
                     Circle().fill(event.tint).frame(width: 6, height: 6)
@@ -627,12 +688,19 @@ struct DayGrid: View {
         }
         .buttonStyle(.plain)
         .inviteStyle(event)
-        .modifier(DraggableEventModifier(event: event, store: store))
+        .modifier(DraggableEventModifier(event: event, store: store, disabled: isResizing))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(event.accessibilitySummary(timeFormatter: { $0.clock }))
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens event details")
         .contextMenu {
+            if !event.isReadOnly {
+                Button("Resize", systemImage: "arrow.up.and.down") {
+                    armResize(event, on: day, fallbackStart: startMinutes, fallbackEnd: endMinutes)
+                }
+                EventDurationMenu(event: event)
+                Divider()
+            }
             if !event.isOOO {
                 Button("Prep with Assistant", systemImage: "bubble.left.and.text.bubble.right") {
                     mobile.route = .agent
@@ -656,13 +724,23 @@ struct DayGrid: View {
             }
         }
 
-        return ZStack(alignment: height >= 34 ? .topTrailing : .trailing) {
-            if let url = event.meetingURL {
-                baseButton.accessibilityAction(named: event.meetingJoinLabel) { openURL(url) }
+        let withResizeAction = Group {
+            if !event.isReadOnly {
+                baseButton.accessibilityAction(named: "Resize") {
+                    armResize(event, on: day, fallbackStart: startMinutes, fallbackEnd: endMinutes)
+                }
             } else {
                 baseButton
             }
-            if let url = joinURL {
+        }
+
+        return ZStack(alignment: height >= 34 ? .topTrailing : .trailing) {
+            if let url = event.meetingURL {
+                withResizeAction.accessibilityAction(named: event.meetingJoinLabel) { openURL(url) }
+            } else {
+                withResizeAction
+            }
+            if let url = joinURL, !isResizing {
                 Button { openURL(url) } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "video.fill").font(.system(size: 10, weight: .semibold))
@@ -678,6 +756,26 @@ struct DayGrid: View {
                 .buttonStyle(.plain)
                 .padding(4)
                 .accessibilityLabel(event.meetingJoinLabel)
+            }
+        }
+        .overlay {
+            if isResizing {
+                EventResizeOverlay(
+                    session: $resizeSession,
+                    event: event,
+                    day: day,
+                    firstHour: first,
+                    lastHour: last,
+                    hourHeight: hourHeight,
+                    tileWidth: tileWidth,
+                    coordinateSpaceName: "dayGrid",
+                    compact: false,
+                    onSnapTick: { snapHapticTick += 1 },
+                    onCommit: { edge, newStart, newEnd in
+                        commitResize(event: event, day: day, edge: edge, startMinutes: newStart, endMinutes: newEnd)
+                    },
+                    onDismiss: { resizeSession = nil }
+                )
             }
         }
     }
@@ -749,9 +847,10 @@ private struct TimelineCheckButton: View {
 private struct DraggableEventModifier: ViewModifier {
     let event: Event
     let store: Store
+    var disabled: Bool = false
 
     @ViewBuilder func body(content: Content) -> some View {
-        if event.isReadOnly {
+        if event.isReadOnly || disabled {
             content
         } else {
             content.onDrag {
@@ -773,6 +872,7 @@ private struct DayGridDropDelegate: DropDelegate {
     let store: Store
     @Binding var hoverMinutes: Int?
     @Binding var snapHapticTick: Int
+    var onArmResize: (Event, Date, Date) -> Void = { _, _, _ in }
 
     private func snappedMinutes(_ y: CGFloat) -> Int {
         let raw = Double(firstHour * 60) + Double(y / max(1, hourHeight)) * 60
@@ -817,7 +917,14 @@ private struct DayGridDropDelegate: DropDelegate {
                     }
                     guard let ev, !ev.isReadOnly, let oldStart = ev.startDate, let oldEnd = ev.endDate else { return }
                     let dur = max(15 * 60, oldEnd.timeIntervalSince(oldStart))
-                    await targetStore.move(ev, start: targetDate, end: targetDate.addingTimeInterval(dur))
+                    let targetEnd = targetDate.addingTimeInterval(dur)
+                    if abs(targetDate.timeIntervalSince(oldStart)) < 60 {
+                        // Dropped in place: skip redundant move toast and arm resize lips directly.
+                        onArmResize(ev, oldStart, oldEnd)
+                    } else {
+                        await targetStore.move(ev, start: targetDate, end: targetEnd)
+                        onArmResize(ev, targetDate, targetEnd)
+                    }
                 } else {
                     targetStore.drop(id, at: targetDate, timed: true)
                 }

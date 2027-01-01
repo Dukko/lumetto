@@ -1994,7 +1994,7 @@ final class Store: ObservableObject {
         "/calendar/events/\(API.escape(e.account ?? "personal"))/\(API.escape(e.calendarId ?? "primary"))/\(API.escape(e.id))"
     }
 
-    func move(_ event: Event, start: Date, end: Date) async {
+    func move(_ event: Event, start: Date, end: Date, verb: String = "Moved") async {
         func body(_ s: Date, _ e: Date) -> [String: Any] {
             var b: [String: Any] = ["start": s.ISO8601Format(), "end": e.ISO8601Format(), "allDay": false,
                                     "eventType": event.eventType ?? "default"]
@@ -2017,7 +2017,7 @@ final class Store: ObservableObject {
             self.undoMove = nil
             await self.write("PATCH", path, body(oldStart, oldEnd))
         }
-        let ok = await write("PATCH", path, body(start, end), success: "Moved “\(event.summary ?? "event")”", undo: back)
+        let ok = await write("PATCH", path, body(start, end), success: "\(verb) “\(event.summary ?? "event")”", undo: back)
         if ok { undoMove = back }
         if !ok {
             overviewETag = nil

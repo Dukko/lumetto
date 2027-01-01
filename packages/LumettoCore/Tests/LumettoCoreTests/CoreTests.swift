@@ -974,4 +974,90 @@ final class CarPlayCoreTests: XCTestCase {
             .filter { $0.recurringEventId == "demo-series-standup" }
         XCTAssertTrue(afterSeries.isEmpty)
     }
+
+    func testCredentialsHasServerAuth() {
+        XCTAssertFalse(Credentials().hasServerAuth)
+        XCTAssertTrue(Credentials(cookie: "CF_Authorization=abc").hasServerAuth)
+        XCTAssertTrue(Credentials(token: "lm_123").hasServerAuth)
+        XCTAssertTrue(Credentials(cfAccessClientId: "id.access", cfAccessClientSecret: "secret").hasServerAuth)
+        XCTAssertFalse(Credentials(cfAccessClientId: "id.access").hasServerAuth)
+        XCTAssertFalse(Credentials(cfAccessClientSecret: "secret").hasServerAuth)
+    }
+
+    func testEventResizeMath() {
+        // Bottom edge extend & shrink snapped to 15 min
+        let extended = EventResizeMath.resizedRange(
+            edge: .bottom, originalStartMinutes: 18 * 60, originalEndMinutes: 19 * 60,
+            deltaY: 32, hourHeight: 60, minMinute: 6 * 60, maxMinute: 23 * 60
+        )
+        XCTAssertEqual(extended.start, 18 * 60)
+        XCTAssertEqual(extended.end, 19 * 60 + 30)
+
+        let shrunk = EventResizeMath.resizedRange(
+            edge: .bottom, originalStartMinutes: 18 * 60, originalEndMinutes: 19 * 60,
+            deltaY: -120, hourHeight: 60, minMinute: 6 * 60, maxMinute: 23 * 60
+        )
+        XCTAssertEqual(shrunk.start, 18 * 60)
+        XCTAssertEqual(shrunk.end, 18 * 60 + 15)
+
+        // Top edge extend & min-duration clamp
+        let earlier = EventResizeMath.resizedRange(
+            edge: .top, originalStartMinutes: 10 * 60, originalEndMinutes: 11 * 60,
+            deltaY: -45, hourHeight: 60, minMinute: 6 * 60, maxMinute: 23 * 60
+        )
+        XCTAssertEqual(earlier.start, 9 * 60 + 15)
+        XCTAssertEqual(earlier.end, 11 * 60)
+
+        let clampedTop = EventResizeMath.resizedRange(
+            edge: .top, originalStartMinutes: 10 * 60, originalEndMinutes: 11 * 60,
+            deltaY: 180, hourHeight: 60, minMinute: 6 * 60, maxMinute: 23 * 60
+        )
+        XCTAssertEqual(clampedTop.start, 10 * 60 + 45)
+        XCTAssertEqual(clampedTop.end, 11 * 60)
+
+        // Bounds clamping
+        let hitMin = EventResizeMath.resizedRange(
+            edge: .top, originalStartMinutes: 6 * 60 + 15, originalEndMinutes: 7 * 60,
+            deltaY: -120, hourHeight: 60, minMinute: 6 * 60, maxMinute: 23 * 60
+        )
+        XCTAssertEqual(hitMin.start, 6 * 60)
+
+        let hitMax = EventResizeMath.resizedRange(
+            edge: .bottom, originalStartMinutes: 22 * 60, originalEndMinutes: 22 * 60 + 30,
+            deltaY: 120, hourHeight: 60, minMinute: 6 * 60, maxMinute: 23 * 60
+        )
+        XCTAssertEqual(hitMax.end, 23 * 60)
+
+        // Dates helper handles midnight (24*60) and preserves untouched endpoint for multi-day events
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day = DateParser.parse("2027-01-01T00:00:00Z")!
+        let nextMidnight = DateParser.parse("2027-01-02T00:00:00Z")!
+        let multiStart = DateParser.parse("2026-12-31T22:00:00Z")!
+        let multiEnd = DateParser.parse("2027-01-01T14:00:00Z")!
+
+        let midnightDates = EventResizeMath.dates(
+            edge: .bottom, on: day, startMinutes: 22 * 60, endMinutes: 24 * 60,
+            originalStart: DateParser.parse("2027-01-01T22:00:00Z")!,
+            originalEnd: DateParser.parse("2027-01-01T23:00:00Z")!,
+            calendar: cal
+        )
+        XCTAssertEqual(midnightDates.end, nextMidnight)
+
+        let preservedStart = EventResizeMath.dates(
+            edge: .bottom, on: day, startMinutes: 0, endMinutes: 15 * 60,
+            originalStart: multiStart, originalEnd: multiEnd, calendar: cal
+        )
+        XCTAssertEqual(preservedStart.start, multiStart)
+        XCTAssertEqual(preservedStart.end, DateParser.parse("2027-01-01T15:00:00Z")!)
+
+        // Formatting helpers
+        XCTAssertEqual(EventResizeMath.durationLabel(minutes: 15), "15m")
+        XCTAssertEqual(EventResizeMath.durationLabel(minutes: 60), "1h")
+        XCTAssertEqual(EventResizeMath.durationLabel(minutes: 90), "1h 30m")
+        XCTAssertEqual(EventResizeMath.deltaLabel(deltaMinutes: 30), "+30m")
+        XCTAssertEqual(EventResizeMath.deltaLabel(deltaMinutes: -15), "−15m")
+        XCTAssertEqual(EventResizeMath.deltaLabel(deltaMinutes: 75), "+1h 15m")
+        XCTAssertNil(EventResizeMath.deltaLabel(deltaMinutes: 0))
+    }
 }

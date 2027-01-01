@@ -13,9 +13,7 @@ enum OnboardingState {
         }
         return EKEventStore.authorizationStatus(for: .event) != .notDetermined
             || EKEventStore.authorizationStatus(for: .reminder) != .notDetermined
-            || API.credentials.cookie != nil
-            || API.credentials.token != nil
-            || API.credentials.hasCFAccessServiceToken
+            || API.credentials.hasServerAuth
             || DemoMode.isEnabled
     }
 }

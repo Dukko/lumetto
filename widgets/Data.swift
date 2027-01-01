@@ -7,13 +7,26 @@ import Foundation
 struct NeedsSignIn: Error {}
 struct Refused: Error { var status: Int }
 
+private final class WidgetRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(Credentials.strippedCrossOriginRedirect(request, originalHost: task.originalRequest?.url?.host))
+    }
+}
+
 /// The server, with the sign-in the app shared. Widgets never sign in themselves.
 enum WidgetAPI {
-    private static let urlSession = URLSession(configuration: .ephemeral)
+    private static let redirectDelegate = WidgetRedirectDelegate()
+    private static let urlSession = URLSession(configuration: .ephemeral, delegate: redirectDelegate, delegateQueue: nil)
 
     static func send(_ method: String, _ path: String, query: [String: String] = [:], body: [String: Any]? = nil) async throws -> Data {
         let saved = SessionStore.shared.load()
-        guard saved.cookie != nil || saved.token != nil else { throw NeedsSignIn() }
+        guard saved.hasServerAuth else { throw NeedsSignIn() }
         let server = saved.serverURL
         var parts = URLComponents(url: server, resolvingAgainstBaseURL: false)!
         parts.percentEncodedPath = "/api/v1" + path

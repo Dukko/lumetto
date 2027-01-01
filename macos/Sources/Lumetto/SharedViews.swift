@@ -496,6 +496,7 @@ struct ServerSettings: View {
             defer { testing.value = false }
             do {
                 try await API.testConnection()
+                WidgetBridge.reload()
                 done("Saved & connected")
             } catch is NeedsSignIn {
                 if API.credentials.hasCFAccessServiceToken {
@@ -583,6 +584,7 @@ struct ServiceTokenSignInView: View {
             do {
                 try await API.testConnection()
                 clientSecret.value = ""
+                WidgetBridge.reload()
                 onSignedIn()
             } catch is NeedsSignIn {
                 message.value = "Cloudflare rejected this token. Confirm your Access app has a Service Auth policy (not Allow) covering this Service Token."

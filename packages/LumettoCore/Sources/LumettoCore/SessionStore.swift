@@ -33,6 +33,10 @@ public struct Credentials: Codable, Equatable, Sendable {
         !(cfAccessClientId?.isEmpty ?? true) && !(cfAccessClientSecret?.isEmpty ?? true)
     }
 
+    public var hasServerAuth: Bool {
+        cookie != nil || token != nil || hasCFAccessServiceToken
+    }
+
     public var isEmpty: Bool {
         cookie == nil && token == nil && server == nil && cfAccessClientId == nil && cfAccessClientSecret == nil
     }

@@ -47,7 +47,7 @@ enum ShareBox {
 
     static func add(_ path: String, _ body: [String: Any]) async throws -> Outcome {
         let saved = SessionStore.shared.load()
-        guard saved.cookie != nil || saved.token != nil || saved.hasCFAccessServiceToken else { return try queue(path, body) }
+        guard saved.hasServerAuth else { return try queue(path, body) }
         let server = saved.serverURL
         var request = URLRequest(url: URL(string: "/api/v1" + path, relativeTo: server)!, timeoutInterval: 12)
         request.httpMethod = "POST"

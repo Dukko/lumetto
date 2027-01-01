@@ -670,3 +670,84 @@ public enum LumettoSearch: Sendable {
         }
     }
 }
+
+public enum EventResizeEdge: Equatable, Sendable {
+    case top, bottom
+}
+
+/// Pure snap, clamp, date-conversion, and formatting helpers for interactive event resizing.
+public enum EventResizeMath: Sendable {
+    public static let snapMinutes = 15
+    public static let minDurationMinutes = 15
+
+    /// Computes snapped, clamped `[start, end]` minute offsets for dragging either the top or bottom edge.
+    public static func resizedRange(
+        edge: EventResizeEdge,
+        originalStartMinutes: Int,
+        originalEndMinutes: Int,
+        deltaY: Double,
+        hourHeight: Double,
+        minMinute: Int,
+        maxMinute: Int,
+        step: Int = snapMinutes
+    ) -> (start: Int, end: Int) {
+        let safeStep = max(1, step)
+        let rawMinutes = (deltaY / max(1.0, hourHeight)) * 60.0
+        let deltaMinutes = Int((rawMinutes / Double(safeStep)).rounded()) * safeStep
+        switch edge {
+        case .top:
+            let upper = max(minMinute, originalEndMinutes - minDurationMinutes)
+            let newStart = max(minMinute, min(upper, originalStartMinutes + deltaMinutes))
+            return (newStart, max(originalEndMinutes, newStart + minDurationMinutes))
+        case .bottom:
+            let lower = min(maxMinute, originalStartMinutes + minDurationMinutes)
+            let newEnd = max(lower, min(maxMinute, originalEndMinutes + deltaMinutes))
+            return (min(originalStartMinutes, newEnd - minDurationMinutes), newEnd)
+        }
+    }
+
+    /// Converts snapped minute offsets on `day` back to `Date` values, handling midnight (`24 * 60`)
+    /// and preserving the untouched endpoint on multi-day events.
+    public static func dates(
+        edge: EventResizeEdge,
+        on day: Date,
+        startMinutes: Int,
+        endMinutes: Int,
+        originalStart: Date,
+        originalEnd: Date,
+        calendar: Calendar = .current
+    ) -> (start: Date, end: Date) {
+        let dayStart = calendar.startOfDay(for: day)
+        let newStart: Date = switch edge {
+        case .top:
+            calendar.date(byAdding: .minute, value: startMinutes, to: dayStart) ?? originalStart
+        case .bottom:
+            originalStart
+        }
+        let newEnd: Date = switch edge {
+        case .top:
+            originalEnd
+        case .bottom:
+            calendar.date(byAdding: .minute, value: endMinutes, to: dayStart) ?? originalEnd
+        }
+        let safeEnd = max(newEnd, newStart.addingTimeInterval(TimeInterval(minDurationMinutes * 60)))
+        return (newStart, safeEnd)
+    }
+
+    /// Concise duration label, e.g. `"15m"`, `"45m"`, `"1h"`, `"1h 30m"`.
+    public static func durationLabel(minutes: Int) -> String {
+        let clamped = max(1, minutes)
+        let hours = clamped / 60
+        let mins = clamped % 60
+        if hours == 0 { return "\(mins)m" }
+        if mins == 0 { return "\(hours)h" }
+        return "\(hours)h \(mins)m"
+    }
+
+    /// Signed delta label, e.g. `"+30m"`, `"−15m"`, `"+1h 15m"`, or `nil` when unchanged.
+    public static func deltaLabel(deltaMinutes: Int) -> String? {
+        guard deltaMinutes != 0 else { return nil }
+        let sign = deltaMinutes > 0 ? "+" : "−"
+        return sign + durationLabel(minutes: abs(deltaMinutes))
+    }
+}

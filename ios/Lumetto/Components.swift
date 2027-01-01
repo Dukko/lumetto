@@ -437,3 +437,256 @@ struct DuoSplitContainer<Primary: View, Secondary: View>: View {
         }
     }
 }
+
+/// Active resize state for an event equipped with draggable top & bottom lips.
+struct EventResizeSession: Equatable {
+    var eventKey: String
+    var day: Date
+    var startMinutes: Int
+    var endMinutes: Int
+    var anchorStart: Int
+    var anchorEnd: Int
+    var activeEdge: EventResizeEdge? = nil
+
+    static func armed(for event: Event, on day: Date, startMinutes: Int, endMinutes: Int) -> EventResizeSession {
+        EventResizeSession(
+            eventKey: event.key,
+            day: Calendar.current.startOfDay(for: day),
+            startMinutes: startMinutes,
+            endMinutes: endMinutes,
+            anchorStart: startMinutes,
+            anchorEnd: endMinutes,
+            activeEdge: nil
+        )
+    }
+}
+
+/// Tactile Brass-accented top & bottom resize lips with non-overlapping 44×44 pt touch targets
+/// and a live tabular-nums time/duration pill.
+struct EventResizeOverlay: View {
+    @Binding var session: EventResizeSession?
+    let event: Event
+    let day: Date
+    let firstHour: Int
+    let lastHour: Int
+    let hourHeight: CGFloat
+    let tileWidth: CGFloat
+    let coordinateSpaceName: String
+    let compact: Bool
+    let onSnapTick: () -> Void
+    let onCommit: (EventResizeEdge, Int, Int) -> Void
+    let onDismiss: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if let active = session, active.eventKey == event.key {
+            let showBelow = active.startMinutes <= firstHour * 60 + 30
+            let lipWidth = max(20, min(36, tileWidth * 0.52))
+            let hitWidth = max(44, tileWidth * 0.65)
+            let isDragging = active.activeEdge != nil
+            let isTopActive = active.activeEdge == .top
+            let isBottomActive = active.activeEdge == .bottom
+            let durationMins = max(EventResizeMath.minDurationMinutes, active.endMinutes - active.startMinutes)
+
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(Color.brass, lineWidth: 2)
+                .shadow(color: Color.black.opacity(0.18), radius: 8, x: 0, y: 4)
+                .allowsHitTesting(false)
+                .overlay(alignment: .top) {
+                    lipHandle(edge: .top, lipWidth: lipWidth, hitWidth: hitWidth, isActive: isTopActive)
+                        .offset(y: -3.5)
+                }
+                .overlay(alignment: .bottom) {
+                    lipHandle(edge: .bottom, lipWidth: lipWidth, hitWidth: hitWidth, isActive: isBottomActive)
+                        .offset(y: 3.5)
+                }
+                .overlay(alignment: showBelow ? .bottom : .top) {
+                    floatingPill(
+                        startMinutes: active.startMinutes,
+                        endMinutes: active.endMinutes,
+                        durationMinutes: durationMins,
+                        isDragging: isDragging
+                    )
+                    .offset(y: showBelow ? 28 : -28)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityAction(named: "Done resizing") { onDismiss() }
+                .accessibilityAdjustableAction { direction in
+                    guard var current = session, current.eventKey == event.key else { return }
+                    let step = direction == .increment ? EventResizeMath.snapMinutes : -EventResizeMath.snapMinutes
+                    let lower = min(lastHour * 60, current.startMinutes + EventResizeMath.minDurationMinutes)
+                    let nextEnd = max(lower, min(lastHour * 60, current.endMinutes + step))
+                    guard nextEnd != current.endMinutes else { return }
+                    current.endMinutes = nextEnd
+                    current.anchorEnd = nextEnd
+                    session = current
+                    onSnapTick()
+                    onCommit(.bottom, current.startMinutes, nextEnd)
+                }
+        }
+    }
+
+    private func lipHandle(edge: EventResizeEdge, lipWidth: CGFloat, hitWidth: CGFloat, isActive: Bool) -> some View {
+        let visualOffsetY: CGFloat = 0
+        let hitBiasY: CGFloat = edge == .top ? -10 : 10
+        let activeLipWidth = isActive ? min(44, lipWidth + 6) : lipWidth
+        return ZStack {
+            Color.clear
+                .frame(width: hitWidth, height: 44)
+                .offset(y: hitBiasY)
+                .contentShape(Rectangle())
+            Capsule()
+                .fill(isActive ? Color.brass : Color.surface)
+                .frame(width: activeLipWidth, height: isActive ? 9 : 7)
+                .overlay(Capsule().strokeBorder(Color.brass, lineWidth: 1.75))
+                .overlay {
+                    Capsule()
+                        .fill(isActive ? Color.canvas : Color.brass)
+                        .frame(width: min(14, activeLipWidth - 8), height: 2)
+                }
+                .shadow(color: Color.black.opacity(0.22), radius: 3, x: 0, y: 1)
+                .offset(y: visualOffsetY)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.14), value: isActive)
+        }
+        .frame(width: hitWidth, height: 7)
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .named(coordinateSpaceName))
+                .onChanged { value in
+                    guard var current = session, current.eventKey == event.key else { return }
+                    if current.activeEdge == nil {
+                        current.activeEdge = edge
+                        current.anchorStart = current.startMinutes
+                        current.anchorEnd = current.endMinutes
+                        session = current
+                    }
+                    let range = EventResizeMath.resizedRange(
+                        edge: edge,
+                        originalStartMinutes: current.anchorStart,
+                        originalEndMinutes: current.anchorEnd,
+                        deltaY: Double(value.translation.height),
+                        hourHeight: Double(hourHeight),
+                        minMinute: firstHour * 60,
+                        maxMinute: lastHour * 60
+                    )
+                    if range.start != current.startMinutes || range.end != current.endMinutes {
+                        current.startMinutes = range.start
+                        current.endMinutes = range.end
+                        session = current
+                        onSnapTick()
+                    }
+                }
+                .onEnded { _ in
+                    guard var current = session, current.eventKey == event.key else { return }
+                    let finalStart = current.startMinutes
+                    let finalEnd = current.endMinutes
+                    let changed = finalStart != current.anchorStart || finalEnd != current.anchorEnd
+                    current.activeEdge = nil
+                    current.anchorStart = finalStart
+                    current.anchorEnd = finalEnd
+                    session = current
+                    if changed {
+                        onCommit(edge, finalStart, finalEnd)
+                    }
+                }
+        )
+        .accessibilityLabel(edge == .top ? "Resize start time" : "Resize end time")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func clockLabel(_ minutes: Int) -> String {
+        let dayStart = Calendar.current.startOfDay(for: day)
+        let date = Calendar.current.date(byAdding: .minute, value: minutes, to: dayStart) ?? day
+        return date.clock
+    }
+
+    private func pillText(startMinutes: Int, endMinutes: Int, durationMinutes: Int) -> String {
+        let startText = clockLabel(startMinutes)
+        let endText = clockLabel(endMinutes)
+        let duration = EventResizeMath.durationLabel(minutes: durationMinutes)
+        if compact {
+            let trimmedStart = startText.replacingOccurrences(of: " AM", with: "").replacingOccurrences(of: " PM", with: "")
+            let sameHalf = (startMinutes < 12 * 60) == (endMinutes < 12 * 60)
+            return "\(sameHalf ? trimmedStart : startText)–\(endText) · \(duration)"
+        }
+        return "\(startText) – \(endText) · \(duration)"
+    }
+
+    @ViewBuilder
+    private func floatingPill(startMinutes: Int, endMinutes: Int, durationMinutes: Int, isDragging: Bool) -> some View {
+        let label = pillText(startMinutes: startMinutes, endMinutes: endMinutes, durationMinutes: durationMinutes)
+        if isDragging {
+            Text(label)
+                .font(.caption2.weight(.bold))
+                .monospacedDigit()
+                .fixedSize()
+                .foregroundStyle(Color.canvas)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Color.brass, in: Capsule())
+                .shadow(color: Color.black.opacity(0.24), radius: 5, x: 0, y: 2)
+                .allowsHitTesting(false)
+        } else {
+            HStack(spacing: 6) {
+                if !compact {
+                    Text(label)
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.parchment)
+                } else {
+                    Text(EventResizeMath.durationLabel(minutes: durationMinutes))
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.parchment)
+                }
+                Button {
+                    onDismiss()
+                } label: {
+                    Text("Done")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(Color.canvas)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(Color.brass, in: Capsule())
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .fixedSize()
+            .padding(.leading, 9)
+            .padding(.trailing, 4)
+            .padding(.vertical, 3)
+            .background(Color.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.brass, lineWidth: 1.25))
+            .shadow(color: Color.black.opacity(0.2), radius: 5, x: 0, y: 2)
+        }
+    }
+}
+
+/// Shared Duration quick-adjust menu for timed writable events in context menus.
+struct EventDurationMenu: View {
+    let event: Event
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        if let start = event.startDate, let end = event.endDate {
+            let durationMins = max(15, Int((end.timeIntervalSince(start) / 60).rounded()))
+            Menu("Duration", systemImage: "timer") {
+                Button("+15 min") { adjust(start: start, end: end, deltaMinutes: 15) }
+                Button("+30 min") { adjust(start: start, end: end, deltaMinutes: 30) }
+                Button("+1 hour") { adjust(start: start, end: end, deltaMinutes: 60) }
+                if durationMins >= 30 {
+                    Divider()
+                    Button("−15 min") { adjust(start: start, end: end, deltaMinutes: -15) }
+                }
+            }
+        }
+    }
+
+    private func adjust(start: Date, end: Date, deltaMinutes: Int) {
+        let nextEnd = max(start.addingTimeInterval(TimeInterval(EventResizeMath.minDurationMinutes * 60)),
+                          end.addingTimeInterval(TimeInterval(deltaMinutes * 60)))
+        guard nextEnd != end else { return }
+        Task { await store.move(event, start: start, end: nextEnd, verb: "Resized") }
+    }
+}

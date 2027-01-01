@@ -871,6 +871,7 @@ private struct GridBlock: View {
     // Gesture state snaps back by itself if a drag is cancelled without ending.
     @GestureState private var moving = CGSize.zero
     @GestureState private var stretching = CGFloat.zero
+    @GestureState private var stretchingTop = CGFloat.zero
 
     var body: some View {
         switch placed.kind {
@@ -957,7 +958,17 @@ private struct GridBlock: View {
         .background(Color.canvas)
         .overlay { if event.isOOO { Hatching() } }
         .clipShape(RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(event.blockTint.opacity(0.55)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(isStretching ? Color.brass : event.blockTint.opacity(0.55), lineWidth: isStretching ? 1.5 : 1)
+        )
+        .overlay(alignment: .top) {
+            if !event.isReadOnly && (event.startDate.map { $0 >= date(day, firstHour * 60) } ?? false) {
+                Color.clear.frame(height: 6).contentShape(Rectangle())
+                    .pointerStyle(.rowResize)
+                    .highPriorityGesture(resizeTop(event))
+            }
+        }
         .overlay(alignment: .bottom) {
             if !event.isReadOnly && (event.endDate.map { $0 <= date(day, lastHour * 60) } ?? false) {
                 Color.clear.frame(height: 7).contentShape(Rectangle())
@@ -965,13 +976,31 @@ private struct GridBlock: View {
                     .highPriorityGesture(resize(event))
             }
         }
-        .padding(.bottom, -stretching)
+        .overlay(alignment: stretchingTop != 0 ? .top : .bottom) {
+            if isStretching {
+                let preview = resizePreviewRange
+                let dur = EventResizeMath.durationLabel(minutes: max(EventResizeMath.minDurationMinutes, preview.end - preview.start))
+                Text("\(time(date(day, preview.start))) – \(time(date(day, preview.end))) · \(dur)")
+                    .font(.caption2.weight(.bold))
+                    .monospacedDigit()
+                    .fixedSize()
+                    .foregroundStyle(Color.canvas)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.brass, in: Capsule())
+                    .shadow(color: Color.black.opacity(0.22), radius: 4, x: 0, y: 1)
+                    .offset(y: stretchingTop != 0 ? -18 : 18)
+                    .allowsHitTesting(false)
+            }
+        }
+        .padding(.top, clampedTopPadding)
+        .padding(.bottom, -clampedBottomStretch)
         // Lifted softly while dragged, casting a grounded shadow over its landing outline underneath.
         .opacity(moving != .zero ? 0.72 : event.isHiddenPreview == true ? 0.45 : dimmedByLamp ? 0.36 : past ? 0.52 : 1)
         .shadow(color: moving != .zero ? Color.black.opacity(0.28) : .clear, radius: moving != .zero ? 10 : 0, x: 0, y: moving != .zero ? 6 : 0)
         .offset(moving)
         .background(alignment: .topLeading) { if moving != .zero { dropPreview(event) } }
-        .zIndex(moving == .zero ? 0 : 1)
+        .zIndex(moving == .zero && !isStretching ? 0 : 10)
         .contentShape(Rectangle())
         .onTapGesture { store.editor = .event(event) }
         .gesture(move(event), including: event.isReadOnly ? .subviews : .all)
@@ -1052,14 +1081,94 @@ private struct GridBlock: View {
         }
     }
 
+    private var isStretching: Bool { stretching != 0 || stretchingTop != 0 }
+
+    private var clampedTopPadding: CGFloat {
+        let baseHeight = max(20, yFor(placed.end) - yFor(placed.start))
+        return min(baseHeight - 20, stretchingTop)
+    }
+
+    private var clampedBottomStretch: CGFloat {
+        let baseHeight = max(20, yFor(placed.end) - yFor(placed.start))
+        return max(-(baseHeight - 20), stretching)
+    }
+
+    private var resizePreviewRange: (start: Int, end: Int) {
+        if stretchingTop != 0 {
+            return EventResizeMath.resizedRange(
+                edge: .top,
+                originalStartMinutes: placed.start,
+                originalEndMinutes: placed.end,
+                deltaY: Double(stretchingTop),
+                hourHeight: Double(hourHeight),
+                minMinute: firstHour * 60,
+                maxMinute: lastHour * 60
+            )
+        }
+        return EventResizeMath.resizedRange(
+            edge: .bottom,
+            originalStartMinutes: placed.start,
+            originalEndMinutes: placed.end,
+            deltaY: Double(stretching),
+            hourHeight: Double(hourHeight),
+            minMinute: firstHour * 60,
+            maxMinute: lastHour * 60
+        )
+    }
+
+    private func resizeTop(_ event: Event) -> some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .global)
+            .updating($stretchingTop) { value, state, _ in state = value.translation.height }
+            .onEnded { g in
+                guard let s = event.startDate, let e = event.endDate else { return }
+                let range = EventResizeMath.resizedRange(
+                    edge: .top,
+                    originalStartMinutes: placed.start,
+                    originalEndMinutes: placed.end,
+                    deltaY: Double(g.translation.height),
+                    hourHeight: Double(hourHeight),
+                    minMinute: firstHour * 60,
+                    maxMinute: lastHour * 60
+                )
+                let (newStart, newEnd) = EventResizeMath.dates(
+                    edge: .top,
+                    on: day,
+                    startMinutes: range.start,
+                    endMinutes: range.end,
+                    originalStart: s,
+                    originalEnd: e
+                )
+                if newStart != s && newStart < e {
+                    Task { await store.move(event, start: newStart, end: newEnd, verb: "Resized") }
+                }
+            }
+    }
+
     private func resize(_ event: Event) -> some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .global)
             .updating($stretching) { value, state, _ in state = value.translation.height }
             .onEnded { g in
                 guard let s = event.startDate, let e = event.endDate else { return }
-                let mins = max(placed.start + 15, snapped(yFor(placed.end) + g.translation.height, latest: lastHour * 60))
-                let end = date(day, mins)
-                if end != e && end > s { Task { await store.move(event, start: s, end: end) } }
+                let range = EventResizeMath.resizedRange(
+                    edge: .bottom,
+                    originalStartMinutes: placed.start,
+                    originalEndMinutes: placed.end,
+                    deltaY: Double(g.translation.height),
+                    hourHeight: Double(hourHeight),
+                    minMinute: firstHour * 60,
+                    maxMinute: lastHour * 60
+                )
+                let (newStart, newEnd) = EventResizeMath.dates(
+                    edge: .bottom,
+                    on: day,
+                    startMinutes: range.start,
+                    endMinutes: range.end,
+                    originalStart: s,
+                    originalEnd: e
+                )
+                if newEnd != e && newEnd > s {
+                    Task { await store.move(event, start: newStart, end: newEnd, verb: "Resized") }
+                }
             }
     }
 }

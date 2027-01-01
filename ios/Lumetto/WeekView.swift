@@ -18,6 +18,9 @@ struct WeekView: View {
     @State private var pinchScale: CGFloat = 1
     @State private var expandedSlot: ReminderCluster?
     @State private var showingDatePicker = false
+    @State private var resizeSession: EventResizeSession? = nil
+    @State private var resizeHapticTick = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum WeekMode: Int {
         case threeDay = 3
@@ -152,6 +155,7 @@ struct WeekView: View {
         .sensoryFeedback(.selection, trigger: mobile.day)
         .sensoryFeedback(.impact(weight: .light), trigger: longPressTick)
         .sensoryFeedback(.impact(flexibility: .rigid), trigger: zoomBoundTick)
+        .sensoryFeedback(.selection, trigger: resizeHapticTick)
     }
 
     // MARK: - Top Range Bar & Notices
@@ -276,15 +280,18 @@ struct WeekView: View {
                     }
                     .padding(.trailing, trailingMargin)
                 }
+                .coordinateSpace(name: "weekGrid")
                 .padding(.top, 10)
                 .padding(.bottom, 96)
             }
+            .scrollDisabled(resizeSession?.activeEdge != nil)
             .refreshable { await Task { await mobile.forceRefresh(showFeedback: true) }.value }
             .onAppear {
                 let target = initialScrollHour(first: first, last: last, showsToday: showsToday)
                 proxy.scrollTo(target, anchor: .top)
             }
             .onChange(of: mobile.day) { _, newDay in
+                resizeSession = nil
                 if Calendar.current.isDateInToday(newDay) {
                     let target = initialScrollHour(first: first, last: last, showsToday: true)
                     withAnimation(.snappy) { proxy.scrollTo(target, anchor: .top) }
@@ -672,7 +679,11 @@ struct WeekView: View {
                             }
                         }
                         .contentShape(Rectangle())
+                        .onTapGesture {
+                            if resizeSession != nil { resizeSession = nil }
+                        }
                         .onLongPressGesture {
+                            guard resizeSession == nil else { return }
                             longPressTick += 1
                             let slot = Calendar.current.date(bySettingHour: hour % 24, minute: 0, second: 0, of: column.day)!
                             mobile.route = .newEvent(slot)
@@ -686,16 +697,22 @@ struct WeekView: View {
                 let usableWidth = max(1, geo.size.width - colInset * 2)
                 ForEach(column.weekBlocks) { block in
                     let gap: CGFloat = block.columns > 1 ? 2 : 0
-                    let w = (usableWidth - gap * CGFloat(block.columns - 1)) / CGFloat(block.columns)
-                    let rawH = CGFloat(block.end - block.start) / 60 * hourHeight - 2
+                    let w = max(1, (usableWidth - gap * CGFloat(block.columns - 1)) / CGFloat(block.columns))
+                    let isResizingEvent: Bool = {
+                        guard case .event(let ev) = block.item, let session = resizeSession else { return false }
+                        return session.eventKey == ev.key && Calendar.current.isDate(session.day, inSameDayAs: column.day)
+                    }()
+                    let shownStart = isResizingEvent ? (resizeSession?.startMinutes ?? block.start) : block.start
+                    let shownEnd = isResizingEvent ? (resizeSession?.endMinutes ?? block.end) : block.end
+                    let rawH = CGFloat(shownEnd - shownStart) / 60 * hourHeight - 2
                     let h = max(26, rawH)
-                    weekTile(block, day: column.day, height: h, narrow: block.columns > 1, denseColumn: denseColumn)
-                        .frame(width: max(1, w), height: h, alignment: .topLeading)
-                        .clipShape(.rect(cornerRadius: 7))
+                    weekTile(block, day: column.day, height: h, tileWidth: w, first: first, last: last, narrow: block.columns > 1, denseColumn: denseColumn, isResizing: isResizingEvent)
+                        .frame(width: w, height: h, alignment: .topLeading)
                         .offset(
                             x: colInset + (w + gap) * CGFloat(block.column),
-                            y: CGFloat(block.start - first * 60) / 60 * hourHeight + 1
+                            y: CGFloat(shownStart - first * 60) / 60 * hourHeight + 1
                         )
+                        .zIndex(isResizingEvent ? 25 : 0)
                 }
             }
 
@@ -728,16 +745,53 @@ struct WeekView: View {
     }
 
     @ViewBuilder
-    private func weekTile(_ block: WeekBlock, day: Date, height: CGFloat, narrow: Bool, denseColumn: Bool = false) -> some View {
+    private func weekTile(_ block: WeekBlock, day: Date, height: CGFloat, tileWidth: CGFloat, first: Int, last: Int, narrow: Bool, denseColumn: Bool = false, isResizing: Bool = false) -> some View {
         switch block.item {
         case .event(let event):
-            eventTile(event, height: height, narrow: narrow, denseColumn: denseColumn)
+            eventTile(event, day: day, startMinutes: block.start, endMinutes: block.end, height: height, tileWidth: tileWidth, first: first, last: last, narrow: narrow, denseColumn: denseColumn, isResizing: isResizing)
         case .tasks(let tasks):
             reminderGroupTile(tasks, day: day, startMinutes: block.start, height: height, narrow: narrow || denseColumn)
+                .clipShape(.rect(cornerRadius: 7))
         }
     }
 
-    private func eventTile(_ event: Event, height: CGFloat, narrow: Bool, denseColumn: Bool = false) -> some View {
+    private func armResize(_ event: Event, on day: Date, fallbackStart: Int, fallbackEnd: Int) {
+        let cal = Calendar.current
+        let nextDay = cal.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86400)
+        func clock(_ date: Date) -> Int { cal.component(.hour, from: date) * 60 + cal.component(.minute, from: date) }
+        let startMins: Int
+        let endMins: Int
+        if let s = event.startDate, let e = event.endDate {
+            startMins = s < day ? 0 : clock(s)
+            endMins = max(startMins + EventResizeMath.minDurationMinutes, e >= nextDay ? 24 * 60 : clock(e))
+        } else {
+            startMins = fallbackStart
+            endMins = max(fallbackStart + EventResizeMath.minDurationMinutes, fallbackEnd)
+        }
+        let target = EventResizeSession.armed(for: event, on: day, startMinutes: startMins, endMinutes: endMins)
+        if reduceMotion {
+            resizeSession = target
+        } else {
+            withAnimation(.snappy(duration: 0.2)) { resizeSession = target }
+        }
+        resizeHapticTick += 1
+    }
+
+    private func commitResize(event: Event, day: Date, edge: EventResizeEdge, startMinutes: Int, endMinutes: Int) {
+        guard let oldStart = event.startDate, let oldEnd = event.endDate else { return }
+        let (newStart, newEnd) = EventResizeMath.dates(
+            edge: edge,
+            on: day,
+            startMinutes: startMinutes,
+            endMinutes: endMinutes,
+            originalStart: oldStart,
+            originalEnd: oldEnd
+        )
+        guard newStart != oldStart || newEnd != oldEnd else { return }
+        Task { await store.move(event, start: newStart, end: newEnd, verb: "Resized") }
+    }
+
+    private func eventTile(_ event: Event, day: Date, startMinutes: Int, endMinutes: Int, height: CGFloat, tileWidth: CGFloat, first: Int, last: Int, narrow: Bool, denseColumn: Bool = false, isResizing: Bool = false) -> some View {
         let tint = event.blockTint
         let isPast = (event.endDate ?? .distantFuture) < .now
         let isCompact = height < 36 || denseColumn
@@ -747,7 +801,10 @@ struct WeekView: View {
         let showJoinPill = joinURL != nil && !narrow && !denseColumn && height >= 30
         let showJoinText = showJoinPill && height >= 44
 
-        let baseTile = Button { mobile.route = .event(event) } label: {
+        let baseTile = Button {
+            resizeSession = nil
+            mobile.route = .event(event)
+        } label: {
             VStack(alignment: .leading, spacing: 1.5) {
                 HStack(alignment: .top, spacing: 3) {
                     Group {
@@ -811,15 +868,26 @@ struct WeekView: View {
         .accessibilityLabel(event.accessibilitySummary(timeFormatter: { $0.clock }))
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens event details")
-        .contextMenu { eventContextMenu(event) }
+        .clipShape(.rect(cornerRadius: 7))
+        .contextMenu { eventContextMenu(event, resizeDay: day, startMinutes: startMinutes, endMinutes: endMinutes) }
 
-        return ZStack(alignment: .topTrailing) {
-            if let url = event.meetingURL {
-                baseTile.accessibilityAction(named: event.meetingJoinLabel) { openURL(url) }
+        let withResizeAction = Group {
+            if !event.isReadOnly {
+                baseTile.accessibilityAction(named: "Resize") {
+                    armResize(event, on: day, fallbackStart: startMinutes, fallbackEnd: endMinutes)
+                }
             } else {
                 baseTile
             }
-            if let url = joinURL, showJoinPill {
+        }
+
+        return ZStack(alignment: .topTrailing) {
+            if let url = event.meetingURL {
+                withResizeAction.accessibilityAction(named: event.meetingJoinLabel) { openURL(url) }
+            } else {
+                withResizeAction
+            }
+            if let url = joinURL, showJoinPill, !isResizing {
                 Button { openURL(url) } label: {
                     HStack(spacing: 2.5) {
                         Image(systemName: "video.fill").font(.system(size: 8.5, weight: .semibold))
@@ -835,6 +903,26 @@ struct WeekView: View {
                 .buttonStyle(.plain)
                 .padding(3)
                 .accessibilityLabel(event.meetingJoinLabel)
+            }
+        }
+        .overlay {
+            if isResizing {
+                EventResizeOverlay(
+                    session: $resizeSession,
+                    event: event,
+                    day: day,
+                    firstHour: first,
+                    lastHour: last,
+                    hourHeight: hourHeight,
+                    tileWidth: tileWidth,
+                    coordinateSpaceName: "weekGrid",
+                    compact: true,
+                    onSnapTick: { resizeHapticTick += 1 },
+                    onCommit: { edge, newStart, newEnd in
+                        commitResize(event: event, day: day, edge: edge, startMinutes: newStart, endMinutes: newEnd)
+                    },
+                    onDismiss: { resizeSession = nil }
+                )
             }
         }
     }
@@ -989,7 +1077,16 @@ struct WeekView: View {
     }
 
     @ViewBuilder
-    private func eventContextMenu(_ event: Event) -> some View {
+    private func eventContextMenu(_ event: Event, resizeDay: Date? = nil, startMinutes: Int = 0, endMinutes: Int = 0) -> some View {
+        if !event.isReadOnly && event.allDay != true {
+            if let resizeDay {
+                Button("Resize", systemImage: "arrow.up.and.down") {
+                    armResize(event, on: resizeDay, fallbackStart: startMinutes, fallbackEnd: endMinutes)
+                }
+            }
+            EventDurationMenu(event: event)
+            Divider()
+        }
         if !event.isOOO {
             Button("Prep with Assistant", systemImage: "bubble.left.and.text.bubble.right") {
                 mobile.route = .agent
