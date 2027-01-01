@@ -289,13 +289,19 @@ public struct Event: Codable, Identifiable, Hashable, Sendable {
         "home", "office", "in office", "work from home", "working from home", "remote", "working remotely"
     ]
     /// Google ends the id of each repeat with that repeat's date.
-    public var isRepeating: Bool { id.range(of: #"_\d{8}(T\d{6}Z)?$"#, options: .regularExpression) != nil }
+    private static let repeatSuffixRegex = try! NSRegularExpression(pattern: #"_\d{8}(T\d{6}Z)?$"#)
+    public var isRepeating: Bool {
+        let range = NSRange(id.startIndex..., in: id)
+        return Self.repeatSuffixRegex.firstMatch(in: id, range: range) != nil
+    }
     /// The master series identifier for recurring Google or EventKit events, if this event belongs to a series.
     public var seriesEventID: String? {
         if let rec = recurringEventId?.trimmingCharacters(in: .whitespacesAndNewlines), !rec.isEmpty {
             return rec
         }
-        if let range = id.range(of: #"_\d{8}(T\d{6}Z)?$"#, options: .regularExpression) {
+        let nsRange = NSRange(id.startIndex..., in: id)
+        if let match = Self.repeatSuffixRegex.firstMatch(in: id, range: nsRange),
+           let range = Range(match.range, in: id) {
             let base = String(id[..<range.lowerBound])
             return base.isEmpty ? nil : base
         }
@@ -322,13 +328,15 @@ public struct Event: Codable, Identifiable, Hashable, Sendable {
     /// Exclusive end. All-day events without a later end last one day.
     public var endDate: Date? {
         guard let s = startDate else { return nil }
-        var parsed = DateParser.parse(end)
+        var parsed: Date?
         if allDay == true, let end, !end.hasSuffix("Z") {
             parsed = DateParser.parse(String(end.prefix(10)))
             // An end partway through a day still includes that day.
             if end.count > 10 && !end.dropFirst(11).hasPrefix("00:00:00") {
                 parsed = parsed.flatMap { Calendar.current.date(byAdding: .day, value: 1, to: $0) }
             }
+        } else {
+            parsed = DateParser.parse(end)
         }
         if let e = parsed, e > s { return e }
         return allDay == true ? Calendar.current.date(byAdding: .day, value: 1, to: s) : s.addingTimeInterval(3600)
@@ -396,11 +404,18 @@ public struct Event: Codable, Identifiable, Hashable, Sendable {
         return nil
     }
 
+    private static let meetingLinkRegex = try! NSRegularExpression(
+        pattern: #"https?://(?:meet\.google\.com|(?:[\w-]+\.)*zoom\.(?:us|com)|(?:[\w-]+\.)*zoomgov\.com|teams\.(?:microsoft|live)\.com|(?:[\w-]+\.)*webex\.com|meet\.jit\.si|(?:[\w-]+\.)*whereby\.com|(?:app\.)?gather\.town|around\.co|facetime\.apple\.com|(?:[\w-]+\.)*bluejeans\.com|(?:global\.)?gotomeeting\.com|meet\.goto\.com|chime\.aws|(?:[\w-]+\.)*ringcentral\.com|app\.slack\.com/huddle|cal\.com/video)/[^\s<>"')\]]+"#,
+        options: .caseInsensitive
+    )
+
     /// The first video call address in some text.
     public static func meetingLink(in text: String) -> URL? {
-        let normalized = text.replacingOccurrences(of: "&amp;", with: "&")
-        let pattern = #"https?://(?:meet\.google\.com|(?:[\w-]+\.)*zoom\.(?:us|com)|(?:[\w-]+\.)*zoomgov\.com|teams\.(?:microsoft|live)\.com|(?:[\w-]+\.)*webex\.com|meet\.jit\.si|(?:[\w-]+\.)*whereby\.com|(?:app\.)?gather\.town|around\.co|facetime\.apple\.com|(?:[\w-]+\.)*bluejeans\.com|(?:global\.)?gotomeeting\.com|meet\.goto\.com|chime\.aws|(?:[\w-]+\.)*ringcentral\.com|app\.slack\.com/huddle|cal\.com/video)/[^\s<>"')\]]+"#
-        guard let range = normalized.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        guard text.range(of: "http", options: .caseInsensitive) != nil else { return nil }
+        let normalized = text.contains("&amp;") ? text.replacingOccurrences(of: "&amp;", with: "&") : text
+        let nsRange = NSRange(normalized.startIndex..., in: normalized)
+        guard let match = meetingLinkRegex.firstMatch(in: normalized, range: nsRange),
+              let range = Range(match.range, in: normalized) else { return nil }
         var raw = String(normalized[range])
         while let last = raw.last, ".,;:!?])".contains(last) {
             raw.removeLast()
@@ -859,7 +874,11 @@ public struct Card: Codable, Identifiable, Hashable, Sendable {
     public var checkTotal: Int?
     public var shortUrl: String?
 
-    public var inDoneList: Bool { (listName ?? "").range(of: #"\bdone\b"#, options: [.regularExpression, .caseInsensitive]) != nil }
+    private static let doneListRegex = try! NSRegularExpression(pattern: #"\bdone\b"#, options: .caseInsensitive)
+    public var inDoneList: Bool {
+        guard let name = listName, !name.isEmpty else { return false }
+        return Self.doneListRegex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
+    }
     public var isDone: Bool { dueComplete == true || inDoneList }
     public init(id: String, name: String? = nil, desc: String? = nil, due: String? = nil, dueComplete: Bool? = nil, boardId: String? = nil, boardName: String? = nil, listId: String? = nil, listName: String? = nil, checklists: [Checklist]? = nil, checkDone: Int? = nil, checkTotal: Int? = nil, shortUrl: String? = nil) {
         self.id = id
@@ -1058,10 +1077,17 @@ public enum DateParser: Sendable {
         }
     }
 
+    private static let fractionRegex = try! NSRegularExpression(pattern: #"\.\d+"#)
+
     private static func read(_ string: String) -> Date? {
+        if string.count == 10, let d = day.date(from: string) { return d }
         if let d = iso.date(from: string) ?? isoFraction.date(from: string) { return d }
         // The server writes microseconds, so try again without the fraction.
-        if let d = iso.date(from: string.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)) { return d }
+        if string.contains(".") {
+            let nsRange = NSRange(string.startIndex..., in: string)
+            let stripped = fractionRegex.stringByReplacingMatches(in: string, range: nsRange, withTemplate: "")
+            if let d = iso.date(from: stripped) { return d }
+        }
         return fallbacks.lazy.compactMap { $0.date(from: string) }.first
     }
 }

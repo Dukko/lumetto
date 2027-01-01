@@ -59,27 +59,36 @@ extension Event {
         }
     }
 
+    private static let urlRegex = try! NSRegularExpression(pattern: #"https?://[^\s<>"')\]]+"#, options: .caseInsensitive)
+    private static let bareLinkRegex = try! NSRegularExpression(
+        pattern: #"\b(?:meet\.google\.com|(?:[\w-]+\.)*zoom\.(?:us|com)|(?:[\w-]+\.)*zoomgov\.com|teams\.(?:microsoft|live)\.com|(?:[\w-]+\.)*webex\.com)/[^\s<>"')\]]+"#,
+        options: .caseInsensitive
+    )
+    private static let emptyBracketsRegex = try! NSRegularExpression(pattern: #"\(\s*\)|\[\s*\]"#)
+    private static let whitespaceRegex = try! NSRegularExpression(pattern: #"\s+"#)
+    private static let virtualLabels: Set<String> = [
+        "zoom", "zoom meeting", "zoom link", "google meet", "google meet link", "meet",
+        "microsoft teams", "microsoft teams meeting", "teams", "teams meeting",
+        "webex", "webex meeting", "cisco webex", "facetime", "slack huddle",
+        "online", "virtual", "remote", "video call", "phone", "phone call", "call"
+    ]
+
     /// A cleaned street address or room name, or nil for online-only links and generic virtual labels.
     public var physicalLocation: String? {
         guard var raw = location?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
         // Strip full URLs (Zoom, Meet, Teams, Webex, etc.) and bare schemeless meeting links.
-        let urlPattern = #"(?i)https?://[^\s<>"')\]]+"#
-        let bareLinkPattern = #"(?i)\b(?:meet\.google\.com|(?:[\w-]+\.)*zoom\.(?:us|com)|(?:[\w-]+\.)*zoomgov\.com|teams\.(?:microsoft|live)\.com|(?:[\w-]+\.)*webex\.com)/[^\s<>"')\]]+"#
-        raw = raw.replacingOccurrences(of: urlPattern, with: " ", options: .regularExpression)
-        raw = raw.replacingOccurrences(of: bareLinkPattern, with: " ", options: .regularExpression)
+        if raw.range(of: "http", options: .caseInsensitive) != nil {
+            raw = Self.urlRegex.stringByReplacingMatches(in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: " ")
+        }
+        if raw.contains(".") {
+            raw = Self.bareLinkRegex.stringByReplacingMatches(in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: " ")
+        }
         // Drop only empty wrapper brackets left behind after removing a link; preserve real parentheticals like "(Suite 400)".
-        raw = raw.replacingOccurrences(of: #"\(\s*\)|\[\s*\]"#, with: " ", options: .regularExpression)
-        raw = raw.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        raw = Self.emptyBracketsRegex.stringByReplacingMatches(in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: " ")
+        raw = Self.whitespaceRegex.stringByReplacingMatches(in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: " ")
         raw = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "|,;-:")))
         guard !raw.isEmpty else { return nil }
-        let cleanedLower = raw.lowercased()
-        let virtualLabels: Set<String> = [
-            "zoom", "zoom meeting", "zoom link", "google meet", "google meet link", "meet",
-            "microsoft teams", "microsoft teams meeting", "teams", "teams meeting",
-            "webex", "webex meeting", "cisco webex", "facetime", "slack huddle",
-            "online", "virtual", "remote", "video call", "phone", "phone call", "call"
-        ]
-        if virtualLabels.contains(cleanedLower) { return nil }
+        if Self.virtualLabels.contains(raw.lowercased()) { return nil }
         return raw
     }
 

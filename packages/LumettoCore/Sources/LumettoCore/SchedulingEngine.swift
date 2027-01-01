@@ -171,21 +171,22 @@ public struct OrganizeDayResult: Equatable, Sendable {
 public enum SchedulingEngine: Sendable {
     // MARK: - Helpers
 
+    private static let chunkSuffixRegex = try! NSRegularExpression(pattern: #"\s*\(\d+/\d+\)\s*$"#)
+    private static let hoursRegex = try! NSRegularExpression(pattern: #"\b(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\b"#, options: .caseInsensitive)
+    private static let minsRegex = try! NSRegularExpression(pattern: #"\b(\d+)\s*(?:m|min|mins|minute|minutes)\b"#, options: .caseInsensitive)
+
     public static func normalizeTaskTitle(_ title: String?) -> String {
-        let stripped = (title ?? "").replacingOccurrences(
-            of: #"\s*\(\d+/\d+\)\s*$"#,
-            with: "",
-            options: .regularExpression
-        )
+        let raw = title ?? ""
+        let stripped = raw.contains(")")
+            ? chunkSuffixRegex.stringByReplacingMatches(in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: "")
+            : raw
         return stripped.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
     }
 
     public static func estimateTaskMinutes(_ title: String, defaultMinutes: Int = 45) -> Int {
-        let hoursRegex = try? NSRegularExpression(pattern: #"\b(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\b"#, options: .caseInsensitive)
-        let minsRegex = try? NSRegularExpression(pattern: #"\b(\d+)\s*(?:m|min|mins|minute|minutes)\b"#, options: .caseInsensitive)
         let range = NSRange(title.startIndex..., in: title)
-        let hm = hoursRegex?.firstMatch(in: title, range: range)
-        let mm = minsRegex?.firstMatch(in: title, range: range)
+        let hm = hoursRegex.firstMatch(in: title, range: range)
+        let mm = minsRegex.firstMatch(in: title, range: range)
 
         var mins: Double?
         if let hm, let r = Range(hm.range(at: 1), in: title), let hrs = Double(title[r]) {

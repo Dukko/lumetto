@@ -212,14 +212,76 @@ public enum LampFocusWindow: Sendable {
 
 /// Deduplicates dated Trello cards against calendar events that already represent them on the same day.
 public enum TrelloCalendarFilter: Sendable {
-    private static let chunkSuffixPattern = #"\s*\(\d+/\d+\)$"#
+    private static let chunkSuffixRegex = try! NSRegularExpression(pattern: #"\s*\(\d+/\d+\)$"#)
+
+    /// Pre-indexed day buckets for O(E + T + C) deduplication across a calendar window.
+    public struct Index: Sendable {
+        struct Entry: Sendable {
+            let keys: Set<String>
+            let lowerDescriptions: [String]
+            let normalizedTitle: String
+        }
+
+        private let linkedEventKeysByCard: [String: Set<String>]
+        private let entriesByDay: [Date: [Entry]]
+        private let calendar: Calendar
+
+        public init(visibleEvents: [Event], timeblocks: [Timeblock], calendar: Calendar = .current) {
+            self.calendar = calendar
+            var linked: [String: Set<String>] = [:]
+            for tb in timeblocks where !tb.cardId.isEmpty {
+                linked[tb.cardId, default: []].insert(tb.eventKey)
+            }
+            self.linkedEventKeysByCard = linked
+
+            var buckets: [Date: [Entry]] = [:]
+            for event in visibleEvents {
+                if event.isDeclined || event.isHiddenPreview == true { continue }
+                guard let start = event.startDate, let end = event.endDate, end > start else { continue }
+                let candidates = event.copies ?? [event]
+                let entry = Entry(
+                    keys: Set(candidates.map { "event:\($0.account ?? "personal"):\($0.id)" }),
+                    lowerDescriptions: candidates.compactMap { $0.description?.lowercased() },
+                    normalizedTitle: TrelloCalendarFilter.normalizedTitle(event.summary)
+                )
+                var day = calendar.startOfDay(for: start)
+                while day < end {
+                    buckets[day, default: []].append(entry)
+                    guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+                    day = next
+                }
+            }
+            self.entriesByDay = buckets
+        }
+
+        public func isRepresented(card: Card, due: Date) -> Bool {
+            let dayStart = calendar.startOfDay(for: due)
+            guard let entries = entriesByDay[dayStart], !entries.isEmpty else { return false }
+            let linkedKeys = linkedEventKeysByCard[card.id]
+            let cardTitle = TrelloCalendarFilter.normalizedTitle(card.name)
+            let marker = "trello card \(card.id.lowercased())"
+
+            for entry in entries {
+                if let linkedKeys, !linkedKeys.isDisjoint(with: entry.keys) { return true }
+                if entry.lowerDescriptions.contains(where: { $0.contains(marker) }) { return true }
+                if !cardTitle.isEmpty && entry.normalizedTitle == cardTitle { return true }
+            }
+            return false
+        }
+    }
 
     /// Trims, strips a trailing chunk suffix like `" (1/2)"`, collapses whitespace, and lowercases.
     public static func normalizedTitle(_ raw: String?) -> String {
         guard let raw else { return "" }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        let stripped = trimmed.replacingOccurrences(of: chunkSuffixPattern, with: "", options: .regularExpression)
+        let stripped: String
+        if trimmed.hasSuffix(")") {
+            let nsRange = NSRange(trimmed.startIndex..., in: trimmed)
+            stripped = chunkSuffixRegex.stringByReplacingMatches(in: trimmed, range: nsRange, withTemplate: "")
+        } else {
+            stripped = trimmed
+        }
         return stripped
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
@@ -234,31 +296,8 @@ public enum TrelloCalendarFilter: Sendable {
         timeblocks: [Timeblock],
         calendar: Calendar = .current
     ) -> Bool {
-        let dayStart = calendar.startOfDay(for: due)
-        let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86400)
-        let linkedEventKeys = Set(
-            timeblocks
-                .filter { !$0.cardId.isEmpty && $0.cardId == card.id }
-                .map(\.eventKey)
-        )
-        let cardTitle = normalizedTitle(card.name)
-        let marker = "trello card \(card.id.lowercased())"
-
-        for event in visibleEvents {
-            if event.isDeclined || event.isHiddenPreview == true { continue }
-            guard let start = event.startDate, let end = event.endDate,
-                  start < dayEnd && end > dayStart else { continue }
-            let candidates = event.copies ?? [event]
-            for c in candidates {
-                let key = "event:\(c.account ?? "personal"):\(c.id)"
-                if linkedEventKeys.contains(key) { return true }
-                if let desc = c.description, desc.lowercased().contains(marker) { return true }
-            }
-            if !cardTitle.isEmpty && normalizedTitle(event.summary) == cardTitle {
-                return true
-            }
-        }
-        return false
+        Index(visibleEvents: visibleEvents, timeblocks: timeblocks, calendar: calendar)
+            .isRepresented(card: card, due: due)
     }
 }
 
@@ -507,6 +546,12 @@ public enum FocusTimePlanner: Sendable {
 
 /// Formats Markdown note content into the subset Granola preserves when pasted.
 public enum GranolaMarkdown {
+    private static let calloutRegex = try! NSRegularExpression(pattern: #"^>\s*\[![a-zA-Z0-9_-]+\][-+]?\s*(.*)$"#)
+    private static let tableSepRegex = try! NSRegularExpression(pattern: #"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$"#)
+    private static let deepHeadingRegex = try! NSRegularExpression(pattern: #"^#{3,6}\s+"#)
+    private static let trailingSpaceRegex = try! NSRegularExpression(pattern: #"\s+$"#)
+    private static let multiBlankRegex = try! NSRegularExpression(pattern: #"\n{3,}"#)
+
     public static func format(_ raw: String) -> String {
         var text = raw.replacingOccurrences(of: "\r\n", with: "\n")
         if text.hasPrefix("---\n") {
@@ -516,9 +561,6 @@ public enum GranolaMarkdown {
             }
         }
 
-        let calloutRegex = try? NSRegularExpression(pattern: #"^>\s*\[![a-zA-Z0-9_-]+\][-+]?\s*(.*)$"#)
-        let tableSepRegex = try? NSRegularExpression(pattern: #"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$"#)
-        let deepHeadingRegex = try? NSRegularExpression(pattern: #"^#{3,6}\s+"#)
         var output: [String] = []
 
         for rawLine in text.components(separatedBy: "\n") {
@@ -527,12 +569,12 @@ public enum GranolaMarkdown {
                 continue
             }
             let fullRange = NSRange(trimmed.startIndex..., in: trimmed)
-            if let deepHeadingRegex, let match = deepHeadingRegex.firstMatch(in: trimmed, range: fullRange),
+            if let match = deepHeadingRegex.firstMatch(in: trimmed, range: fullRange),
                let r = Range(match.range, in: trimmed) {
                 output.append("## " + String(trimmed[r.upperBound...]))
                 continue
             }
-            if let calloutRegex, let match = calloutRegex.firstMatch(in: trimmed, range: fullRange),
+            if let match = calloutRegex.firstMatch(in: trimmed, range: fullRange),
                match.numberOfRanges > 1, let r = Range(match.range(at: 1), in: trimmed) {
                 let label = String(trimmed[r]).trimmingCharacters(in: .whitespaces)
                 if !label.isEmpty { output.append("## " + label) }
@@ -547,7 +589,7 @@ public enum GranolaMarkdown {
                 output.append(stripped)
                 continue
             }
-            if let tableSepRegex, tableSepRegex.firstMatch(in: trimmed, range: fullRange) != nil {
+            if tableSepRegex.firstMatch(in: trimmed, range: fullRange) != nil {
                 continue
             }
             if trimmed.hasPrefix("|") && trimmed.hasSuffix("|") && trimmed.filter({ $0 == "|" }).count >= 2 {
@@ -558,12 +600,19 @@ public enum GranolaMarkdown {
                 if !cells.isEmpty { output.append("- " + cells.joined(separator: " — ")) }
                 continue
             }
-            output.append(rawLine.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression))
+            output.append(trailingSpaceRegex.stringByReplacingMatches(
+                in: rawLine,
+                range: NSRange(rawLine.startIndex..., in: rawLine),
+                withTemplate: ""
+            ))
         }
 
-        return output.joined(separator: "\n")
-            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let joined = output.joined(separator: "\n")
+        return multiBlankRegex.stringByReplacingMatches(
+            in: joined,
+            range: NSRange(joined.startIndex..., in: joined),
+            withTemplate: "\n\n"
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

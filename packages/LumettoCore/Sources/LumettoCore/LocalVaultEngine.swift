@@ -292,24 +292,71 @@ public final class LocalVaultEngine: @unchecked Sendable {
     }
 
     public func browse(subpath: String, in root: URL, settings: LocalVaultSettings = .load()) throws -> LocalVaultListing {
+        let fm = FileManager.default
         let clean = subpath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        if !clean.isEmpty { _ = try safeURL(relPath: clean, root: root, settings: settings) }
-        let all = indexNotes(in: root, settings: settings)
+        let rootReal = root.resolvingSymlinksInPath().standardizedFileURL
+        let rootPrefix = rootReal.path.hasSuffix("/") ? rootReal.path : rootReal.path + "/"
+        let targetDir = clean.isEmpty ? rootReal : try safeURL(relPath: clean, root: root, settings: settings)
         let prefix = clean.isEmpty ? "" : clean + "/"
+        let vaultName = rootReal.lastPathComponent
 
         var folderCounts: [String: Int] = [:]
         var directNotes: [LocalVaultNote] = []
 
-        for note in all {
-            guard prefix.isEmpty || note.relPath.hasPrefix(prefix) else { continue }
-            let remainder = prefix.isEmpty ? note.relPath : String(note.relPath.dropFirst(prefix.count))
-            let parts = remainder.split(separator: "/", maxSplits: 1).map(String.init)
-            if parts.count == 1 {
-                directNotes.append(note)
-            } else if parts.count == 2 {
-                folderCounts[parts[0], default: 0] += 1
+        func countMarkdown(in dir: URL) -> Int {
+            guard let children = try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) else { return 0 }
+            var total = 0
+            for item in children {
+                let name = item.lastPathComponent
+                if name.hasPrefix(".") { continue }
+                let resolved = item.resolvingSymlinksInPath().standardizedFileURL
+                guard resolved.path.hasPrefix(rootPrefix) else { continue }
+                if (try? resolved.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                    if isExcludedFolder(name, settings: settings) { continue }
+                    total += countMarkdown(in: resolved)
+                } else if name.lowercased().hasSuffix(".md") {
+                    total += 1
+                }
+            }
+            return total
+        }
+
+        if let children = try? fm.contentsOfDirectory(
+            at: targetDir,
+            includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for item in children {
+                let name = item.lastPathComponent
+                if name.hasPrefix(".") { continue }
+                let resolved = item.resolvingSymlinksInPath().standardizedFileURL
+                guard resolved.path.hasPrefix(rootPrefix) else { continue }
+                let vals = try? resolved.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+                if vals?.isDirectory == true {
+                    if isExcludedFolder(name, settings: settings) { continue }
+                    let count = countMarkdown(in: resolved)
+                    if count > 0 { folderCounts[name] = count }
+                } else if name.lowercased().hasSuffix(".md") {
+                    let relPath = prefix + name
+                    let content = (try? String(contentsOf: resolved, encoding: .utf8)) ?? ""
+                    directNotes.append(LocalVaultNote(
+                        relPath: relPath,
+                        folder: clean.isEmpty ? "Vault" : clean.split(separator: "/").first.map(String.init) ?? clean,
+                        title: Self.extractTitle(from: content, fallbackFile: name),
+                        date: Self.extractDate(from: name, content: content, modified: vals?.contentModificationDate),
+                        snippet: Self.extractSnippet(from: content),
+                        obsidianUri: Self.obsidianURI(vaultName: vaultName, relPath: relPath),
+                        content: nil,
+                        actionItems: []
+                    ))
+                }
             }
         }
+        directNotes.sort { ($0.date ?? "", $0.title.lowercased()) > ($1.date ?? "", $1.title.lowercased()) }
 
         let folders = folderCounts.map { name, count in
             LocalVaultFolder(name: name, path: prefix + name, noteCount: count)
@@ -334,47 +381,85 @@ public final class LocalVaultEngine: @unchecked Sendable {
         in root: URL,
         settings: LocalVaultSettings = .load()
     ) -> [LocalVaultNote] {
+        let fm = FileManager.default
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let terms = q.split(whereSeparator: \.isWhitespace).map(String.init)
-        let all = indexNotes(in: root, settings: settings)
         let rootReal = root.resolvingSymlinksInPath().standardizedFileURL
+        let rootPrefix = rootReal.path.hasSuffix("/") ? rootReal.path : rootReal.path + "/"
+        let vaultName = rootReal.lastPathComponent
         let filterLower = folderFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let hasFolderFilter = !filterLower.isEmpty && filterLower != "all"
 
         var scored: [(score: Int, note: LocalVaultNote)] = []
-        for note in all {
-            if !filterLower.isEmpty && filterLower != "all" {
-                let firstFolder = note.relPath.split(separator: "/").first.map { String($0).lowercased() } ?? ""
-                if firstFolder != filterLower && !note.relPath.lowercased().hasPrefix(filterLower + "/") {
-                    continue
-                }
-            }
-            if terms.isEmpty {
-                scored.append((1, note))
-                continue
-            }
-            let titleLower = note.title.lowercased()
-            let pathLower = note.relPath.lowercased()
-            let fullURL = rootReal.appendingPathComponent(note.relPath)
-            let body = ((try? String(contentsOf: fullURL, encoding: .utf8)) ?? "")
-            let bodyLower = body.lowercased()
 
-            var score = 0
-            var matchedAll = true
-            for term in terms {
-                if titleLower.contains(term) { score += 10 }
-                else if pathLower.contains(term) { score += 5 }
-                else if bodyLower.contains(term) { score += 2 }
-                else { matchedAll = false; break }
-            }
-            if matchedAll {
-                var enriched = note
-                if let firstTerm = terms.first {
-                    enriched.snippet = Self.snippetAround(term: firstTerm, in: body) ?? note.snippet
+        func walk(_ dir: URL, relDir: String) {
+            guard let children = try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else { return }
+
+            for item in children {
+                let name = item.lastPathComponent
+                if name.hasPrefix(".") { continue }
+                let resolved = item.resolvingSymlinksInPath().standardizedFileURL
+                guard resolved.path.hasPrefix(rootPrefix) else { continue }
+                let vals = try? resolved.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+                if vals?.isDirectory == true {
+                    if isExcludedFolder(name, settings: settings) { continue }
+                    let nextRel = relDir.isEmpty ? name : "\(relDir)/\(name)"
+                    walk(resolved, relDir: nextRel)
+                } else if name.lowercased().hasSuffix(".md") {
+                    let relPath = relDir.isEmpty ? name : "\(relDir)/\(name)"
+                    if hasFolderFilter {
+                        let firstFolder = relPath.split(separator: "/").first.map { String($0).lowercased() } ?? ""
+                        if firstFolder != filterLower && !relPath.lowercased().hasPrefix(filterLower + "/") {
+                            continue
+                        }
+                    }
+                    let body = (try? String(contentsOf: resolved, encoding: .utf8)) ?? ""
+                    let title = Self.extractTitle(from: body, fallbackFile: name)
+                    let date = Self.extractDate(from: name, content: body, modified: vals?.contentModificationDate)
+                    let baseSnippet = Self.extractSnippet(from: body)
+                    let folder = relDir.isEmpty ? "Vault" : relDir.split(separator: "/").first.map(String.init) ?? relDir
+                    let note = LocalVaultNote(
+                        relPath: relPath,
+                        folder: folder,
+                        title: title,
+                        date: date,
+                        snippet: baseSnippet,
+                        obsidianUri: Self.obsidianURI(vaultName: vaultName, relPath: relPath),
+                        content: nil,
+                        actionItems: []
+                    )
+                    if terms.isEmpty {
+                        scored.append((1, note))
+                        continue
+                    }
+                    let titleLower = title.lowercased()
+                    let pathLower = relPath.lowercased()
+                    let bodyLower = body.lowercased()
+
+                    var score = 0
+                    var matchedAll = true
+                    for term in terms {
+                        if titleLower.contains(term) { score += 10 }
+                        else if pathLower.contains(term) { score += 5 }
+                        else if bodyLower.contains(term) { score += 2 }
+                        else { matchedAll = false; break }
+                    }
+                    if matchedAll {
+                        var enriched = note
+                        if let firstTerm = terms.first {
+                            enriched.snippet = Self.snippetAround(term: firstTerm, in: body) ?? baseSnippet
+                        }
+                        scored.append((score, enriched))
+                    }
                 }
-                scored.append((score, enriched))
             }
         }
 
+        walk(rootReal, relDir: "")
         scored.sort {
             if $0.score != $1.score { return $0.score > $1.score }
             return ($0.note.date ?? "") > ($1.note.date ?? "")

@@ -1060,4 +1060,39 @@ final class CarPlayCoreTests: XCTestCase {
         XCTAssertEqual(EventResizeMath.deltaLabel(deltaMinutes: 75), "+1h 15m")
         XCTAssertNil(EventResizeMath.deltaLabel(deltaMinutes: 0))
     }
+
+    func testTrelloCalendarFilterIndexParityAndMeetingLinkFastPath() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day1 = DateParser.parse("2027-01-05T12:00:00Z")!
+        let day2 = DateParser.parse("2027-01-06T12:00:00Z")!
+
+        let events = [
+            Event(id: "e1", account: "work", summary: "Write report (1/2)", start: "2027-01-05T10:00:00Z", end: "2027-01-05T11:00:00Z"),
+            Event(id: "e2", account: "personal", summary: "Focus", description: "Linked to trello card card-marker", start: "2027-01-05T13:00:00Z", end: "2027-01-06T14:00:00Z"),
+            Event(id: "e3", account: "work", summary: "Linked slot", start: "2027-01-06T09:00:00Z", end: "2027-01-06T10:00:00Z"),
+        ]
+        let timeblocks = [Timeblock(eventKey: "event:work:e3", cardId: "card-linked")]
+        let index = TrelloCalendarFilter.Index(visibleEvents: events, timeblocks: timeblocks, calendar: cal)
+
+        XCTAssertTrue(index.isRepresented(card: Card(id: "c1", name: "Write report"), due: day1))
+        XCTAssertFalse(index.isRepresented(card: Card(id: "c1", name: "Write report"), due: day2))
+        XCTAssertTrue(index.isRepresented(card: Card(id: "card-marker", name: "Anything"), due: day1))
+        XCTAssertTrue(index.isRepresented(card: Card(id: "card-marker", name: "Anything"), due: day2))
+        XCTAssertTrue(index.isRepresented(card: Card(id: "card-linked", name: "Other"), due: day2))
+        XCTAssertFalse(index.isRepresented(card: Card(id: "other", name: "Unmatched"), due: day1))
+
+        // Fast-path meeting link rejection & HTML entity unescaping
+        XCTAssertNil(Event.meetingLink(in: "Coffee at Room 214, bring notes"))
+        XCTAssertEqual(
+            Event.meetingLink(in: "Join https://zoom.us/j/12345?pwd=a&amp;b=c")?.absoluteString,
+            "https://zoom.us/j/12345?pwd=a&b=c"
+        )
+
+        // DateParser 10-char fast path and microsecond fractional ISO
+        XCTAssertNotNil(DateParser.parse("2027-01-05"))
+        let frac = try! XCTUnwrap(DateParser.parse("2027-01-05T10:15:30.123456Z"))
+        let whole = try! XCTUnwrap(DateParser.parse("2027-01-05T10:15:30Z"))
+        XCTAssertLessThan(abs(frac.timeIntervalSince(whole)), 0.2)
+    }
 }
