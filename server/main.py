@@ -858,6 +858,7 @@ async def capture_create(payload: CapturePayload) -> dict[str, Any]:
             name=parsed["title"],
             id_list=target_list_id,
             due=parsed["due"],
+            boards=_cached_trello_boards(),
         )
     except TrelloError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -1180,51 +1181,67 @@ async def create_timeblocks_batch(payload: TimeblockBatchCreatePayload) -> dict[
         desc_parts.append(f"linked to reminder {payload.reminderId}")
     desc = " · ".join(desc_parts)
 
-    created: list[dict[str, Any]] = []
-    links: list[dict[str, Any]] = []
-    errors: list[str] = []
-    for idx, ch in enumerate(payload.chunks):
+    sem = asyncio.Semaphore(4)
+
+    async def _create_chunk(idx: int, ch: Any) -> tuple[dict[str, Any] | None, tuple[str, dict[str, Any]] | None, str | None]:
         summary = f"{base_title} ({idx + 1}/{total})" if total > 1 else base_title
-        try:
-            ev = await gcal.create_event(
-                account=account,
-                summary=summary,
-                start=ch.start,
-                end=ch.end,
-                all_day=False,
-                location="",
-                description=desc,
-                tz_name=cfg["timezone"],
-                client_id=cfg["google_client_id"],
-                client_secret=cfg["google_client_secret"],
-                calendar_id=payload.calendarId,
-            )
-            created.append(ev)
-            if payload.reminderId:
-                ev_key = f"event:{account}:{ev['id']}"
-                link_data = {
+        async with sem:
+            try:
+                ev = await gcal.create_event(
+                    account=account,
+                    summary=summary,
+                    start=ch.start,
+                    end=ch.end,
+                    all_day=False,
+                    location="",
+                    description=desc,
+                    tz_name=cfg["timezone"],
+                    client_id=cfg["google_client_id"],
+                    client_secret=cfg["google_client_secret"],
+                    calendar_id=payload.calendarId,
+                )
+            except gcal.GoogleCalendarError as exc:
+                return None, None, f"chunk {idx + 1}: {exc}"
+        pending_link: tuple[str, dict[str, Any]] | None = None
+        if payload.reminderId:
+            ev_key = f"event:{account}:{ev['id']}"
+            pending_link = (
+                ev_key,
+                {
                     "source": "reminder",
                     "cardId": "",
                     "cardName": "",
                     "reminderId": payload.reminderId,
                     "reminderTitle": base_title,
-                }
-                link = timeblocks.save_link(
-                    ev_key,
-                    {
-                        **link_data,
-                        "eventId": ev["id"],
-                        "account": account,
-                        "calendarId": payload.calendarId,
-                        "summary": summary,
-                        "start": ev.get("start") or ch.start,
-                        "end": ev.get("end") or ch.end,
-                        "completed": False,
-                    },
-                )
-                links.append(link)
-        except gcal.GoogleCalendarError as exc:
-            errors.append(f"chunk {idx + 1}: {exc}")
+                    "eventId": ev["id"],
+                    "account": account,
+                    "calendarId": payload.calendarId,
+                    "summary": summary,
+                    "start": ev.get("start") or ch.start,
+                    "end": ev.get("end") or ch.end,
+                    "completed": False,
+                },
+            )
+        return ev, pending_link, None
+
+    chunk_results = await asyncio.gather(*(_create_chunk(i, ch) for i, ch in enumerate(payload.chunks)))
+    created: list[dict[str, Any]] = []
+    pending_links: list[tuple[str, dict[str, Any]]] = []
+    errors: list[str] = []
+    for ev, pending_link, err in chunk_results:
+        if ev is not None:
+            created.append(ev)
+        if pending_link is not None:
+            pending_links.append(pending_link)
+        if err is not None:
+            errors.append(err)
+    links = (
+        [timeblocks.save_link(*pending_links[0])]
+        if len(pending_links) == 1
+        else timeblocks.save_links_batch(pending_links)
+        if pending_links
+        else []
+    )
 
     if created:
         sync_hub.invalidate("calendar", action="timeblocks_batch_created")
@@ -1446,83 +1463,121 @@ async def apply_organize_day_endpoint(payload: OrganizeDayApplyPayload) -> dict[
                     previous_dues[str(cid)] = c.get("due")
         except Exception:
             pass
-        for card_id, earliest_start in trello_targets.items():
-            try:
-                await _trello(cfg).update_card(card_id, due=earliest_start)
-                updated_cards.append({
-                    "cardId": card_id,
-                    "due": earliest_start,
-                    "previousDue": previous_dues.get(card_id),
-                })
-            except TrelloError as exc:
-                errors.append(f"trello card {card_id}: {exc}")
+        sem_trello = asyncio.Semaphore(4)
 
-    for idx, blk in reminder_blocks:
+        async def _update_trello_target(card_id: str, earliest_start: str) -> tuple[dict[str, Any] | None, str | None]:
+            async with sem_trello:
+                try:
+                    await _trello(cfg).update_card(card_id, due=earliest_start)
+                    return {
+                        "cardId": card_id,
+                        "due": earliest_start,
+                        "previousDue": previous_dues.get(card_id),
+                    }, None
+                except TrelloError as exc:
+                    return None, f"trello card {card_id}: {exc}"
+
+        tr_results = await asyncio.gather(
+            *(_update_trello_target(cid, estart) for cid, estart in trello_targets.items())
+        )
+        for upd, err in tr_results:
+            if upd is not None:
+                updated_cards.append(upd)
+            if err is not None:
+                errors.append(err)
+
+    sem_cal = asyncio.Semaphore(4)
+
+    async def _create_rem_block(idx: int, blk: Any) -> tuple[dict[str, Any] | None, tuple[str, dict[str, Any]] | None, str | None]:
         title = blk.title.strip()
         desc = "Lumetto organized day block"
         if blk.source == "reminder" and blk.taskId:
             desc += f" · linked to reminder {blk.taskId}"
-        try:
-            ev = await gcal.create_event(
-                account=account,
-                summary=title,
-                start=blk.start,
-                end=blk.end,
-                all_day=False,
-                location="",
-                description=desc,
-                tz_name=cfg["timezone"],
-                client_id=cfg["google_client_id"],
-                client_secret=cfg["google_client_secret"],
-                calendar_id=payload.calendarId,
-            )
-            created.append(ev)
-            if blk.source == "reminder" and (blk.taskId or title):
-                ev_key = f"event:{account}:{ev['id']}"
-                links.append(
-                    timeblocks.save_link(
-                        ev_key,
-                        {
-                            "source": "reminder",
-                            "cardId": "",
-                            "cardName": "",
-                            "reminderId": str(blk.taskId or ""),
-                            "reminderTitle": title,
-                            "eventId": ev["id"],
-                            "account": account,
-                            "calendarId": payload.calendarId,
-                            "summary": title,
-                            "start": ev.get("start") or blk.start,
-                            "end": ev.get("end") or blk.end,
-                            "completed": False,
-                        },
-                    )
+        async with sem_cal:
+            try:
+                ev = await gcal.create_event(
+                    account=account,
+                    summary=title,
+                    start=blk.start,
+                    end=blk.end,
+                    all_day=False,
+                    location="",
+                    description=desc,
+                    tz_name=cfg["timezone"],
+                    client_id=cfg["google_client_id"],
+                    client_secret=cfg["google_client_secret"],
+                    calendar_id=payload.calendarId,
                 )
-        except gcal.GoogleCalendarError as exc:
-            errors.append(f"block {idx + 1}: {exc}")
+            except gcal.GoogleCalendarError as exc:
+                return None, None, f"block {idx + 1}: {exc}"
+        pending_link: tuple[str, dict[str, Any]] | None = None
+        if blk.source == "reminder" and (blk.taskId or title):
+            ev_key = f"event:{account}:{ev['id']}"
+            pending_link = (
+                ev_key,
+                {
+                    "source": "reminder",
+                    "cardId": "",
+                    "cardName": "",
+                    "reminderId": str(blk.taskId or ""),
+                    "reminderTitle": title,
+                    "eventId": ev["id"],
+                    "account": account,
+                    "calendarId": payload.calendarId,
+                    "summary": title,
+                    "start": ev.get("start") or blk.start,
+                    "end": ev.get("end") or blk.end,
+                    "completed": False,
+                },
+            )
+        return ev, pending_link, None
 
     focus_acct = payload.focusAccount if payload.focusAccount in ("work", "personal") else "work"
     focus_cal_id = (payload.focusCalendarId or "primary").strip() or "primary"
-    for fidx, fb in enumerate(payload.focusBlocks):
+
+    async def _create_focus_block(fidx: int, fb: Any) -> tuple[dict[str, Any] | None, str | None]:
         ftitle = (fb.title or "Focus Time").strip() or "Focus Time"
         fdesc = (fb.description or "Protected focus block scheduled by Lumetto").strip()
-        try:
-            fev = await gcal.create_event(
-                account=focus_acct,
-                summary=ftitle,
-                start=fb.start,
-                end=fb.end,
-                all_day=False,
-                location="",
-                description=fdesc,
-                tz_name=cfg["timezone"],
-                client_id=cfg["google_client_id"],
-                client_secret=cfg["google_client_secret"],
-                calendar_id=focus_cal_id,
-            )
+        async with sem_cal:
+            try:
+                fev = await gcal.create_event(
+                    account=focus_acct,
+                    summary=ftitle,
+                    start=fb.start,
+                    end=fb.end,
+                    all_day=False,
+                    location="",
+                    description=fdesc,
+                    tz_name=cfg["timezone"],
+                    client_id=cfg["google_client_id"],
+                    client_secret=cfg["google_client_secret"],
+                    calendar_id=focus_cal_id,
+                )
+                return fev, None
+            except gcal.GoogleCalendarError as exc:
+                return None, f"focus block {fidx + 1}: {exc}"
+
+    rem_results, focus_results = await asyncio.gather(
+        asyncio.gather(*(_create_rem_block(idx, blk) for idx, blk in reminder_blocks)),
+        asyncio.gather(*(_create_focus_block(fidx, fb) for fidx, fb in enumerate(payload.focusBlocks))),
+    )
+    pending_links: list[tuple[str, dict[str, Any]]] = []
+    for ev, pending_link, err in rem_results:
+        if ev is not None:
+            created.append(ev)
+        if pending_link is not None:
+            pending_links.append(pending_link)
+        if err is not None:
+            errors.append(err)
+    if len(pending_links) == 1:
+        links.append(timeblocks.save_link(*pending_links[0]))
+    elif pending_links:
+        links.extend(timeblocks.save_links_batch(pending_links))
+    for fev, err in focus_results:
+        if fev is not None:
             focus_created.append(fev)
-        except gcal.GoogleCalendarError as exc:
-            errors.append(f"focus block {fidx + 1}: {exc}")
+        if err is not None:
+            errors.append(err)
 
     if updated_cards:
         sync_hub.invalidate("trello", action="organize_day_applied")
@@ -1617,6 +1672,7 @@ async def complete_timeblock(event_key: str) -> dict[str, Any]:
             card = await _trello(cfg).update_card(
                 link["cardId"],
                 {"dueComplete": True},
+                boards=_cached_trello_boards(),
             )
         except TrelloError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

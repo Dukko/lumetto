@@ -96,3 +96,23 @@ def test_cache_store_mem_and_config_json_cache(tmp_path: Path, monkeypatch):
     config._write_secure_json(jf, {"work": {"token": "xyz"}})
     assert config._read_json_cached(jf)["work"]["token"] == "xyz"
 
+
+def test_save_links_batch_persists_once(tmp_path: Path, monkeypatch):
+    from server import config, timeblocks
+
+    tb_path = tmp_path / "timeblocks.json"
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "TIMEBLOCKS_PATH", tb_path)
+
+    with patch.object(config, "save_timeblocks", wraps=config.save_timeblocks) as spy:
+        saved = timeblocks.save_links_batch([
+            ("event:work:1", {"source": "reminder", "reminderId": "r1", "eventId": "1", "summary": "Block 1"}),
+            ("event:work:2", {"source": "reminder", "reminderId": "r2", "eventId": "2", "summary": "Block 2"}),
+        ])
+    assert spy.call_count == 1
+    assert len(saved) == 2
+    assert {row["eventKey"] for row in saved} == {"event:work:1", "event:work:2"}
+    loaded = config.load_timeblocks()
+    assert set(loaded.keys()) == {"event:work:1", "event:work:2"}
+
+

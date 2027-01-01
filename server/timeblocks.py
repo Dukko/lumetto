@@ -744,39 +744,57 @@ def get_link(event_key: str) -> dict[str, Any] | None:
     return {"eventKey": event_key, **rec} if rec else None
 
 
+def _build_link_record(data: dict[str, Any]) -> dict[str, Any]:
+    card_id = str(data.get("cardId") or "")
+    reminder_id = str(data.get("reminderId") or "")
+    raw_src = str(data.get("source") or "").strip().lower()
+    if raw_src in ("trello", "reminder"):
+        source = raw_src
+    else:
+        source = "reminder" if (reminder_id and not card_id) else "trello"
+    reminder_title = str(
+        data.get("reminderTitle")
+        or (data.get("cardName") if source == "reminder" else "")
+        or ""
+    )
+    return {
+        "source": source,
+        "cardId": card_id,
+        "cardName": str(data.get("cardName") or ""),
+        "reminderId": reminder_id,
+        "reminderTitle": reminder_title,
+        "eventId": str(data.get("eventId") or ""),
+        "account": str(data.get("account") or "work"),
+        "calendarId": str(data.get("calendarId") or "primary"),
+        "summary": str(data.get("summary") or ""),
+        "start": str(data.get("start") or ""),
+        "end": str(data.get("end") or ""),
+        "completed": bool(data.get("completed", False)),
+        "createdAt": str(data.get("createdAt") or datetime.now(timezone.utc).isoformat()),
+    }
+
+
 def save_link(event_key: str, data: dict[str, Any]) -> dict[str, Any]:
     with config._json_lock:
         store = config.load_timeblocks()
-        card_id = str(data.get("cardId") or "")
-        reminder_id = str(data.get("reminderId") or "")
-        raw_src = str(data.get("source") or "").strip().lower()
-        if raw_src in ("trello", "reminder"):
-            source = raw_src
-        else:
-            source = "reminder" if (reminder_id and not card_id) else "trello"
-        reminder_title = str(
-            data.get("reminderTitle")
-            or (data.get("cardName") if source == "reminder" else "")
-            or ""
-        )
-        record = {
-            "source": source,
-            "cardId": card_id,
-            "cardName": str(data.get("cardName") or ""),
-            "reminderId": reminder_id,
-            "reminderTitle": reminder_title,
-            "eventId": str(data.get("eventId") or ""),
-            "account": str(data.get("account") or "work"),
-            "calendarId": str(data.get("calendarId") or "primary"),
-            "summary": str(data.get("summary") or ""),
-            "start": str(data.get("start") or ""),
-            "end": str(data.get("end") or ""),
-            "completed": bool(data.get("completed", False)),
-            "createdAt": str(data.get("createdAt") or datetime.now(timezone.utc).isoformat()),
-        }
+        record = _build_link_record(data)
         store[event_key] = record
         config.save_timeblocks(store)
         return {"eventKey": event_key, **record}
+
+
+def save_links_batch(entries: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:
+    if not entries:
+        return []
+    with config._json_lock:
+        store = config.load_timeblocks()
+        saved: list[dict[str, Any]] = []
+        for event_key, data in entries:
+            record = _build_link_record(data)
+            store[event_key] = record
+            saved.append({"eventKey": event_key, **record})
+        config.save_timeblocks(store)
+        return saved
 
 
 def delete_link(event_key: str) -> dict[str, Any] | None:

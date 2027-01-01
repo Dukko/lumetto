@@ -205,6 +205,9 @@ async def _reconcile_mirrors_locked(
     unchanged = 0
     errors: list[str] = []
 
+    pending_creates: list[tuple[str, str, str, str, str, str, str]] = []
+    pending_updates: list[tuple[str, str, dict[str, Any], str, str, str]] = []
+    pending_deletes: list[tuple[str, dict[str, Any]]] = []
     for src_acct, dst_acct in pairs:
         if (
             src_acct in cal_errors
@@ -257,37 +260,7 @@ async def _reconcile_mirrors_locked(
                     }
                     to_create.append(item)
                     if not dry_run:
-                        try:
-                            created = await gcal.create_event(
-                                account=dst_acct,
-                                summary=label,
-                                start=seg_s_iso,
-                                end=seg_e_iso,
-                                all_day=False,
-                                location="",
-                                description="",
-                                tz_name=tz_name,
-                                client_id=cfg["google_client_id"],
-                                client_secret=cfg["google_client_secret"],
-                                calendar_id="primary",
-                                transparency="opaque",
-                                visibility="private",
-                                extended_properties={
-                                    "private": {
-                                        "lumettoMirror": "1",
-                                        "lumettoSourceAccount": src_acct,
-                                        "lumettoSourceEventId": ev["id"],
-                                    }
-                                },
-                            )
-                            mappings[seg_key] = {
-                                "dstAccount": dst_acct,
-                                "dstEventId": created["id"],
-                                "start": seg_s_iso,
-                                "end": seg_e_iso,
-                            }
-                        except Exception as exc:
-                            errors.append(f"create {seg_key}: {exc}")
+                        pending_creates.append((seg_key, src_acct, ev["id"], dst_acct, seg_s_iso, seg_e_iso, label))
                 elif existing.get("start") != seg_s_iso or existing.get("end") != seg_e_iso:
                     item = {
                         "srcKey": seg_key,
@@ -299,23 +272,7 @@ async def _reconcile_mirrors_locked(
                     }
                     to_update.append(item)
                     if not dry_run:
-                        try:
-                            await gcal.update_event(
-                                account=dst_acct,
-                                calendar_id="primary",
-                                event_id=existing["dstEventId"],
-                                updates={"summary": label, "start": seg_s_iso, "end": seg_e_iso, "allDay": False},
-                                tz_name=tz_name,
-                                client_id=cfg["google_client_id"],
-                                client_secret=cfg["google_client_secret"],
-                            )
-                            mappings[seg_key] = {
-                                **existing,
-                                "start": seg_s_iso,
-                                "end": seg_e_iso,
-                            }
-                        except Exception as exc:
-                            errors.append(f"update {seg_key}: {exc}")
+                        pending_updates.append((seg_key, dst_acct, existing, seg_s_iso, seg_e_iso, label))
                 else:
                     unchanged += 1
 
@@ -337,6 +294,67 @@ async def _reconcile_mirrors_locked(
                 continue
             to_delete.append({"srcKey": src_key, "dstAccount": existing.get("dstAccount"), "dstEventId": existing.get("dstEventId")})
             if not dry_run:
+                pending_deletes.append((src_key, existing))
+
+    if not dry_run and (pending_creates or pending_updates or pending_deletes):
+        sem = asyncio.Semaphore(4)
+
+        async def _do_create(seg_key: str, src_acct: str, src_event_id: str, dst_acct: str, seg_s_iso: str, seg_e_iso: str, lbl: str) -> None:
+            async with sem:
+                try:
+                    created = await gcal.create_event(
+                        account=dst_acct,
+                        summary=lbl,
+                        start=seg_s_iso,
+                        end=seg_e_iso,
+                        all_day=False,
+                        location="",
+                        description="",
+                        tz_name=tz_name,
+                        client_id=cfg["google_client_id"],
+                        client_secret=cfg["google_client_secret"],
+                        calendar_id="primary",
+                        transparency="opaque",
+                        visibility="private",
+                        extended_properties={
+                            "private": {
+                                "lumettoMirror": "1",
+                                "lumettoSourceAccount": src_acct,
+                                "lumettoSourceEventId": src_event_id,
+                            }
+                        },
+                    )
+                    mappings[seg_key] = {
+                        "dstAccount": dst_acct,
+                        "dstEventId": created["id"],
+                        "start": seg_s_iso,
+                        "end": seg_e_iso,
+                    }
+                except Exception as exc:
+                    errors.append(f"create {seg_key}: {exc}")
+
+        async def _do_update(seg_key: str, dst_acct: str, existing: dict[str, Any], seg_s_iso: str, seg_e_iso: str, lbl: str) -> None:
+            async with sem:
+                try:
+                    await gcal.update_event(
+                        account=dst_acct,
+                        calendar_id="primary",
+                        event_id=existing["dstEventId"],
+                        updates={"summary": lbl, "start": seg_s_iso, "end": seg_e_iso, "allDay": False},
+                        tz_name=tz_name,
+                        client_id=cfg["google_client_id"],
+                        client_secret=cfg["google_client_secret"],
+                    )
+                    mappings[seg_key] = {
+                        **existing,
+                        "start": seg_s_iso,
+                        "end": seg_e_iso,
+                    }
+                except Exception as exc:
+                    errors.append(f"update {seg_key}: {exc}")
+
+        async def _do_delete(src_key: str, existing: dict[str, Any]) -> None:
+            async with sem:
                 try:
                     await gcal.delete_event(
                         account=existing["dstAccount"],
@@ -353,6 +371,12 @@ async def _reconcile_mirrors_locked(
                         errors.append(f"delete {src_key}: {exc}")
                 except Exception as exc:
                     errors.append(f"delete {src_key}: {exc}")
+
+        await asyncio.gather(
+            *(_do_create(*args) for args in pending_creates),
+            *(_do_update(*args) for args in pending_updates),
+            *(_do_delete(*args) for args in pending_deletes),
+        )
 
     if not dry_run:
         state["mappings"] = mappings
