@@ -621,6 +621,9 @@ function inferSubject(words, symbol) {
   return null;
 }
 
+const _subjectMemo = new Map();
+const _SUBJECT_MEMO_LIMIT = 1000;
+
 function pickFromChoices(words, key, iconPrefs) {
   if (!iconPrefs || typeof iconPrefs !== "object") return undefined;
   if (Object.prototype.hasOwnProperty.call(iconPrefs, key)) {
@@ -628,13 +631,22 @@ function pickFromChoices(words, key, iconPrefs) {
     if (exact === "" || (typeof exact === "string" && exact.length > 0)) return exact;
   }
   // Carry manual choices over to similar titles (matching Glyphs.swift)
+  const act = leadingAction(words);
+  const hay = ` ${words.join(" ")} `;
   for (const [otherKey, chosen] of Object.entries(iconPrefs)) {
     if (typeof chosen !== "string" || !chosen) continue;
-    const theirs = otherKey.split(" ").filter(Boolean);
-    const subj = inferSubject(theirs, chosen);
+    const memoKey = `${otherKey}\0${chosen}`;
+    let subj = _subjectMemo.get(memoKey);
+    if (subj === undefined) {
+      const theirs = otherKey.split(" ").filter(Boolean);
+      const raw = inferSubject(theirs, chosen);
+      subj = raw ? (raw.kind === "topic" ? { kind: raw.kind, value: raw.value, needle: ` ${raw.value} ` } : raw) : null;
+      if (_subjectMemo.size >= _SUBJECT_MEMO_LIMIT) _subjectMemo.clear();
+      _subjectMemo.set(memoKey, subj);
+    }
     if (!subj) continue;
-    if (subj.kind === "action" && leadingAction(words) === subj.value) return chosen;
-    if (subj.kind === "topic" && containsPhrase(words, subj.value)) return chosen;
+    if (subj.kind === "action" && act === subj.value) return chosen;
+    if (subj.kind === "topic" && hay.includes(subj.needle)) return chosen;
   }
   return undefined;
 }

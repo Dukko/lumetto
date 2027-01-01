@@ -3484,10 +3484,12 @@ function bindEvents() {
     });
   });
 
+  let railSearchTimer = null;
   el.railSearchInput.addEventListener("input", () => {
     state.railSearch = el.railSearchInput.value;
     updateFilterToggleState();
-    renderTasksRailOnly();
+    clearTimeout(railSearchTimer);
+    railSearchTimer = setTimeout(() => renderTasksRailOnly(), 100);
   });
   el.railScopeSelect.addEventListener("change", () => {
     state.railScope = el.railScopeSelect.value;
@@ -4023,6 +4025,7 @@ if (state.agentOpen && agentController) agentController.refresh();
 let sseRefreshTimer = null;
 let sseConnected = false;
 let sseHadDisconnect = false;
+let pendingBackgroundSync = false;
 function connectEventStream() {
   if (typeof EventSource === "undefined") return;
   try {
@@ -4031,7 +4034,11 @@ function connectEventStream() {
       sseConnected = true;
       if (sseHadDisconnect) {
         sseHadDisconnect = false;
-        loadData(false);
+        if (document.hidden) {
+          pendingBackgroundSync = true;
+        } else {
+          loadData(false);
+        }
         syncInitialPreferences();
       }
     };
@@ -4041,6 +4048,10 @@ function connectEventStream() {
     };
     es.addEventListener("sync", () => {
       if (Date.now() - getLastWriteAt() < 1500) return;
+      if (document.hidden) {
+        pendingBackgroundSync = true;
+        return;
+      }
       clearTimeout(sseRefreshTimer);
       sseRefreshTimer = setTimeout(() => {
         if (!getExternalDrag()) loadData(false);
@@ -4176,11 +4187,25 @@ syncInitialPreferences();
 syncVaultUsage({ enabled: state.vaultUsageSync });
 loadData().then(() => maybeShowWhatsNew());
 connectEventStream();
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  const res = updateCalendarNowLine(el.calendarMount);
+  renderMeetingJoinBar();
+  if ((pendingBackgroundSync || res?.dayChanged) && !getExternalDrag()) {
+    pendingBackgroundSync = false;
+    loadData(false);
+  }
+});
 setInterval(() => {
+  if (document.hidden) return;
   const res = updateCalendarNowLine(el.calendarMount);
   renderMeetingJoinBar();
   if (res?.dayChanged && !getExternalDrag()) loadData(false);
 }, 60000);
 setInterval(() => {
+  if (document.hidden) {
+    if (!sseConnected) pendingBackgroundSync = true;
+    return;
+  }
   if (!sseConnected) loadData(false);
 }, 120000);

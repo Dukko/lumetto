@@ -88,7 +88,10 @@ export function renderTasksRail(container, summaryEl, scopeSelectEl, {
       scopeHtml += `<optgroup label="Trello Lists">${listOpts.join("")}</optgroup>`;
     }
   }
-  scopeSelectEl.innerHTML = scopeHtml;
+  if (scopeSelectEl._lastHtml !== scopeHtml) {
+    scopeSelectEl.innerHTML = scopeHtml;
+    scopeSelectEl._lastHtml = scopeHtml;
+  }
   const hasPrev = Array.from(scopeSelectEl.options).some((o) => o.value === prevScope);
   scopeSelectEl.value = hasPrev ? prevScope : "all";
   const activeScope = scopeSelectEl.value;

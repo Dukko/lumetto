@@ -784,14 +784,16 @@ function normalizeTaskTitle(raw) {
     .toLowerCase();
 }
 
-function isCardRepresentedByEvent(card, dueDate, visibleEvents, timeblocks) {
+function isCardRepresentedByEvent(card, dueDate, visibleEvents, timeblocks, linkedEventKeysByCard = null) {
   if (!card || !dueDate || !Array.isArray(visibleEvents)) return false;
   const dueDayKey = localDayKey(dueDate);
-  const linkedEventKeys = new Set(
-    (timeblocks || [])
-      .filter((tb) => tb && tb.cardId && tb.cardId === card.id)
-      .map((tb) => tb.eventKey)
-  );
+  const linkedEventKeys = linkedEventKeysByCard
+    ? (linkedEventKeysByCard.get(card.id) || new Set())
+    : new Set(
+        (timeblocks || [])
+          .filter((tb) => tb && tb.cardId && tb.cardId === card.id)
+          .map((tb) => tb.eventKey)
+      );
   const cardTitle = normalizeTaskTitle(card.name);
   const marker = `trello card ${String(card.id || "").toLowerCase()}`;
   const dayStart = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
@@ -980,6 +982,13 @@ function buildTimedColumnsHtml({
   const lampStartMs = now.getTime();
   const lampEndMs = now.getTime() + LAMP_DURATION_MIN * 60000;
   const lampGeom = lampFocus ? computeLampBeamGeometry(now) : null;
+  const linkedEventKeysByCard = new Map();
+  for (const tb of timeblocks || []) {
+    if (!tb || !tb.cardId) continue;
+    let set = linkedEventKeysByCard.get(tb.cardId);
+    if (!set) { set = new Set(); linkedEventKeysByCard.set(tb.cardId, set); }
+    set.add(tb.eventKey);
+  }
 
   for (const d of days) {
     const key = localDayKey(d);
@@ -987,12 +996,14 @@ function buildTimedColumnsHtml({
     const dayStart = d;
     const dayEnd = addDays(d, 1);
     const timed = [];
+    const dayEvents = [];
 
     for (const ev of events) {
-      if (ev.allDay) continue;
       const s = parseDate(ev.start);
-      const e = parseDate(ev.end) || (s ? new Date(s.getTime() + 3600000) : null);
+      const e = parseDate(ev.end) || (s ? new Date(s.getTime() + (ev.allDay ? 86400000 : 3600000)) : null);
       if (!s || !e || s >= dayEnd || e <= dayStart) continue;
+      dayEvents.push(ev);
+      if (ev.allDay) continue;
       const visS = s < dayStart ? dayStart : s;
       const visE = e > dayEnd ? dayEnd : e;
       const rawStartMin = Math.round((visS - dayStart) / 60000);
@@ -1021,7 +1032,7 @@ function buildTimedColumnsHtml({
         if (isDone && !showDone) continue;
         const cd = parseDate(card.due);
         if (!cd || localDayKey(cd) !== key) continue;
-        if (isCardRepresentedByEvent(card, cd, events, timeblocks)) continue;
+        if (isCardRepresentedByEvent(card, cd, dayEvents, timeblocks, linkedEventKeysByCard)) continue;
         const startMin = Math.max(HOUR_START * 60, Math.min(HOUR_END * 60 - 25, cd.getHours() * 60 + cd.getMinutes()));
         timed.push({ kind: "trello", item: card, startMin, endMin: startMin + 28, realStart: cd, realEnd: new Date(cd.getTime() + 1800000) });
       }
