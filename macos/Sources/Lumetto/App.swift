@@ -107,10 +107,8 @@ struct ContentView: View {
             CalendarView()
                 .overlay(alignment: .bottom) { ToastView().padding(16) }
                 .inspector(isPresented: $store.showRail) {
-                    Group {
-                        if store.showAgent { AgentView() } else { RailView() }
-                    }
-                    .inspectorColumnWidth(min: 280, ideal: 348, max: 440)
+                    InspectorRailView()
+                        .inspectorColumnWidth(min: 292, ideal: 348, max: 440)
                 }
                 .navigationTitle(store.rangeTitle)
                 .navigationSubtitle(store.rangeSubtitle)
@@ -250,16 +248,27 @@ struct ContentView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
-            Button { store.shift(days: -store.dayCount) } label: { Label("Previous", systemImage: "chevron.left") }
-            Button("Today") { store.jump(to: .now) }
-            Button { store.shift(days: store.dayCount) } label: { Label("Next", systemImage: "chevron.right") }
+        ToolbarItem(placement: .navigation) {
+            ControlGroup {
+                Button { store.shift(days: -store.dayCount) } label: {
+                    Label("Previous", systemImage: "chevron.left").labelStyle(.iconOnly)
+                }
+                .help("Previous ([ or ⌘[)")
+                Button("Today") { store.jump(to: .now) }
+                    .help("Jump to today (T or ⌘T)")
+                Button { store.shift(days: store.dayCount) } label: {
+                    Label("Next", systemImage: "chevron.right").labelStyle(.iconOnly)
+                }
+                .help("Next (] or ⌘])")
+            }
         }
-        ToolbarItem {
+        ToolbarItem(placement: .principal) {
             Picker("Days", selection: Binding(get: { store.dayCount }, set: { store.setDayCount($0) })) {
                 ForEach([1, 3, 5, 7], id: \.self) { Text("\($0)d").tag($0) }
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
+            .help("Days shown (1, 3, 5, 7)")
         }
         ToolbarItem {
             Button {
@@ -279,21 +288,14 @@ struct ContentView: View {
             .help(store.lampFocus ? "Turn off Lamp Focus (L)" : "Lamp Focus — spotlight next 3 hours (L)")
             .accessibilityValue(store.lampFocus ? "On, next 3 hours" : "Off")
         }
-        ToolbarSpacer(.fixed)
-        ToolbarItemGroup {
-            Button {
-                Task { await store.forceRefresh(showFeedback: true) }
-            } label: {
-                Label {
-                    Text("Refresh")
-                } icon: {
-                    Image(systemName: "arrow.clockwise")
-                        .symbolEffect(.rotate, isActive: store.isRefreshing)
-                }
-            }
-            .disabled(store.isRefreshing)
-            .help("Force refresh (R, ⌘R, or ⇧⌘R)")
+        ToolbarItem {
             Menu {
+                Button {
+                    Task { await store.forceRefresh(showFeedback: true) }
+                } label: {
+                    Label(store.isRefreshing ? "Refreshing…" : "Refresh Now", systemImage: "arrow.clockwise")
+                }
+                .disabled(store.isRefreshing)
                 Menu("More Day Counts", systemImage: "calendar.day.timeline.left") {
                     ForEach([2, 4, 10, 14], id: \.self) { n in
                         Button("\(n) days") { store.setDayCount(n) }
@@ -316,7 +318,7 @@ struct ContentView: View {
                 }
                 ConnectionsButton(title: "Manage Connections…")
             } label: { Label("More", systemImage: "ellipsis") }
-                .help("Out of Office, Vault, Busy Mirroring")
+                .help("Refresh, Out of Office, Vault, Busy Mirroring")
         }
         ToolbarSpacer(.fixed)
         ToolbarItem {
@@ -324,18 +326,12 @@ struct ContentView: View {
                 .buttonStyle(.glassProminent)
                 .help("Quick capture (⌘N)")
         }
+        ToolbarSpacer(.fixed)
         ToolbarItem {
-            Button { store.togglePanel(agent: true) } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "bubble.left.and.text.bubble.right")
-                    ProBadge(feature: .aiAssistant)
-                }
+            Button { store.showRail.toggle() } label: {
+                Label("Tasks & Assistant", systemImage: "sidebar.right")
             }
-            .help("Ask the assistant (⌘J)")
-        }
-        ToolbarItem {
-            Button { store.togglePanel(agent: false) } label: { Label("Tasks", systemImage: "sidebar.right") }
-                .help("Toggle tasks (.)")
+            .help("Toggle Tasks & Assistant panel (. or ⌘J)")
         }
     }
 

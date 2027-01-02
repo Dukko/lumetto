@@ -569,9 +569,6 @@ struct AgentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            #if os(macOS)
-            header
-            #endif
             if !entitlements.has(.aiAssistant) {
                 proGate
             } else {
@@ -604,23 +601,6 @@ struct AgentView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-
-    #if os(macOS)
-    private var header: some View {
-        HStack {
-            Text("Assistant").font(.headline)
-            ProBadge(feature: .aiAssistant)
-            Spacer()
-            AgentModelMenu()
-            Button("New chat", systemImage: "square.and.pencil") { agent.clear() }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .disabled(agent.messages.isEmpty)
-                .help("New chat")
-        }
-        .padding(10)
-    }
-    #endif
 
     private var empty: some View {
         ScrollView {

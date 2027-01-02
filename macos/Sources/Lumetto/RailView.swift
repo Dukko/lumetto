@@ -1,6 +1,61 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct InspectorRailView: View {
+    @EnvironmentObject var store: Store
+    @ObservedObject private var agent = AgentModel.shared
+    @ObservedObject private var entitlements = EntitlementStore.shared
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Picker("Panel", selection: $store.showAgent) {
+                    Text("Tasks").tag(false)
+                    Text("Assistant").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                Spacer(minLength: 4)
+                if store.showAgent {
+                    if entitlements.has(.aiAssistant) {
+                        AgentModelMenu()
+                            .controlSize(.small)
+                        Button("New chat", systemImage: "square.and.pencil") { agent.clear() }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .disabled(agent.messages.isEmpty)
+                            .help("New chat")
+                    } else {
+                        ProBadge(feature: .aiAssistant)
+                    }
+                } else {
+                    Button { store.editor = .plan(.day(window: nil)) } label: {
+                        HStack(spacing: 4) {
+                            Label("Organize", systemImage: "wand.and.stars")
+                            ProBadge(feature: .smartScheduling)
+                        }
+                    }
+                    .controlSize(.small)
+                    .lineLimit(1)
+                    .help("Suggest times for your tasks today (⇧⌘D)")
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+            Divider()
+            if store.showAgent {
+                AgentView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                RailView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+}
+
 struct RailView: View {
     @EnvironmentObject var store: Store
     @StateObject private var search = Box("")
@@ -14,19 +69,6 @@ struct RailView: View {
         let dated = all.filter { $0.due != nil }.sorted { ($0.done ? 1 : 0, $0.due!) < ($1.done ? 1 : 0, $1.due!) }
         let undated = all.filter { $0.due == nil }.sorted { ($0.done ? 1 : 0, $0.title) < ($1.done ? 1 : 0, $1.title) }
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Tasks").font(.headline)
-                Text(store.undatedOnly ? "\(undated.count) undated (filtered)" : "\(dated.count) dated · \(undated.count) undated").font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                Spacer()
-                Button { store.editor = .plan(.day(window: nil)) } label: {
-                    HStack(spacing: 4) {
-                        Label("Organize", systemImage: "wand.and.stars")
-                        ProBadge(feature: .smartScheduling)
-                    }
-                }
-                .controlSize(.small)
-                .help("Suggest times for your tasks today")
-            }
             Picker("Source", selection: $store.railSource) {
                 ForEach(RailSource.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
@@ -36,6 +78,10 @@ struct RailView: View {
                     .textFieldStyle(.roundedBorder)
                 filterMenu
             }
+            Text(store.undatedOnly ? "\(undated.count) undated (filtered)" : "\(dated.count) dated · \(undated.count) undated")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
             tasks(dated: dated, undated: undated)
             HStack {
                 Picker("New item type", selection: $newKind.value) {
