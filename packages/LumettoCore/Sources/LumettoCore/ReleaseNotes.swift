@@ -68,9 +68,53 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 31
+    public static let currentBuild: Int = 32
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.1.1",
+            displayVersion: "1.1.1 (32)",
+            build: 32,
+            tag: "v1.1.1",
+            date: "2027-01-01",
+            headline: "What’s New in Lumetto 1.1.1",
+            subtitle: "A 3-pane iPad desk, calmer iPhone chrome, and a balanced macOS toolbar.",
+            highlights: [
+                ReleaseHighlight(
+                    id: "32-0",
+                    icon: "sidebar.squares.left",
+                    title: "iPad 3-Pane Desk & Inline Inspector",
+                    summary: "Explore 1, 3, 5, or 7 days with a collapsible Mini-Month and Sources rail, drag-to-schedule, and an inline Tasks, Inspector, and AI rail.",
+                    action: nil,
+                    actionLabel: nil
+                ),
+                ReleaseHighlight(
+                    id: "32-1",
+                    icon: "checklist",
+                    title: "Streamlined iPhone Views & Task Controls",
+                    summary: "Enjoy a calmer Today bar, unified summary strip, merged 3-day header, translucent Liquid Glass NextUp, active filter chips, and inline quick-add.",
+                    action: nil,
+                    actionLabel: nil
+                ),
+                ReleaseHighlight(
+                    id: "32-2",
+                    icon: "macwindow",
+                    title: "Balanced macOS Toolbar & Rail Switcher",
+                    summary: "Centered day spans, a unified Today navigation pill, and a shared Tasks and Assistant inspector rail keep your desktop desk uncluttered.",
+                    action: nil,
+                    actionLabel: nil
+                ),
+            ],
+            added: [],
+            fixed: [],
+            changed: [
+                "IPad 3-pane WeekView desk with Mini-Month/Sources sidebar, 1/3/5/7/List picker, drag-to-schedule, and inline Tasks/Inspector/AI rail",
+                "Calm iPhone Today bar, unified Day Summary strip, merged 3-day WeekView header, translucent Liquid Glass NextUp, and toolbar Quick Capture",
+                "Active dismissible task filter chips, inline quick-add, redesigned EventSheet and CaptureSheet, and SearchTab iPad width constraint",
+                "WCAG custom calendar color contrast, explicit Work/Personal/Focus badges, dynamic theme updates without view teardown, >=44pt targets, 11pt floor, Reduce Motion, and VoiceOver slot creation",
+                "Balance macOS toolbar (centered day span, unified Today pill, Refresh in More) and add Tasks/Assistant switcher to right rail (6fe74e6)",
+            ]
+        ),
         ReleaseEntry(
             id: "v1.1-b31",
             displayVersion: "1.1 (31)",

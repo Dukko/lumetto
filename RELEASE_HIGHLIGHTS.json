@@ -1,4 +1,28 @@
 {
+  "32": {
+    "headline": "What’s New in Lumetto 1.1.1",
+    "subtitle": "A 3-pane iPad desk, calmer iPhone chrome, and a balanced macOS toolbar.",
+    "highlights": [
+      {
+        "icon": "sidebar.squares.left",
+        "webIcon": "lamp",
+        "title": "iPad 3-Pane Desk & Inline Inspector",
+        "summary": "Explore 1, 3, 5, or 7 days with a collapsible Mini-Month and Sources rail, drag-to-schedule, and an inline Tasks, Inspector, and AI rail."
+      },
+      {
+        "icon": "checklist",
+        "webIcon": "spark",
+        "title": "Streamlined iPhone Views & Task Controls",
+        "summary": "Enjoy a calmer Today bar, unified summary strip, merged 3-day header, translucent Liquid Glass NextUp, active filter chips, and inline quick-add."
+      },
+      {
+        "icon": "macwindow",
+        "webIcon": "changelog",
+        "title": "Balanced macOS Toolbar & Rail Switcher",
+        "summary": "Centered day spans, a unified Today navigation pill, and a shared Tasks and Assistant inspector rail keep your desktop desk uncluttered."
+      }
+    ]
+  },
   "27": {
     "headline": "What’s New in Lumetto 1.1",
     "subtitle": "Unified search, smarter day planning, and faster meeting joins.",

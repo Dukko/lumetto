@@ -4,6 +4,15 @@ All notable changes to Lumetto are documented in this file.
 
 Pre-launch TestFlight builds stay on marketing version `1.0` (`1.0.0`) with an explicit, incrementing build number tracked in `VERSION` (tagged `v1.0-b<build>`). Post-launch releases follow Semantic Versioning (`1.0.x`, `1.1.0`, … tagged `vX.Y.Z`).
 
+## [1.1.1 (32)] - 2027-01-01 (`v1.1.1`)
+
+### Changed
+- iPad 3-pane WeekView desk with Mini-Month/Sources sidebar, 1/3/5/7/List picker, drag-to-schedule, and inline Tasks/Inspector/AI rail
+- Calm iPhone Today bar, unified Day Summary strip, merged 3-day WeekView header, translucent Liquid Glass NextUp, and toolbar Quick Capture
+- Active dismissible task filter chips, inline quick-add, redesigned EventSheet and CaptureSheet, and SearchTab iPad width constraint
+- WCAG custom calendar color contrast, explicit Work/Personal/Focus badges, dynamic theme updates without view teardown, >=44pt targets, 11pt floor, Reduce Motion, and VoiceOver slot creation
+- Balance macOS toolbar (centered day span, unified Today pill, Refresh in More) and add Tasks/Assistant switcher to right rail (6fe74e6)
+
 ## [1.1 (31)] - 2027-01-01 (`v1.1-b31`)
 
 ### Changed
