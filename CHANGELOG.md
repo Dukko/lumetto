@@ -4,6 +4,11 @@ All notable changes to Lumetto are documented in this file.
 
 Pre-launch TestFlight builds stay on marketing version `1.0` (`1.0.0`) with an explicit, incrementing build number tracked in `VERSION` (tagged `v1.0-b<build>`). Post-launch releases follow Semantic Versioning (`1.0.x`, `1.1.0`, … tagged `vX.Y.Z`).
 
+## [1.1 (31)] - 2027-01-01 (`v1.1-b31`)
+
+### Changed
+- Balance macOS toolbar (centered day span, unified Today pill, Refresh in More) and add Tasks/Assistant switcher to right rail
+
 ## [1.1 (30)] - 2027-01-01 (`v1.1-b30`)
 
 ### Changed

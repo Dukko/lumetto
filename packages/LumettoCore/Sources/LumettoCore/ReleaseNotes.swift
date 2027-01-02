@@ -68,9 +68,24 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 30
+    public static let currentBuild: Int = 31
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.1-b31",
+            displayVersion: "1.1 (31)",
+            build: 31,
+            tag: "v1.1-b31",
+            date: "2027-01-01",
+            headline: nil,
+            subtitle: nil,
+            highlights: [],
+            added: [],
+            fixed: [],
+            changed: [
+                "Balance macOS toolbar (centered day span, unified Today pill, Refresh in More) and add Tasks/Assistant switcher to right rail",
+            ]
+        ),
         ReleaseEntry(
             id: "v1.1-b30",
             displayVersion: "1.1 (30)",
