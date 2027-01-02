@@ -125,6 +125,7 @@ enum Route: Identifiable {
     case paywall(ProFeature?)
     case changelog
     case whatsNew(ReleaseEntry)
+    case importICS(ICSImportResult)
 
     var id: String {
         switch self {
@@ -142,6 +143,7 @@ enum Route: Identifiable {
         case .paywall(let f): "paywall:" + (f?.rawValue ?? "all")
         case .changelog: "changelog"
         case .whatsNew(let r): "whatsNew:\(r.build)"
+        case .importICS(let result): "importICS:\(result.id.uuidString)"
         }
     }
 
@@ -263,8 +265,19 @@ struct RootView: View {
             }
         }
         .task(id: store.dataMode) { await store.followChanges(requestIfUndetermined: false) }
-        // Widgets and controls.
-        .onOpenURL { if let link = DeepLink($0) { open(link) } }
+        // Widgets, controls, and opened .ics files.
+        .onOpenURL { url in
+            if url.isFileURL || ICalParser.isICSURL(url) {
+                openICS(url)
+            } else if let link = DeepLink(url) {
+                open(link)
+            }
+        }
+        .onDrop(of: ICSFileDropHelper.dropTypes, isTargeted: nil) { providers in
+            ICSFileDropHelper.loadICSFromDrop(providers: providers) { outcome in
+                handleICSOutcome(outcome)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: AppInbox.arrived)) { _ in takeInbox() }
         .onAppear(perform: takeInbox)
         .onChange(of: scenePhase, initial: true) { _, phase in
@@ -277,6 +290,28 @@ struct RootView: View {
         guard let action = AppInbox.pending else { return }
         AppInbox.pending = nil
         if action == .capture { open(.capture) }
+    }
+
+    private func openICS(_ url: URL) {
+        do {
+            let parsed = try ICalParser.parseImport(from: url)
+            if parsed.events.isEmpty {
+                handleICSOutcome(.failure(ICSImportError.noEvents(parsed.fileName)))
+            } else {
+                handleICSOutcome(.success(parsed))
+            }
+        } catch {
+            handleICSOutcome(.failure(error))
+        }
+    }
+
+    private func handleICSOutcome(_ outcome: Result<ICSImportResult, Error>) {
+        switch outcome {
+        case .success(let result):
+            mobile.route = .importICS(result)
+        case .failure(let error):
+            store.show(error.localizedDescription, isError: true)
+        }
     }
 
     private func open(_ link: DeepLink) {
@@ -377,6 +412,11 @@ struct RouteSheet: View {
                 )
                 .navigationTitle("What’s New")
                 .navigationBarTitleDisplayMode(.inline)
+            }
+        case .importICS(let result):
+            ICSImportSheet(result: result) { importedDate in
+                mobile.select(importedDate)
+                mobile.page = .today
             }
         }
     }

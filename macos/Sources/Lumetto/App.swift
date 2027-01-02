@@ -27,6 +27,11 @@ struct LumettoApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Quick Capture…") { store.editor = .capture(.quick, title: "", start: nil) }.keyboardShortcut("n")
                 Button("New Out of Office…") { store.editor = .capture(.ooo, title: "", start: nil) }.keyboardShortcut("o", modifiers: [.command, .shift])
+                Divider()
+                Button("Import .ics File…") {
+                    NotificationCenter.default.post(name: .lumettoOpenICSImporter, object: nil)
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
             }
             CommandMenu("Calendar") {
                 Button("Today") { store.jump(to: .now) }.keyboardShortcut("t")
@@ -92,6 +97,8 @@ struct ContentView: View {
     @AppStorage(Prefs.hourHeight.key) private var hourHeight = Prefs.hourHeight.value
     /// The window's width, and which panels were closed to make room for the days.
     @StateObject private var room = Box(Room())
+    @StateObject private var icsDropTargeted = Box(false)
+    @StateObject private var showingICSImporter = Box(false)
     private let timer = Timer.publish(every: 120, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -211,12 +218,72 @@ struct ContentView: View {
                 }
             }
         }
-        .onOpenURL { if let link = DeepLink($0) { open(link) } }
+        .onOpenURL { url in
+            if url.isFileURL || ICalParser.isICSURL(url) {
+                openICS(url)
+            } else if let link = DeepLink(url) {
+                open(link)
+            }
+        }
+        .onDrop(of: ICSFileDropHelper.dropTypes, isTargeted: $icsDropTargeted.value) { providers in
+            ICSFileDropHelper.loadICSFromDrop(providers: providers) { outcome in
+                handleICSOutcome(outcome)
+            }
+        }
+        .overlay {
+            if icsDropTargeted.value {
+                ZStack {
+                    Color.canvas.opacity(0.72)
+                    VStack(spacing: 10) {
+                        Image(systemName: "calendar.badge.plus")
+                            .font(.largeTitle)
+                            .foregroundStyle(Color.brass)
+                        Text("Drop .ics file to import event")
+                            .font(.headline)
+                            .foregroundStyle(Color.parchment)
+                    }
+                    .padding(24)
+                    .background(Color.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.brass, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .lumettoOpenICSImporter)) { _ in
+            showingICSImporter.value = true
+        }
+        .fileImporter(isPresented: $showingICSImporter.value, allowedContentTypes: ICSFileDropHelper.pickerTypes) { result in
+            if case .success(let url) = result { openICS(url) }
+        }
         .onAppear(perform: watchKeys)
         // Otherwise closing and reopening the window leaves two, and each shortcut acts twice.
         .onDisappear {
             if let monitor = keys.value { NSEvent.removeMonitor(monitor) }
             keys.value = nil
+        }
+    }
+
+    private func openICS(_ url: URL) {
+        NSApp.activate()
+        do {
+            let parsed = try ICalParser.parseImport(from: url)
+            if parsed.events.isEmpty {
+                handleICSOutcome(.failure(ICSImportError.noEvents(parsed.fileName)))
+            } else {
+                handleICSOutcome(.success(parsed))
+            }
+        } catch {
+            handleICSOutcome(.failure(error))
+        }
+    }
+
+    private func handleICSOutcome(_ outcome: Result<ICSImportResult, Error>) {
+        NSApp.activate()
+        switch outcome {
+        case .success(let result):
+            store.editor = .importICS(result)
+        case .failure(let error):
+            store.show(error.localizedDescription, isError: true)
         }
     }
 
@@ -434,4 +501,8 @@ struct ToastView: View {
             .glassEffect(.regular.interactive(), in: .capsule)
         }
     }
+}
+
+private extension Notification.Name {
+    static let lumettoOpenICSImporter = Notification.Name("app.lumetto.client.openICSImporter")
 }

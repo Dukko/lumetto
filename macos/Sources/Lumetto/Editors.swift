@@ -53,6 +53,11 @@ struct EditorSheet: View {
         case .setupAssistant:
             MacSetupAssistantView(onClose: { store.editor = nil })
                 .environmentObject(store)
+        case .importICS(let result):
+            ICSImportSheet(result: result) { importedDate in
+                store.jump(to: importedDate)
+            }
+            .environmentObject(store)
         }
     }
 }

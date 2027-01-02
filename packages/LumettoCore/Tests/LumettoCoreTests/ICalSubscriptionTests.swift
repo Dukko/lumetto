@@ -335,4 +335,111 @@ final class ICalSubscriptionTests: XCTestCase {
         let afterDelete = await service.fetchEvents(from: date(2026, 4, 30), to: date(2026, 5, 5), force: false)
         XCTAssertTrue(afterDelete.events.isEmpty)
     }
+
+    func testParseImportSingleTimedEventIgnoresAlarmAndMergesLinks() {
+        let ics = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        X-WR-CALNAME:Invites
+        BEGIN:VEVENT
+        UID:invite-1
+        SUMMARY:Product Kickoff
+        DTSTART;TZID=America/New_York:20260504T100000
+        DTEND;TZID=America/New_York:20260504T110000
+        LOCATION:Studio 2
+        DESCRIPTION:Bring roadmap notes.
+        URL:https://example.com/kickoff
+        X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij
+        BEGIN:VALARM
+        ACTION:DISPLAY
+        SUMMARY:Ignored Alarm Summary
+        DESCRIPTION:Ignored Alarm Description
+        END:VALARM
+        END:VEVENT
+        END:VCALENDAR
+        """
+        let nyTZ = TimeZone(identifier: "America/New_York")!
+        let result = ICalParser.parseImport(ics, fileName: "kickoff.ics", defaultTimeZone: utc)
+        XCTAssertEqual(result.fileName, "kickoff.ics")
+        XCTAssertEqual(result.calendarName, "Invites")
+        XCTAssertEqual(result.events.count, 1)
+        let ev = result.events[0]
+        XCTAssertEqual(ev.title, "Product Kickoff")
+        XCTAssertEqual(ev.location, "Studio 2")
+        XCTAssertFalse(ev.allDay)
+        XCTAssertEqual(ev.start, date(2026, 5, 4, 10, 0, tz: nyTZ))
+        XCTAssertEqual(ev.end, date(2026, 5, 4, 11, 0, tz: nyTZ))
+        XCTAssertTrue(ev.notes.contains("Bring roadmap notes."))
+        XCTAssertTrue(ev.notes.contains("https://example.com/kickoff"))
+        XCTAssertTrue(ev.notes.contains("https://meet.google.com/abc-defg-hij"))
+        XCTAssertFalse(ev.notes.contains("Ignored Alarm"))
+    }
+
+    func testParseImportAllDayInclusiveEndDayAvoidsOffByOne() {
+        let ics = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        BEGIN:VEVENT
+        UID:single-allday
+        SUMMARY:Offsite Day
+        DTSTART;VALUE=DATE:20260610
+        DTEND;VALUE=DATE:20260611
+        END:VEVENT
+        BEGIN:VEVENT
+        UID:multi-allday
+        SUMMARY:Conference
+        DTSTART;VALUE=DATE:20260615
+        DTEND;VALUE=DATE:20260618
+        END:VEVENT
+        END:VCALENDAR
+        """
+        let result = ICalParser.parseImport(ics, fileName: "dates.ics", defaultTimeZone: utc)
+        XCTAssertEqual(result.events.count, 2)
+        let cal = Calendar.current
+        let single = result.events[0]
+        XCTAssertTrue(single.allDay)
+        XCTAssertEqual(cal.startOfDay(for: single.start), cal.startOfDay(for: single.inclusiveEndDay))
+
+        let multi = result.events[1]
+        XCTAssertTrue(multi.allDay)
+        let dayDiff = cal.dateComponents([.day], from: cal.startOfDay(for: multi.start), to: multi.inclusiveEndDay).day
+        XCTAssertEqual(dayDiff, 2, "June 15..18 exclusive should be June 15..17 inclusive (2 days apart)")
+    }
+
+    func testParseImportMultiEventSkipsCancelledAndLoadsFromURL() throws {
+        let ics = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        BEGIN:VEVENT
+        UID:later
+        SUMMARY:Second Event
+        DTSTART:20260702T150000Z
+        DTEND:20260702T160000Z
+        RRULE:FREQ=WEEKLY;COUNT=3
+        END:VEVENT
+        BEGIN:VEVENT
+        UID:cancelled
+        SUMMARY:Skip Me
+        STATUS:CANCELLED
+        DTSTART:20260701T090000Z
+        DTEND:20260701T100000Z
+        END:VEVENT
+        BEGIN:VEVENT
+        UID:earlier
+        DTSTART:20260701T120000Z
+        DTEND:20260701T123000Z
+        END:VEVENT
+        END:VCALENDAR
+        """
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("lumetto-test-\(UUID().uuidString).ics")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        try ics.write(to: tempURL, atomically: true, encoding: .utf8)
+
+        XCTAssertTrue(ICalParser.isICSURL(tempURL))
+        let result = try ICalParser.parseImport(from: tempURL, defaultTimeZone: utc)
+        XCTAssertEqual(result.events.count, 2)
+        XCTAssertEqual(result.events[0].title, "Untitled event")
+        XCTAssertEqual(result.events[1].title, "Second Event")
+        XCTAssertTrue(result.events[1].isRecurring)
+    }
 }

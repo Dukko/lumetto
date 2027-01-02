@@ -9,6 +9,12 @@
     <key>CFBundleURLName</key><string>app.lumetto.client</string>
     <key>CFBundleURLSchemes</key><array><string>lumetto</string></array>
   </dict></array>
+  <key>CFBundleDocumentTypes</key><array><dict>
+    <key>CFBundleTypeName</key><string>iCalendar Event</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>LSItemContentTypes</key><array><string>com.apple.ical.ics</string></array>
+  </dict></array>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Lumetto displays and edits your calendars directly on this Mac.</string>
   <key>NSRemindersFullAccessUsageDescription</key><string>Lumetto reads and edits your Apple Reminders directly on this Mac.</string>
 </dict></plist>

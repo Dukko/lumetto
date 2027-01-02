@@ -571,6 +571,17 @@ struct EventDraft {
         declineMessage = event.outOfOfficeProperties?.declineMessage ?? defaultDecline
     }
 
+    init(imported: ICSImportEvent) {
+        existing = false
+        title = imported.title
+        location = imported.location
+        notes = imported.notes
+        account = NewItemDefaults.account
+        allDay = imported.allDay
+        start = imported.start
+        end = imported.allDay ? imported.inclusiveEndDay : imported.end
+    }
+
     mutating func switchOOO(_ ooo: Bool) {
         allDay = ooo
         if ooo { end = start }

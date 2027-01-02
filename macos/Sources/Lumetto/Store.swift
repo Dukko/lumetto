@@ -28,6 +28,7 @@ enum Editor: Identifiable {
     case changelog
     case whatsNew(ReleaseEntry)
     case setupAssistant
+    case importICS(ICSImportResult)
 
     var id: String {
         switch self {
@@ -51,6 +52,7 @@ enum Editor: Identifiable {
         case .changelog: "changelog"
         case .whatsNew(let r): "whatsNew:\(r.build)"
         case .setupAssistant: "setupAssistant"
+        case .importICS(let result): "importICS:\(result.id.uuidString)"
         }
     }
 }

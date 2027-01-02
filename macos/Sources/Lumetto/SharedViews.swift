@@ -1,5 +1,6 @@
 // Views and view state both apps use. No AppKit or UIKit here.
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A value a view holds, without the @State macro, which Command Line Tools can't build.
 final class Box<Value>: ObservableObject {
@@ -1441,6 +1442,418 @@ struct ChangelogView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+            }
+        }
+    }
+}
+
+// MARK: - .ics Import Sheet & Drop Helper
+
+enum ICSFileDropHelper {
+    static let dropTypes: [UTType] = {
+        var types: [UTType] = [.fileURL]
+        if let ics = UTType("com.apple.ical.ics") {
+            types.append(ics)
+        }
+        return types
+    }()
+
+    static let pickerTypes: [UTType] = {
+        var types: [UTType] = []
+        if let ics = UTType("com.apple.ical.ics") { types.append(ics) }
+        if let ext = UTType(filenameExtension: "ics"), !types.contains(ext) { types.append(ext) }
+        return types.isEmpty ? [.item] : types
+    }()
+
+    static func loadICSFromDrop(
+        providers: [NSItemProvider],
+        completion: @escaping @MainActor (Result<ICSImportResult, Error>) -> Void
+    ) -> Bool {
+        let icsType = UTType("com.apple.ical.ics")
+        if let icsType, let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(icsType.identifier) }) {
+            provider.loadDataRepresentation(forTypeIdentifier: icsType.identifier) { data, error in
+                Task { @MainActor in
+                    if let error {
+                        completion(.failure(error))
+                        return
+                    }
+                    guard let data, let text = ICalParser.decodeICSText(data) else {
+                        completion(.failure(ICSImportError.unreadableFile("invite.ics")))
+                        return
+                    }
+                    let result = ICalParser.parseImport(text, fileName: provider.suggestedName ?? "invite.ics")
+                    if result.events.isEmpty {
+                        completion(.failure(ICSImportError.noEvents(result.fileName)))
+                    } else {
+                        completion(.success(result))
+                    }
+                }
+            }
+            return true
+        }
+
+        if let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) {
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, error in
+                Task { @MainActor in
+                    if let error {
+                        completion(.failure(error))
+                        return
+                    }
+                    let url: URL? = {
+                        if let u = item as? URL { return u }
+                        if let data = item as? Data { return URL(dataRepresentation: data, relativeTo: nil) }
+                        if let str = item as? String { return URL(string: str) }
+                        return nil
+                    }()
+                    guard let url else {
+                        completion(.failure(ICSImportError.unsupportedFile))
+                        return
+                    }
+                    do {
+                        let parsed = try ICalParser.parseImport(from: url)
+                        if parsed.events.isEmpty {
+                            completion(.failure(ICSImportError.noEvents(parsed.fileName)))
+                        } else if !ICalParser.isICSURL(url) {
+                            // Verify content header when file extension isn't .ics.
+                            let scoped = url.startAccessingSecurityScopedResource()
+                            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                            let raw = (try? Data(contentsOf: url)).flatMap(ICalParser.decodeICSText) ?? ""
+                            if raw.contains("BEGIN:VCALENDAR") {
+                                completion(.success(parsed))
+                            } else {
+                                completion(.failure(ICSImportError.unsupportedFile))
+                            }
+                        } else {
+                            completion(.success(parsed))
+                        }
+                    } catch {
+                        completion(.failure(error))
+                    }
+                }
+            }
+            return true
+        }
+
+        return false
+    }
+}
+
+@MainActor
+final class ICSImportModel: ObservableObject {
+    let result: ICSImportResult
+    @Published var draft: EventDraft
+    @Published var selectedIDs: Set<String>
+    @Published var account: String
+    @Published var calendarID = ""
+    @Published var saving = false
+    @Published var errorMessage: String?
+
+    var isSingleEvent: Bool { result.events.count == 1 }
+    var selectedEvents: [ICSImportEvent] { result.events.filter { selectedIDs.contains($0.id) } }
+
+    var primaryButtonLabel: String {
+        if saving { return "Adding…" }
+        if isSingleEvent { return "Add Event" }
+        let n = selectedEvents.count
+        return n == 1 ? "Add 1 Event" : "Add \(n) Events"
+    }
+
+    var canSubmit: Bool {
+        guard !saving else { return false }
+        if isSingleEvent {
+            return !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return !selectedEvents.isEmpty
+    }
+
+    init(result: ICSImportResult) {
+        self.result = result
+        let first = result.events.first ?? ICSImportEvent(title: "Untitled event", start: .now, end: .now.addingTimeInterval(3600))
+        self.draft = EventDraft(imported: first)
+        self.selectedIDs = Set(result.events.map(\.id))
+        self.account = NewItemDefaults.account
+    }
+
+    func prepareDefaults(in store: Store) {
+        let role: Store.CalendarRole = NewItemDefaults.account == "work" ? .work : .personal
+        if let def = store.defaultCalendar(for: role) ?? store.writableCalendars.first {
+            if calendarID.isEmpty { calendarID = def.id }
+            if draft.calendarID.isEmpty { draft.calendarID = def.id }
+            account = def.account
+            draft.account = def.account
+        } else if !store.isLocalMode {
+            account = NewItemDefaults.account
+            draft.account = NewItemDefaults.account
+        }
+    }
+
+    func importSelected(into store: Store) async -> Date? {
+        saving = true
+        errorMessage = nil
+        defer { saving = false }
+
+        if isSingleEvent {
+            var d = draft
+            d.account = account
+            d.calendarID = calendarID
+            let ok = await store.write("POST", "/calendar/events", d.body(ooo: false), success: "Added “\(d.title)”")
+            return ok ? d.start : nil
+        }
+
+        let toAdd = selectedEvents
+        guard !toAdd.isEmpty else { return nil }
+        var added = 0
+        var earliest: Date?
+        for item in toAdd {
+            var d = EventDraft(imported: item)
+            d.account = account
+            d.calendarID = calendarID
+            let ok = await store.write("POST", "/calendar/events", d.body(ooo: false), success: nil)
+            if ok {
+                added += 1
+                if earliest == nil || item.start < earliest! { earliest = item.start }
+            }
+        }
+        guard added > 0 else {
+            errorMessage = store.error ?? "Couldn’t add the selected events."
+            return nil
+        }
+        let failed = toAdd.count - added
+        let suffix = failed > 0 ? " · \(failed) failed" : ""
+        store.show("Added \(added) event\(added == 1 ? "" : "s") from \(result.fileName)\(suffix)", isError: failed > 0)
+        await store.refresh()
+        return earliest
+    }
+}
+
+struct ICSImportSheet: View {
+    let result: ICSImportResult
+    var onImported: (Date) -> Void = { _ in }
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var model: ICSImportModel
+
+    init(result: ICSImportResult, onImported: @escaping (Date) -> Void = { _ in }) {
+        self.result = result
+        self.onImported = onImported
+        _model = StateObject(wrappedValue: ICSImportModel(result: result))
+    }
+
+    var body: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            VStack(spacing: 3) {
+                Text(model.isSingleEvent ? "Import Event" : "Import \(result.events.count) Events")
+                    .font(.headline)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.top, 16)
+            .padding(.horizontal)
+
+            Form { formContent }
+                .formStyle(.grouped)
+                .overlay(alignment: .bottom) { ToastView().padding(8) }
+
+            Divider()
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(model.primaryButtonLabel) { submit() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.brass)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!model.canSubmit)
+            }
+            .padding([.horizontal, .bottom], 16)
+            .padding(.top, 12)
+        }
+        .frame(width: 480)
+        .frame(minHeight: 360, maxHeight: 640)
+        .onAppear { model.prepareDefaults(in: store) }
+        #else
+        NavigationStack {
+            Form { formContent }
+                .navigationTitle(model.isSingleEvent ? "Import Event" : "Import \(result.events.count) Events")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(model.primaryButtonLabel) { submit() }
+                            .fontWeight(.semibold)
+                            .disabled(!model.canSubmit)
+                    }
+                }
+        }
+        .onAppear { model.prepareDefaults(in: store) }
+        .presentationDetents([.large])
+        #endif
+    }
+
+    private var subtitle: String {
+        if let calName = result.calendarName, !calName.isEmpty {
+            return "\(calName) · \(result.fileName)"
+        }
+        return result.fileName
+    }
+
+    @ViewBuilder
+    private var formContent: some View {
+        Section {
+            calendarPicker
+        } header: {
+            Text("Add to calendar")
+        } footer: {
+            #if !os(macOS)
+            Text("From \(subtitle)")
+            #endif
+        }
+
+        if model.isSingleEvent {
+            Section("Event details") {
+                #if os(macOS)
+                SheetField(label: "Title", text: $model.draft.title)
+                SheetField(label: "Location", text: $model.draft.location)
+                #else
+                TextField("Title", text: $model.draft.title)
+                TextField("Location", text: $model.draft.location)
+                #endif
+                Toggle("All day", isOn: $model.draft.wholeDay)
+                DatePicker("Start", selection: $model.draft.movingStart, displayedComponents: model.draft.allDay ? .date : [.date, .hourAndMinute])
+                DatePicker(model.draft.allDay ? "Last day" : "End", selection: $model.draft.end, displayedComponents: model.draft.allDay ? .date : [.date, .hourAndMinute])
+            }
+            Section("Notes") {
+                TextField("Notes", text: $model.draft.notes, axis: .vertical)
+                    .lineLimit(3...8)
+            }
+        } else {
+            Section {
+                ForEach(result.events) { item in
+                    let isSelected = model.selectedIDs.contains(item.id)
+                    Button {
+                        if isSelected { model.selectedIDs.remove(item.id) } else { model.selectedIDs.insert(item.id) }
+                    } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundStyle(isSelected ? Color.brass : Color.muted)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Color.parchment)
+                                Text(eventTimeLabel(item))
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                if !item.location.isEmpty {
+                                    Text(item.location)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                if item.isRecurring {
+                                    Text("Recurring — imports first occurrence")
+                                        .font(.caption2)
+                                        .foregroundStyle(Color.brass)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            } header: {
+                HStack {
+                    Text("\(model.selectedIDs.count) of \(result.events.count) selected")
+                    Spacer()
+                    Button(model.selectedIDs.count == result.events.count ? "None" : "Select All") {
+                        if model.selectedIDs.count == result.events.count {
+                            model.selectedIDs.removeAll()
+                        } else {
+                            model.selectedIDs = Set(result.events.map(\.id))
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                }
+            }
+        }
+
+        if let error = model.errorMessage {
+            Section {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Color.danger)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var calendarPicker: some View {
+        if store.isLocalMode && !store.writableCalendars.isEmpty {
+            Picker("Calendar", selection: $model.calendarID) {
+                ForEach(store.writableCalendars) { cal in
+                    Text("\(cal.name) (\(cal.sourceTitle ?? cal.account.capitalized))").tag(cal.id)
+                }
+            }
+            .onChange(of: model.calendarID) { _, newId in
+                if let chosen = store.writableCalendars.first(where: { $0.id == newId }) {
+                    model.account = chosen.account
+                    model.draft.account = chosen.account
+                    model.draft.calendarID = chosen.id
+                }
+            }
+        } else {
+            Picker("Account", selection: $model.account) {
+                Text("Work").tag("work")
+                Text("Personal").tag("personal")
+                if !store.iCloudTargets.isEmpty || model.account == ICloudCalendars.account {
+                    Text("iCloud").tag(ICloudCalendars.account)
+                }
+            }
+            .onChange(of: model.account) { _, newAccount in
+                model.draft.account = newAccount
+                if newAccount == ICloudCalendars.account {
+                    if let first = store.iCloudTargets.first {
+                        model.calendarID = first.id
+                        model.draft.calendarID = first.id
+                    }
+                } else {
+                    model.calendarID = ""
+                    model.draft.calendarID = ""
+                }
+            }
+            if model.account == ICloudCalendars.account && !store.iCloudTargets.isEmpty {
+                Picker("Calendar", selection: $model.calendarID) {
+                    ForEach(store.iCloudTargets) { Text($0.name).tag($0.id) }
+                }
+                .onChange(of: model.calendarID) { _, id in model.draft.calendarID = id }
+            }
+        }
+    }
+
+    private func eventTimeLabel(_ item: ICSImportEvent) -> String {
+        let day = item.start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
+        if item.allDay {
+            let last = item.inclusiveEndDay
+            if Calendar.current.isDate(item.start, inSameDayAs: last) {
+                return "\(day) · All day"
+            }
+            return "\(day) – \(last.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())) · All day"
+        }
+        return "\(day) · \(item.start.clock) – \(item.end.clock)"
+    }
+
+    private func submit() {
+        Task {
+            if let date = await model.importSelected(into: store) {
+                onImported(date)
+                dismiss()
             }
         }
     }

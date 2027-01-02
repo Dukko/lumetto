@@ -9,6 +9,13 @@
     <key>CFBundleURLName</key><string>app.lumetto.client</string>
     <key>CFBundleURLSchemes</key><array><string>lumetto</string></array>
   </dict></array>
+  <key>CFBundleDocumentTypes</key><array><dict>
+    <key>CFBundleTypeName</key><string>iCalendar Event</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>LSItemContentTypes</key><array><string>com.apple.ical.ics</string></array>
+  </dict></array>
+  <key>LSSupportsOpeningDocumentsInPlace</key><true/>
   <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>app.lumetto.client.refresh</string></array>
   <key>UIBackgroundModes</key><array><string>fetch</string><string>remote-notification</string></array>
   <key>UIApplicationSceneManifest</key><dict>

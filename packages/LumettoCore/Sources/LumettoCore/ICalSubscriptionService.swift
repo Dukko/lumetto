@@ -59,6 +59,80 @@ public struct ParsedICalFeed: Sendable {
     }
 }
 
+public struct ICSImportEvent: Identifiable, Hashable, Sendable {
+    public var id: String
+    public var title: String
+    public var start: Date
+    /// For `allDay == true`, this is the exclusive RFC 5545 end date.
+    public var end: Date
+    public var allDay: Bool
+    public var location: String
+    public var notes: String
+    public var isRecurring: Bool
+
+    /// Inclusive last day for all-day events so editors like `EventDraft` avoid off-by-one dates.
+    public var inclusiveEndDay: Date {
+        let cal = Calendar.current
+        let startDay = cal.startOfDay(for: start)
+        guard allDay else { return end }
+        let prevDay = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: end)) ?? startDay
+        return max(startDay, prevDay)
+    }
+
+    public init(
+        id: String = UUID().uuidString.lowercased(),
+        title: String,
+        start: Date,
+        end: Date,
+        allDay: Bool = false,
+        location: String = "",
+        notes: String = "",
+        isRecurring: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.start = start
+        self.end = end
+        self.allDay = allDay
+        self.location = location
+        self.notes = notes
+        self.isRecurring = isRecurring
+    }
+}
+
+public struct ICSImportResult: Identifiable, Hashable, Sendable {
+    public var id: UUID
+    public var fileName: String
+    public var calendarName: String?
+    public var events: [ICSImportEvent]
+
+    public init(
+        id: UUID = UUID(),
+        fileName: String,
+        calendarName: String? = nil,
+        events: [ICSImportEvent]
+    ) {
+        self.id = id
+        self.fileName = fileName
+        self.calendarName = calendarName
+        self.events = events
+    }
+}
+
+public enum ICSImportError: LocalizedError, Sendable {
+    case unreadableFile(String)
+    case noEvents(String)
+    case unsupportedFile
+
+    public var errorDescription: String? {
+        switch self {
+        case .unreadableFile(let name): "Couldn’t read “\(name)”."
+        case .noEvents(let name): "No importable events were found in “\(name)”."
+        case .unsupportedFile: "Only .ics calendar files can be imported."
+        }
+    }
+}
+
 // MARK: - RFC 5545 Parser
 
 public enum ICalParser {
@@ -947,6 +1021,157 @@ public enum ICalParser {
             return []
         }
         return [d]
+    }
+
+    // MARK: - Standalone .ics File Import
+
+    public static func isICSURL(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        return ["ics", "ical", "ifb", "icalendar"].contains(ext)
+    }
+
+    public static func parseImport(
+        from url: URL,
+        defaultTimeZone: TimeZone = .current
+    ) throws -> ICSImportResult {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let fileName = url.lastPathComponent.isEmpty ? "invite.ics" : url.lastPathComponent
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            throw ICSImportError.unreadableFile(fileName)
+        }
+        guard let text = decodeICSText(data) else {
+            throw ICSImportError.unreadableFile(fileName)
+        }
+        return parseImport(text, fileName: fileName, defaultTimeZone: defaultTimeZone)
+    }
+
+    public static func decodeICSText(_ data: Data) -> String? {
+        String(data: data, encoding: .utf8)
+            ?? String(data: data, encoding: .utf16)
+            ?? String(data: data, encoding: .isoLatin1)
+    }
+
+    public static func parseImport(
+        _ icsText: String,
+        fileName: String = "invite.ics",
+        defaultTimeZone: TimeZone = .current
+    ) -> ICSImportResult {
+        let lines = unfoldedLines(from: icsText)
+        var calName: String?
+        var altName: String?
+        var feedTZ: TimeZone?
+        var rawEvents: [RawEvent] = []
+        var current: RawEvent?
+        var stack: [String] = []
+
+        for line in lines {
+            guard let (propName, params, value) = parseProperty(line) else { continue }
+            if propName == "BEGIN" {
+                let comp = value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                stack.append(comp)
+                if comp == "VEVENT" { current = RawEvent() }
+                continue
+            }
+            if propName == "END" {
+                let ended = stack.popLast()
+                if ended == "VEVENT", let ev = current {
+                    rawEvents.append(ev)
+                    current = nil
+                }
+                continue
+            }
+
+            let active = stack.last
+            if active == "VCALENDAR" {
+                let unescaped = unescape(value).trimmingCharacters(in: .whitespacesAndNewlines)
+                switch propName {
+                case "X-WR-CALNAME":
+                    if !unescaped.isEmpty { calName = unescaped }
+                case "NAME":
+                    if !unescaped.isEmpty { altName = unescaped }
+                case "X-WR-TIMEZONE":
+                    if !unescaped.isEmpty { feedTZ = resolveTimeZone(unescaped) }
+                default:
+                    break
+                }
+                continue
+            }
+
+            // Strictly ignore VALARM/VTIMEZONE or any nested component inside VEVENT.
+            guard active == "VEVENT", current != nil else { continue }
+            let fallbackTZ = feedTZ ?? defaultTimeZone
+
+            switch propName {
+            case "UID":
+                current?.uid = unescape(value).trimmingCharacters(in: .whitespacesAndNewlines)
+            case "SUMMARY":
+                current?.summary = unescape(value)
+            case "DESCRIPTION":
+                current?.description = unescape(value)
+            case "LOCATION":
+                current?.location = unescape(value)
+            case "URL":
+                current?.url = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            case "X-GOOGLE-CONFERENCE":
+                current?.conferenceUrl = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            case "STATUS":
+                current?.status = value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            case "DTSTART":
+                current?.dtStart = parseDateValue(value, params: params, fallbackTZ: fallbackTZ)
+            case "DTEND":
+                current?.dtEnd = parseDateValue(value, params: params, fallbackTZ: fallbackTZ)
+            case "DURATION":
+                if let parsed = parseDuration(value) {
+                    current?.durationDays = parsed.days
+                    current?.durationSeconds = parsed.seconds
+                }
+            case "RRULE":
+                current?.rrule = parseRRule(value, fallbackTZ: fallbackTZ)
+            default:
+                break
+            }
+        }
+
+        var imported: [ICSImportEvent] = []
+        for (index, raw) in rawEvents.enumerated() {
+            guard raw.status != "CANCELLED", let dtStart = raw.dtStart else { continue }
+            let endDate = computeEndDate(
+                start: dtStart,
+                dtEnd: raw.dtEnd,
+                durationDays: raw.durationDays,
+                durationSeconds: raw.durationSeconds,
+                calendar: gregorian(dtStart.timeZone)
+            )
+            var notes = raw.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            for extra in [raw.url, raw.conferenceUrl] {
+                guard let trimmed = extra?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { continue }
+                if notes.isEmpty {
+                    notes = trimmed
+                } else if !notes.localizedCaseInsensitiveContains(trimmed) {
+                    notes += "\n\n\(trimmed)"
+                }
+            }
+            let title = raw.summary?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let location = raw.location?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let uid = raw.uid.isEmpty ? "\(fileName)-\(index)" : "\(raw.uid)-\(index)"
+            imported.append(ICSImportEvent(
+                id: uid,
+                title: (title?.isEmpty == false ? title! : "Untitled event"),
+                start: dtStart.date,
+                end: endDate,
+                allDay: dtStart.allDay,
+                location: location,
+                notes: notes,
+                isRecurring: raw.rrule != nil
+            ))
+        }
+
+        imported.sort { ($0.start, $0.title) < ($1.start, $1.title) }
+        return ICSImportResult(fileName: fileName, calendarName: calName ?? altName, events: imported)
     }
 }
 
