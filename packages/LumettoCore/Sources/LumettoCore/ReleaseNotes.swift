@@ -68,9 +68,24 @@ public struct ReleaseEntry: Identifiable, Hashable, Sendable {
 }
 
 public enum ReleaseNotes: Sendable {
-    public static let currentBuild: Int = 32
+    public static let currentBuild: Int = 33
 
     public static let entries: [ReleaseEntry] = [
+        ReleaseEntry(
+            id: "v1.1.2",
+            displayVersion: "1.1.2 (33)",
+            build: 33,
+            tag: "v1.1.2",
+            date: "2027-01-01",
+            headline: nil,
+            subtitle: nil,
+            highlights: [],
+            added: [],
+            fixed: [],
+            changed: [
+                "Import .ics calendar files by opening them on Mac, iOS, or iPad, or dragging and dropping onto Lumetto (with File > Import .ics File… on Mac)",
+            ]
+        ),
         ReleaseEntry(
             id: "v1.1.1",
             displayVersion: "1.1.1 (32)",
