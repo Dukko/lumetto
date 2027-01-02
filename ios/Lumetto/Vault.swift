@@ -312,6 +312,7 @@ struct VaultTab: View {
     @ObservedObject private var entitlements = EntitlementStore.shared
     @ObservedObject private var pins = PinBoard.shared
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.lumettoTheme) private var activeTheme
     @State private var query = ""
     @State private var scope = "all"
     @State private var root: VaultListing?
@@ -325,6 +326,7 @@ struct VaultTab: View {
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
+        let _ = activeTheme
         Group {
             if !entitlements.has(.vaultIntegration) {
                 NavigationStack {
@@ -415,8 +417,10 @@ struct VaultTab: View {
             } else {
                 let suggested = suggestions.filter { !pins.contains($0.note.relPath) }
                 if !suggested.isEmpty {
-                    Section("✨ Suggested") {
+                    Section {
                         ForEach(suggested) { suggestionRow($0, selectedNote: selectedNote).listRowBackground(Color.surface) }
+                    } header: {
+                        Label("Suggested", systemImage: "sparkles")
                     }
                 }
                 if !pins.notes.isEmpty {
@@ -557,6 +561,8 @@ struct NoteReader: View {
                                         }
                                         .labelStyle(.iconOnly)
                                         .font(.title3)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
                                     }
                                 }
                             }

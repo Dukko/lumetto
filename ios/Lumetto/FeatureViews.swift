@@ -223,6 +223,8 @@ struct TimeblockSection: View {
 struct SearchTab: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var mobile: Mobile
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.lumettoTheme) private var activeTheme
     @State private var query = ""
     @State private var scope: SearchScope = .all
     @State private var results = Store.UnifiedSearchResults()
@@ -232,6 +234,7 @@ struct SearchTab: View {
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
+        let _ = activeTheme
         NavigationStack {
             List {
                 if trimmed.isEmpty {
@@ -373,6 +376,9 @@ struct SearchTab: View {
                     }
                 }
             }
+            .frame(maxWidth: horizontalSizeClass == .regular ? 720 : .infinity)
+            .frame(maxWidth: .infinity)
+            .background(Color.canvas)
             .canvasBackground()
             .navigationTitle("Search")
             .searchable(text: $query, prompt: "Events, tasks, notes…")

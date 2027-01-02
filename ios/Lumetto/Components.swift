@@ -18,6 +18,7 @@ struct TaskCell: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var mobile: Mobile
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var sparkTick = 0
     @State private var pendingDone = false
     @State private var flashRow = false
@@ -55,7 +56,7 @@ struct TaskCell: View {
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(task.checked ? "Reopen \(task.title)" : "Complete \(task.title)")
-            Button { mobile.route = Route(task) } label: {
+            Button { mobile.openTask(task, regularWidth: horizontalSizeClass == .regular && mobile.page != .tasks) } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     GlyphTitle(title: task.title).strikethrough(task.done || pendingDone).lineLimit(2).multilineTextAlignment(.leading)
                     HStack(spacing: 6) {
@@ -140,7 +141,7 @@ struct AddButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "plus").font(.title2.weight(.semibold)).frame(width: 40, height: 40)
+            Image(systemName: "plus").font(.title2.weight(.semibold)).frame(width: 44, height: 44)
         }
         .buttonStyle(.glassProminent)
         .buttonBorderShape(.circle)
@@ -149,10 +150,80 @@ struct AddButton: View {
     }
 }
 
+/// Toolbar Quick Capture control replacing overlapping floating FAB buttons across Today, Week, and Tasks.
+struct CaptureToolbarButton: View {
+    var kind: CaptureKind = .quick
+    var day: Date? = nil
+    var showLabel: Bool = false
+    @EnvironmentObject var mobile: Mobile
+
+    var body: some View {
+        Button {
+            mobile.route = .capture(kind, day: day ?? mobile.day)
+        } label: {
+            if showLabel {
+                Label("New", systemImage: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.canvas)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.brass, in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            } else {
+                Image(systemName: "plus")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.brass)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("New item")
+        .accessibilityHint("Opens quick capture. Touch and hold for more types.")
+        .contextMenu {
+            Button("Quick Capture", systemImage: "sparkles") {
+                mobile.route = .capture(.quick, day: day ?? mobile.day)
+            }
+            Button("New Event", systemImage: "calendar.badge.plus") {
+                mobile.route = .capture(.event, day: day ?? mobile.day)
+            }
+            Button("New Reminder", systemImage: "checklist") {
+                mobile.route = .capture(.reminder, day: nil)
+            }
+            Button("New Trello Card", systemImage: "rectangle.stack.badge.plus") {
+                mobile.route = .capture(.card, day: nil)
+            }
+            Button("Out of Office", systemImage: "airplane") {
+                mobile.route = .capture(.ooo, day: day ?? mobile.day)
+            }
+        }
+    }
+}
+
+/// Explicit text badge fulfilling the Account Hue Rule on timeline tiles and inspectors.
+struct AccountBadgePill: View {
+    let event: Event
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let ink = event.badgeTextTint(dark: scheme == .dark)
+        Text(event.accountBadgeLabel)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(ink)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(event.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(event.tint.opacity(0.45), lineWidth: 0.75))
+    }
+}
+
 private struct ToastOverlay: ViewModifier {
     /// How far above the bottom edge, to clear what sits there.
     let lift: CGFloat
     @EnvironmentObject var store: Store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
@@ -175,10 +246,10 @@ private struct ToastOverlay: ViewModifier {
                 .glassEffect(.regular.interactive(), in: .capsule)
                 .padding(.horizontal)
                 .padding(.bottom, lift)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.snappy, value: store.toast?.id)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .snappy, value: store.toast?.id)
     }
 }
 
@@ -228,6 +299,9 @@ struct MoreMenu: View {
             }
             .disabled(store.isRefreshing)
             Divider()
+            Button("Got time?", systemImage: "hourglass") {
+                mobile.route = .gotTime
+            }
             Button(entitlements.has(.smartScheduling) ? "Organize my day" : "Organize my day (Pro)", systemImage: "wand.and.stars") {
                 mobile.route = .plan(.day(window: nil))
             }
@@ -351,7 +425,7 @@ struct DuoSplitContainer<Primary: View, Secondary: View>: View {
                     minRatio: minRatio,
                     maxRatio: maxRatio
                 )
-                .offset(x: leftWidth - 11)
+                .offset(x: leftWidth - 22)
             }
             .coordinateSpace(name: "duoSplit")
         }
@@ -382,7 +456,7 @@ struct DuoSplitContainer<Primary: View, Secondary: View>: View {
                 .fill(isDragging ? Color.brass : Color.muted.opacity(0.65))
                 .frame(width: isDragging ? 5 : 4, height: isDragging ? 44 : 36)
         }
-        .frame(width: 22)
+        .frame(width: 44)
         .frame(maxHeight: .infinity)
         .contentShape(Rectangle())
         .hoverEffect(.highlight)
@@ -646,9 +720,11 @@ struct EventResizeOverlay: View {
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(Color.canvas)
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 2.5)
+                        .padding(.vertical, 3)
                         .background(Color.brass, in: Capsule())
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
+                        .padding(.vertical, -10)
                 }
                 .buttonStyle(.plain)
             }
@@ -688,5 +764,687 @@ struct EventDurationMenu: View {
                           end.addingTimeInterval(TimeInterval(deltaMinutes * 60)))
         guard nextEnd != end else { return }
         Task { await store.move(event, start: start, end: nextEnd, verb: "Resized") }
+    }
+}
+
+// MARK: - Shared Task Controls & iPad Evening Study Desk Rails
+
+/// Dismissible strip showing active filters in TasksView and the iPad Tasks rail so filtered queues never hide state.
+struct ActiveTaskFilterChips: View {
+    @EnvironmentObject var store: Store
+
+    private var scopeLabel: String? {
+        guard store.scope != "all" else { return nil }
+        if store.scope.hasPrefix("rem:") {
+            let id = String(store.scope.dropFirst(4))
+            return store.lists.first(where: { $0.id == id })?.title ?? "Reminders list"
+        }
+        if store.scope.hasPrefix("board:") {
+            let id = String(store.scope.dropFirst(6))
+            return store.boards.first(where: { $0.id == id })?.name ?? "Trello board"
+        }
+        if store.scope.hasPrefix("list:") {
+            let id = String(store.scope.dropFirst(5))
+            for board in store.boards {
+                if let list = board.lists?.first(where: { $0.id == id }) {
+                    return "\(board.name) · \(list.name)"
+                }
+            }
+            return "Trello list"
+        }
+        return nil
+    }
+
+    var hasActiveFilters: Bool {
+        scopeLabel != nil || store.undatedOnly || store.showDone
+    }
+
+    private var activeCount: Int {
+        (scopeLabel != nil ? 1 : 0) + (store.undatedOnly ? 1 : 0) + (store.showDone ? 1 : 0)
+    }
+
+    var body: some View {
+        if hasActiveFilters {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if let label = scopeLabel {
+                        chip(label) { store.scope = "all" }
+                    }
+                    if store.undatedOnly {
+                        chip("Undated only") { store.undatedOnly = false }
+                    }
+                    if store.showDone {
+                        chip("Show done") { store.showDone = false }
+                    }
+                    if activeCount >= 2 {
+                        Button("Clear") {
+                            store.scope = "all"
+                            store.undatedOnly = false
+                            store.showDone = false
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.muted)
+                        .frame(minHeight: 44)
+                        .padding(.horizontal, 6)
+                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .frame(minHeight: 44)
+        }
+    }
+
+    private func chip(_ label: String, dismiss: @escaping () -> Void) -> some View {
+        Button(action: dismiss) {
+            HStack(spacing: 5) {
+                Text(label)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.bold))
+            }
+            .foregroundStyle(Color.brass)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.brass.opacity(0.14), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.brass.opacity(0.45), lineWidth: 0.75))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Remove filter \(label)")
+    }
+}
+
+/// Inline single-line task creator for TasksView and the iPad Tasks rail.
+struct InlineQuickAddRow: View {
+    @EnvironmentObject var store: Store
+    @State private var text = ""
+    @State private var dueToday = false
+    @State private var saving = false
+    @FocusState private var focused: Bool
+
+    private var createsCard: Bool {
+        store.railSource == .trello || store.scope.hasPrefix("board:") || store.scope.hasPrefix("list:")
+    }
+
+    private var canSubmit: Bool {
+        !saving && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: createsCard ? "rectangle.stack.badge.plus" : "plus.circle.fill")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.brass)
+                .frame(width: 22)
+
+            TextField(
+                createsCard ? "Add Trello card…" : "Add reminder…",
+                text: $text
+            )
+            .textFieldStyle(.plain)
+            .font(.subheadline)
+            .foregroundStyle(Color.parchment)
+            .submitLabel(.done)
+            .focused($focused)
+            .onSubmit(submit)
+
+            Button {
+                dueToday.toggle()
+            } label: {
+                Text(dueToday ? "Today" : "No date")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(dueToday ? Color.canvas : Color.muted)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(dueToday ? Color.brass : Color.canvas, in: Capsule())
+                    .overlay(Capsule().strokeBorder(dueToday ? Color.brass : Color.hairline, lineWidth: 0.75))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(dueToday ? "Due today. Tap to remove due date." : "No due date. Tap to set due today.")
+
+            if canSubmit {
+                Button(action: submit) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(Color.brass)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add task")
+            }
+        }
+        .padding(.horizontal, 12)
+        .background(Color.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(focused ? Color.brass.opacity(0.6) : Color.hairline, lineWidth: 0.75))
+        .disabled(saving)
+    }
+
+    private func submit() {
+        let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, !saving else { return }
+        saving = true
+        let due: Date? = dueToday ? Calendar.current.startOfDay(for: .now) : nil
+        Task {
+            defer { saving = false }
+            if createsCard {
+                let listID: String? = {
+                    if store.scope.hasPrefix("list:") { return String(store.scope.dropFirst(5)) }
+                    if store.scope.hasPrefix("board:") {
+                        let boardID = String(store.scope.dropFirst(6))
+                        return store.boards.first(where: { $0.id == boardID })?.lists?.first?.id
+                    }
+                    return store.defaultTrelloListID
+                }()
+                guard let listID else {
+                    store.show("Pick a Trello list first.", isError: true)
+                    return
+                }
+                var body: [String: Any] = ["name": title, "listId": listID]
+                if let due { body["due"] = due.ISO8601Format() }
+                if await store.write("POST", "/trello/cards", body, success: "Added “\(title)”") {
+                    text = ""
+                }
+            } else {
+                let listID: String? = store.scope.hasPrefix("rem:")
+                    ? String(store.scope.dropFirst(4))
+                    : NewItemDefaults.reminderList
+                if store.usingEventKit {
+                    if await store.createReminder(title: title, listId: listID, due: due, allDay: due != nil) {
+                        text = ""
+                    }
+                } else {
+                    var body: [String: Any] = ["title": title]
+                    if let listID, !listID.isEmpty { body["listId"] = listID }
+                    if let due { body["due"] = due.ISO8601Format() }
+                    if await store.write("POST", "/reminders", body, success: "Added “\(title)”") {
+                        text = ""
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Collapsible iPad left sidebar with interactive mini-month, source filters, and sync status.
+struct DeskLeftSidebar: View {
+    let visibleRange: ClosedRange<Date>
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var mobile: Mobile
+    @Environment(\.lumettoTheme) private var activeTheme
+    @State private var displayMonth = Date.now
+
+    var body: some View {
+        let _ = activeTheme
+        let cal = Calendar.current
+        let month = cal.dateInterval(of: .month, for: displayMonth)!
+        let lead = (cal.component(.weekday, from: month.start) - cal.firstWeekday + 7) % 7
+        let start = cal.date(byAdding: .day, value: -lead, to: month.start)!
+        let length = cal.range(of: .day, in: .month, for: displayMonth)!.count
+        let rows = (lead + length + 6) / 7
+        let symbols = cal.veryShortWeekdaySymbols
+
+        VStack(alignment: .leading, spacing: 16) {
+            // Mini-Month
+            VStack(spacing: 8) {
+                HStack {
+                    Text(displayMonth.formatted(.dateTime.month(.wide).year()))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.parchment)
+                    Spacer()
+                    Button {
+                        displayMonth = cal.date(byAdding: .month, value: -1, to: displayMonth) ?? displayMonth
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.muted)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Previous month")
+
+                    Button {
+                        displayMonth = cal.date(byAdding: .month, value: 1, to: displayMonth) ?? displayMonth
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.muted)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Next month")
+                }
+
+                HStack(spacing: 0) {
+                    ForEach(0..<7, id: \.self) { i in
+                        Text(symbols[(cal.firstWeekday - 1 + i) % 7])
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.muted)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+
+                VStack(spacing: 2) {
+                    ForEach(0..<rows, id: \.self) { week in
+                        HStack(spacing: 0) {
+                            ForEach(0..<7, id: \.self) { col in
+                                let date = cal.date(byAdding: .day, value: week * 7 + col, to: start)!
+                                let dayStart = cal.startOfDay(for: date)
+                                let inMonth = month.contains(date) && date < month.end
+                                let isToday = cal.isDateInToday(dayStart)
+                                let inRange = visibleRange.contains(dayStart)
+                                Button {
+                                    mobile.select(dayStart)
+                                    displayMonth = dayStart
+                                } label: {
+                                    Text(dayStart.formatted(.dateTime.day()))
+                                        .font(.caption2.weight(isToday || inRange ? .semibold : .regular))
+                                        .monospacedDigit()
+                                        .foregroundStyle(
+                                            isToday ? Color.canvas
+                                                : inMonth ? Color.parchment : Color.muted.opacity(0.45)
+                                        )
+                                        .frame(maxWidth: .infinity, minHeight: 28)
+                                        .background {
+                                            if isToday {
+                                                Circle().fill(Color.brass)
+                                            } else if inRange {
+                                                RoundedRectangle(cornerRadius: 6).fill(Color.surface)
+                                            }
+                                        }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Divider().overlay(Color.hairline)
+
+            // Sources
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("SOURCES")
+                        .font(.caption2.weight(.semibold))
+                        .tracking(0.8)
+                        .foregroundStyle(Color.muted)
+                        .padding(.horizontal, 4)
+
+                    if store.isLocalMode {
+                        ForEach(store.accountGroups) { group in
+                            let visible = !store.hiddenAccounts.contains(group.slug)
+                            let tint = group.calendars.first.map { store.color(account: $0.account, calendar: $0.id) } ?? .personal
+                            sourceButton(
+                                title: group.title,
+                                count: "\(group.calendars.count) cal\(group.calendars.count == 1 ? "" : "s")",
+                                tint: tint,
+                                active: visible
+                            ) {
+                                if visible { store.hiddenAccounts.insert(group.slug) } else { store.hiddenAccounts.remove(group.slug) }
+                            }
+                        }
+                    } else {
+                        sourceButton(
+                            title: "Work",
+                            count: "\(store.calendars.filter { $0.account == "work" }.count) cals",
+                            tint: .work,
+                            active: !store.hidden.contains(.work)
+                        ) { mobile.show(.work, store.hidden.contains(.work)) }
+
+                        sourceButton(
+                            title: "Personal",
+                            count: "\(store.calendars.filter { $0.account == "personal" }.count) cals",
+                            tint: .personal,
+                            active: !store.hidden.contains(.personal)
+                        ) { mobile.show(.personal, store.hidden.contains(.personal)) }
+
+                        if store.useICloud {
+                            sourceButton(
+                                title: "iCloud",
+                                count: "\(store.iCloudCalendars.count) cals",
+                                tint: .reminder,
+                                active: true
+                            ) {}
+                        }
+                    }
+
+                    Divider().overlay(Color.hairline).padding(.vertical, 4)
+
+                    let openRemCount = store.reminders.filter { $0.completed != true }.count
+                    sourceButton(
+                        title: "Reminders",
+                        count: "\(openRemCount) open",
+                        tint: .reminder,
+                        active: !store.hidden.contains(.reminders)
+                    ) { mobile.show(.reminders, store.hidden.contains(.reminders)) }
+
+                    let openBoardCount = store.shownBoards.count
+                    sourceButton(
+                        title: "Trello",
+                        count: "\(openBoardCount) board\(openBoardCount == 1 ? "" : "s")",
+                        tint: .brass,
+                        active: !store.hidden.contains(.trello)
+                    ) { mobile.show(.trello, store.hidden.contains(.trello)) }
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            // Sync status card
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(store.pending.isEmpty ? Color.personal : Color.brass)
+                        .frame(width: 7, height: 7)
+                    Text(store.pending.isEmpty ? (store.isLocalMode ? "iCloud Ready" : "Server Synced") : "\(store.pending.count) pending")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.parchment)
+                }
+                Text(store.isLocalMode ? "EventKit · Private CloudKit" : (API.credentials.server ?? "Self-hosted"))
+                    .font(.caption2)
+                    .foregroundStyle(Color.muted)
+                    .lineLimit(1)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.surface, in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.hairline, lineWidth: 0.75))
+        }
+        .padding(12)
+        .frame(maxHeight: .infinity)
+        .background(Color.canvas)
+        .onChange(of: mobile.day) { _, newDay in
+            if !Calendar.current.isDate(newDay, equalTo: displayMonth, toGranularity: .month) {
+                displayMonth = newDay
+            }
+        }
+    }
+
+    private func sourceButton(title: String, count: String, tint: Color, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(active ? tint : tint.opacity(0.25))
+                    .frame(width: 8, height: 8)
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(active ? Color.parchment : Color.muted)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(count)
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(Color.muted)
+            }
+            .padding(.horizontal, 8)
+            .frame(minHeight: 40)
+            .background(active ? Color.surface : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(active ? Color.hairline : Color.clear, lineWidth: 0.75))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+/// Shared iPad right rail offering inline Tasks (with quick-add & filter chips), Inspector, and AI Assistant.
+struct DeskRightRail: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var mobile: Mobile
+    @Environment(\.lumettoTheme) private var activeTheme
+    @State private var search = ""
+
+    var body: some View {
+        let _ = activeTheme
+        VStack(spacing: 0) {
+            Picker("Rail", selection: $mobile.rightRailMode) {
+                ForEach(RightRailMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color.surface)
+
+            Divider().overlay(Color.hairline)
+
+            switch mobile.rightRailMode {
+            case .tasks:
+                tasksContent
+            case .inspector:
+                inspectorContent
+            case .assistant:
+                AgentView()
+                    .background(Color.canvas)
+                    .onAppear { AgentModel.shared.day = mobile.day }
+            }
+        }
+        .background(Color.canvas)
+    }
+
+    private var tasksContent: some View {
+        let cal = Calendar.current
+        let day = mobile.day
+        let isToday = cal.isDateInToday(day)
+        let queue = store.queue(matching: search)
+        let overdue = isToday
+            ? queue.filter { !$0.done && $0.due.map { $0 < day } == true }.sorted { $0.due! > $1.due! }
+            : []
+        let dueOnDay = queue.filter {
+            guard let due = $0.due, store.showDone || !$0.done else { return false }
+            return cal.isDate(due, inSameDayAs: day)
+        }
+        let excludedIDs = Set(overdue.map(\.id) + dueOnDay.map(\.id))
+        let allUpNext = queue
+            .filter { !excludedIDs.contains($0.id) && (store.showDone || !$0.done) }
+            .sorted { lhs, rhs in
+                switch (lhs.due, rhs.due) {
+                case (let l?, let r?): return l < r
+                case (_?, nil): return true
+                case (nil, _?): return false
+                case (nil, nil): return lhs.title < rhs.title
+                }
+            }
+        let upNext = Array(allUpNext.prefix(18))
+
+        return VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                Picker("Source", selection: $store.railSource) {
+                    ForEach(RailSource.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+
+                InlineQuickAddRow()
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+
+            ActiveTaskFilterChips()
+
+            Divider().overlay(Color.hairline)
+
+            List {
+                if !overdue.isEmpty {
+                    Section {
+                        ForEach(overdue) { task in
+                            TaskCell(task: task)
+                                .opacity(store.lampFocus && !LampFocusWindow.contains(taskDue: task.due, allDay: task.allDay, done: task.done) ? 0.45 : 1)
+                        }
+                    } header: {
+                        HStack {
+                            Text("Overdue · \(overdue.count)")
+                            Spacer()
+                            let movable = overdue.filter(store.canReschedule)
+                            if !movable.isEmpty {
+                                Button("Move \(movable.count) to today") {
+                                    Task { await store.moveToToday(movable) }
+                                }
+                                .font(.caption)
+                            }
+                        }
+                    }
+                }
+                if !dueOnDay.isEmpty {
+                    Section(isToday ? "Due Today · \(dueOnDay.count)" : "\(day.formatted(.dateTime.weekday(.abbreviated).month().day())) · \(dueOnDay.count)") {
+                        ForEach(dueOnDay) { task in
+                            TaskCell(task: task)
+                                .opacity(store.lampFocus && !LampFocusWindow.contains(taskDue: task.due, allDay: task.allDay, done: task.done) ? 0.45 : 1)
+                        }
+                    }
+                }
+                if !upNext.isEmpty {
+                    Section("Up Next · \(allUpNext.count)") {
+                        ForEach(upNext) { task in
+                            TaskCell(task: task)
+                                .opacity(store.lampFocus && !LampFocusWindow.contains(taskDue: task.due, allDay: task.allDay, done: task.done) ? 0.45 : 1)
+                        }
+                        if allUpNext.count > 18 {
+                            Button("See all \(allUpNext.count) in Tasks") {
+                                mobile.page = .tasks
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Color.brass)
+                            .listRowBackground(Color.surface)
+                        }
+                    }
+                }
+            }
+            .canvasBackground()
+            .contentMargins(.bottom, 64, for: .scrollContent)
+            .refreshable {
+                await Task { await mobile.forceRefresh(showFeedback: true) }.value
+            }
+            .overlay {
+                if overdue.isEmpty && dueOnDay.isEmpty && upNext.isEmpty {
+                    AllClearLampView()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var inspectorContent: some View {
+        switch mobile.inspectorItem {
+        case .event(let event):
+            let current = store.find(event) ?? event
+            NavigationStack {
+                Form {
+                    EventDetailSections(event: current, onDismiss: { mobile.inspectorItem = nil })
+                }
+                .canvasBackground()
+                .toolbar {
+                    if !current.isReadOnly {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Edit") { mobile.route = .event(current) }
+                        }
+                    }
+                }
+            }
+            .id(current.key)
+        case .reminder(let reminder):
+            let current = store.allReminders.first(where: { $0.id == reminder.id }) ?? reminder
+            taskInspector(task: .reminder(current), notes: current.notes)
+        case .card(let card):
+            let current = store.allCards.first(where: { $0.id == card.id }) ?? card
+            taskInspector(task: .card(current), notes: current.desc)
+        case nil:
+            ContentUnavailableView(
+                "Select an item",
+                systemImage: "sidebar.right",
+                description: Text("Tap any event or task on your calendar to inspect and adjust it inline.")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.canvas)
+        }
+    }
+
+    private func taskInspector(task: TaskItem, notes: String?) -> some View {
+        let overdue = !task.done && task.due.map { Bucket.of($0) == .overdue } == true
+        return Form {
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(task.context)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(task.tint)
+                    Text(task.title)
+                        .font(.title3.weight(.bold))
+                        .strikethrough(task.done)
+                    if let due = task.dueLabel {
+                        Label(due, systemImage: "calendar")
+                            .font(.subheadline)
+                            .foregroundStyle(overdue ? Color.danger : .secondary)
+                    }
+                }
+                Button(task.checked ? "Reopen" : "Mark Complete",
+                       systemImage: task.checked ? "arrow.uturn.backward" : "checkmark.circle") {
+                    Task { await mobile.toggle(task) }
+                }
+                .frame(minHeight: 44)
+            }
+            if store.canReschedule(task) {
+                Section("Reschedule") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            rescheduleChip("Today", days: 0, task: task)
+                            rescheduleChip("Tomorrow", days: 1, task: task)
+                            rescheduleChip("Next week", days: 7, task: task)
+                        }
+                    }
+                }
+            }
+            if case .card(let card) = task, let checklists = card.checklists, !checklists.isEmpty {
+                ForEach(checklists) { list in
+                    Section(list.name ?? "Checklist") {
+                        ForEach(list.items ?? []) { item in
+                            Button { Task { await mobile.toggle(item, on: card) } } label: {
+                                Label {
+                                    Text(item.name ?? "").strikethrough(item.complete == true).foregroundStyle(Color.parchment)
+                                } icon: {
+                                    Image(systemName: item.complete == true ? "checkmark.square.fill" : "square")
+                                        .foregroundStyle(item.complete == true ? Color.personal : .brass)
+                                }
+                                .frame(minHeight: 44, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            if let notes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Section("Notes") {
+                    Text(notes).font(.callout).textSelection(.enabled)
+                }
+            }
+            Section {
+                Button("Open Full Editor", systemImage: "square.and.pencil") {
+                    mobile.route = Route(task)
+                }
+                if !task.done {
+                    Button("Find Time", systemImage: "calendar.badge.clock") {
+                        mobile.route = .findTime(task)
+                    }
+                }
+            }
+        }
+        .canvasBackground()
+    }
+
+    private func rescheduleChip(_ title: String, days: Int, task: TaskItem) -> some View {
+        Button(title) {
+            Task { await store.push(task, daysFromToday: days) }
+        }
+        .buttonStyle(.bordered)
+        .frame(minHeight: 44)
     }
 }

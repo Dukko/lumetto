@@ -5,12 +5,33 @@ struct TasksView: View {
     @EnvironmentObject var mobile: Mobile
     @ObservedObject private var entitlements = EntitlementStore.shared
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.lumettoTheme) private var activeTheme
     @State private var limit = 40
     @State private var search = ""
+    @State private var cachedKey = ""
+    @State private var cachedGrouped: [Bucket: [TaskItem]] = [:]
+    @State private var cachedUndated: [TaskItem] = []
+    @State private var cachedCount = 0
 
-    private var items: [TaskItem] { store.queue(matching: search) }
+    private var hasActiveFilters: Bool {
+        store.scope != "all" || store.undatedOnly || store.showDone
+    }
+
+    private var cacheKey: String {
+        "\(store.refreshCount)|\(store.railSource.rawValue)|\(store.scope)|\(store.undatedOnly)|\(store.showDone)|\(search)|\(store.reminders.count)|\(store.cards.count)"
+    }
+
+    private func rebuildSections() {
+        let all = store.queue(matching: search)
+        let dated = all.filter { $0.due != nil }.sorted { ($0.done ? 1 : 0, $0.due!) < ($1.done ? 1 : 0, $1.due!) }
+        cachedGrouped = Dictionary(grouping: dated) { Bucket.of($0.due!) }
+        cachedUndated = all.filter { $0.due == nil }.sorted { ($0.done ? 1 : 0, $0.title) < ($1.done ? 1 : 0, $1.title) }
+        cachedCount = all.count
+        cachedKey = cacheKey
+    }
 
     var body: some View {
+        let _ = activeTheme
         NavigationStack {
             Group {
                 if horizontalSizeClass == .regular {
@@ -23,14 +44,11 @@ struct TasksView: View {
                     taskListPane
                 }
             }
-            .overlay(alignment: .bottomTrailing) {
-                AddButton { mobile.route = .capture(.reminder, day: nil) }
-            }
             .navigationTitle("Tasks")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem {
-                    Menu("Filter", systemImage: "line.3.horizontal.decrease") {
+                    Menu {
                         Toggle("Show done", isOn: $store.showDone)
                         Toggle("Undated only", isOn: $store.undatedOnly)
                         Picker("List or board", selection: $store.scope) {
@@ -43,7 +61,13 @@ struct TasksView: View {
                                 }
                             }
                         }
+                    } label: {
+                        Image(systemName: hasActiveFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+                            .foregroundStyle(hasActiveFilters ? Color.brass : .primary)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
+                    .accessibilityLabel(hasActiveFilters ? "Filter, active" : "Filter")
                 }
                 ToolbarItem {
                     Button { mobile.route = .plan(.day(window: nil)) } label: {
@@ -51,22 +75,33 @@ struct TasksView: View {
                             Image(systemName: "wand.and.stars")
                             ProBadge(feature: .smartScheduling)
                         }
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Organize my day")
+                }
+                ToolbarItem {
+                    CaptureToolbarButton(kind: .reminder, day: nil)
                 }
                 ToolbarItem { MoreMenu() }
             }
         }
+        .onAppear { rebuildSections() }
+        .onChange(of: cacheKey) { _, _ in rebuildSections() }
         .sensoryFeedback(.success, trigger: mobile.ticks)
     }
 
     private var taskListPane: some View {
-        let all = items
-        let dated = all.filter { $0.due != nil }.sorted { ($0.done ? 1 : 0, $0.due!) < ($1.done ? 1 : 0, $1.due!) }
-        let grouped = Dictionary(grouping: dated) { Bucket.of($0.due!) }
-        let undated = all.filter { $0.due == nil }.sorted { ($0.done ? 1 : 0, $0.title) < ($1.done ? 1 : 0, $1.title) }
+        let grouped = cachedGrouped
+        let undated = cachedUndated
+        let allEmpty = cachedCount == 0
 
         return List {
+            Section {
+                InlineQuickAddRow()
+                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                    .listRowBackground(Color.clear)
+            }
             Notices()
             ForEach(store.undatedOnly ? [] : Bucket.allCases, id: \.self) { bucket in
                 let rows = grouped[bucket] ?? []
@@ -91,26 +126,31 @@ struct TasksView: View {
                     ForEach(undated.prefix(limit)) { TaskCell(task: $0) }
                     if undated.count > limit {
                         Button("Show more (\(undated.count - limit) remaining)") { limit += 60 }
+                            .frame(minHeight: 44)
                             .listRowBackground(Color.surface)
                     }
                 }
             }
         }
         .canvasBackground()
-        .contentMargins(.bottom, 80, for: .scrollContent)
+        .contentMargins(.bottom, 44, for: .scrollContent)
         .overlay {
             if !store.hasLoadedOnce && !store.usingEventKit && store.data.reminders == nil {
                 ProgressView("Loading tasks…")
-            } else if (store.undatedOnly ? undated.isEmpty : all.isEmpty) && (store.usingEventKit || store.data.reminders != nil) {
+            } else if (store.undatedOnly ? undated.isEmpty : allEmpty) && (store.usingEventKit || store.data.reminders != nil) {
                 ContentUnavailableView(store.undatedOnly ? "Nothing undated" : "Nothing to do", systemImage: "checkmark.circle")
             }
         }
         .safeAreaBar(edge: .top) {
-            Picker("Source", selection: $store.railSource) {
-                ForEach(RailSource.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            VStack(spacing: 4) {
+                Picker("Source", selection: $store.railSource) {
+                    ForEach(RailSource.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                ActiveTaskFilterChips()
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal).padding(.bottom, 8)
+            .padding(.bottom, 6)
         }
         .searchable(text: $search, prompt: "Filter tasks or cards")
         .refreshable {
@@ -189,19 +229,22 @@ private struct TasksSchedulePane: View {
                                 mobile.route = .event(event)
                             } label: {
                                 HStack(spacing: 10) {
-                                    Capsule()
+                                    Circle()
                                         .fill(event.tint)
-                                        .frame(width: 4, height: 32)
+                                        .frame(width: 8, height: 8)
                                     VStack(alignment: .leading, spacing: 2) {
                                         GlyphTitle(title: event.summary ?? "Untitled")
                                             .font(.subheadline.weight(.semibold))
                                             .foregroundStyle(Color.parchment)
                                             .lineLimit(1)
-                                        if let start = event.startDate, let end = event.endDate {
-                                            Text("\(start.clock) – \(end.clock)")
-                                                .font(.caption)
-                                                .monospacedDigit()
-                                                .foregroundStyle(Color.muted)
+                                        HStack(spacing: 6) {
+                                            if let start = event.startDate, let end = event.endDate {
+                                                Text("\(start.clock) – \(end.clock)")
+                                                    .font(.caption)
+                                                    .monospacedDigit()
+                                                    .foregroundStyle(Color.muted)
+                                            }
+                                            AccountBadgePill(event: event)
                                         }
                                     }
                                     Spacer(minLength: 0)

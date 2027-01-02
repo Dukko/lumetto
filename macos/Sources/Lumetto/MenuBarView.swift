@@ -13,7 +13,7 @@ struct MenuBarView: View {
 
     var body: some View {
         // The window may not have drawn yet.
-        Palette.current = theme.appPalette
+        ThemeStore.set(theme)
         return VStack(alignment: .leading, spacing: 10) {
             if store.needsSignIn {
                 Button("Sign in to Lumetto…", action: openApp)

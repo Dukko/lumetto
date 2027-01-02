@@ -97,7 +97,7 @@ struct ContentView: View {
     var body: some View {
         // Before any child draws. The .id below redraws them all when another theme is picked;
         // light and dark switch by themselves, leaving sheets and scrolling alone.
-        Palette.current = theme.appPalette
+        ThemeStore.set(theme)
         return NavigationSplitView(columnVisibility: Binding(
             get: { store.showSidebar ? .all : .detailOnly },
             set: { store.showSidebar = $0 != .detailOnly }

@@ -1,6 +1,19 @@
 import SwiftUI
 import WebKit
 
+enum RightRailMode: String, CaseIterable, Identifiable {
+    case tasks = "Tasks"
+    case inspector = "Inspector"
+    case assistant = "AI"
+    var id: String { rawValue }
+}
+
+enum InspectorItem: Equatable {
+    case event(Event)
+    case reminder(Reminder)
+    case card(Card)
+}
+
 /// Phone-only state on top of the `Store` shared with the Mac app: check-offs that show before the server answers, and what is on screen.
 @MainActor
 final class Mobile: ObservableObject {
@@ -9,6 +22,34 @@ final class Mobile: ObservableObject {
     @Published var day = Calendar.current.startOfDay(for: .now)
     /// Counts check-offs, to drive haptics.
     @Published var ticks = 0
+    @Published var inspectorItem: InspectorItem?
+    @Published var rightRailMode: RightRailMode = .tasks
+    @Published var showIpadRightRail: Bool = UserDefaults.standard.object(forKey: "ipadWeekRightRail") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showIpadRightRail, forKey: "ipadWeekRightRail") }
+    }
+
+    func openEvent(_ event: Event, regularWidth: Bool) {
+        if regularWidth {
+            inspectorItem = .event(event)
+            rightRailMode = .inspector
+            showIpadRightRail = true
+        } else {
+            route = .event(event)
+        }
+    }
+
+    func openTask(_ task: TaskItem, regularWidth: Bool) {
+        if regularWidth {
+            switch task {
+            case .reminder(let r): inspectorItem = .reminder(r)
+            case .card(let c): inspectorItem = .card(c)
+            }
+            rightRailMode = .inspector
+            showIpadRightRail = true
+        } else {
+            route = Route(task)
+        }
+    }
 
     private let store: Store
     // WebKit hands out the saved sign-in cookie reliably only once a web view exists.

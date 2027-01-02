@@ -104,13 +104,13 @@ struct DayGrid: View {
     @AppStorage("openHour") private var openHour = 7
     @AppStorage("allDayOpen") private var allDayOpen = false
     @AppStorage("dayHourHeight") private var storedHourHeight: Double = 56
-    @State private var overdueOpen = false
     @State private var expandedSlot: DayTaskCluster?
     @State private var pinchScale: CGFloat = 1
     @State private var hoverMinutes: Int? = nil
     @State private var snapHapticTick = 0
     @State private var resizeSession: EventResizeSession? = nil
     @Environment(\.openURL) private var openURL
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // Both grow with the text size; pinch-to-zoom adjusts hourHeight cleanly.
@@ -147,29 +147,19 @@ struct DayGrid: View {
 
         VStack(spacing: 0) {
             notices
-            if !overdue.isEmpty {
-                fold("Overdue", count(overdue.count, "task"), color: .danger, rows: overdue.count + 1, open: $overdueOpen) {
-                    let movable = overdue.filter(store.canReschedule)
-                    if !movable.isEmpty {
-                        Button("Move \(movable.count) to today", systemImage: "sun.max") {
-                            Task { await store.moveToToday(movable) }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .foregroundStyle(Color.brass)
-                    }
-                    ForEach(overdue) { task in row(task, showDate: true) }
-                }
+            if !overdue.isEmpty || !allDay.isEmpty || !above.isEmpty {
+                daySummaryStrip(overdue: overdue, allDay: allDay, above: above)
             }
-            if !allDay.isEmpty || !above.isEmpty { allDayList(allDay, above) }
             if store.lampFocus { LampFocusBanner() }
             ScrollViewReader { proxy in
                 ScrollView {
                     ZStack(alignment: .topLeading) {
                         VStack(spacing: 0) {
                             ForEach(first..<last, id: \.self) { hour in
+                                let hourDate = Calendar.current.date(bySettingHour: hour % 24, minute: 0, second: 0, of: day)!
+                                let hourLabel = hourDate.formatted(.dateTime.hour())
                                 HStack(alignment: .top, spacing: 0) {
-                                    Text(Calendar.current.date(bySettingHour: hour % 24, minute: 0, second: 0, of: day)!
-                                        .formatted(.dateTime.hour()))
+                                    Text(hourLabel)
                                         .font(.caption2).foregroundStyle(Color.muted)
                                         .frame(width: gutter)
                                     VStack(spacing: 0) {
@@ -182,10 +172,14 @@ struct DayGrid: View {
                                 .onTapGesture {
                                     if resizeSession != nil { resizeSession = nil }
                                 }
-                                // Press and hold an empty slot to add an event there.
                                 .onLongPressGesture {
                                     guard resizeSession == nil else { return }
-                                    mobile.route = .newEvent(Calendar.current.date(bySettingHour: hour % 24, minute: 0, second: 0, of: day)!)
+                                    mobile.route = .newEvent(hourDate)
+                                }
+                                .accessibilityElement()
+                                .accessibilityLabel("\(hourLabel) empty slot")
+                                .accessibilityAction(named: "New event at \(hourLabel)") {
+                                    mobile.route = .newEvent(hourDate)
                                 }
                                 .id(hour)
                             }
@@ -337,71 +331,109 @@ struct DayGrid: View {
 
     private func count(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
 
-    /// One line until tapped, then a list.
-    private func fold<Rows: View>(_ title: String, _ summary: String, color: Color, rows: Int, open: Binding<Bool>,
-                                  dimHeader: Bool = false, @ViewBuilder content: () -> Rows) -> some View {
-        VStack(spacing: 0) {
-            Button { withAnimation(.snappy) { open.wrappedValue.toggle() } } label: {
+    /// Unified collapsible summary strip replacing stacked Overdue and All-day bars to reclaim ~90pt on iPhone.
+    private func daySummaryStrip(overdue: [TaskItem], allDay: [Event], above: [TaskItem]) -> some View {
+        let parts = [
+            overdue.isEmpty ? nil : "\(overdue.count) overdue",
+            allDay.isEmpty ? nil : count(allDay.count, "all-day"),
+            above.isEmpty ? nil : count(above.count, "task"),
+        ].compactMap { $0 }.joined(separator: " · ")
+        let hasLitTask = (overdue + above).contains {
+            LampFocusWindow.contains(taskDue: $0.due, allDay: $0.allDay, done: $0.done)
+        }
+        let totalRows = (overdue.isEmpty ? 0 : overdue.count + 1) + allDay.count + above.count
+
+        return VStack(spacing: 0) {
+            Button {
+                if reduceMotion { allDayOpen.toggle() } else { withAnimation(.snappy) { allDayOpen.toggle() } }
+            } label: {
                 HStack(spacing: 8) {
-                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(color)
-                    Text(summary).font(.subheadline).foregroundStyle(.secondary)
+                    if !overdue.isEmpty {
+                        Circle().fill(Color.danger).frame(width: 8, height: 8)
+                    } else {
+                        Image(systemName: "calendar.badge.clock")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.muted)
+                    }
+                    Text(parts)
+                        .font(.subheadline.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(!overdue.isEmpty ? Color.danger : Color.parchment)
+                        .lineLimit(1)
                     Spacer()
                     Image(systemName: "chevron.down")
-                        .rotationEffect(.degrees(open.wrappedValue ? 180 : 0))
+                        .font(.caption.weight(.semibold))
+                        .rotationEffect(.degrees(allDayOpen ? 180 : 0))
                         .foregroundStyle(.secondary)
                 }
-                .opacity(dimHeader ? 0.5 : 1)
+                .opacity(store.lampFocus && !hasLitTask ? 0.5 : 1)
                 .padding(.horizontal)
-                .frame(height: 44)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(Color.parchment)
-            .accessibilityValue(open.wrappedValue ? "Expanded" : "Collapsed")
-            if open.wrappedValue {
+            .accessibilityValue(allDayOpen ? "Expanded" : "Collapsed")
+
+            if allDayOpen {
                 ScrollView {
-                    VStack(spacing: 0) { content() }
-                        .font(.subheadline)
-                        .foregroundStyle(Color.parchment)
-                        .padding(.horizontal)
+                    VStack(alignment: .leading, spacing: 0) {
+                        if !overdue.isEmpty {
+                            let movable = overdue.filter(store.canReschedule)
+                            HStack {
+                                Text("OVERDUE")
+                                    .font(.caption2.weight(.semibold))
+                                    .tracking(0.6)
+                                    .foregroundStyle(Color.danger)
+                                Spacer()
+                                if !movable.isEmpty {
+                                    Button("Move \(movable.count) to today") {
+                                        Task { await store.moveToToday(movable) }
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.brass)
+                                    .frame(minHeight: 44)
+                                }
+                            }
+                            ForEach(overdue) { task in row(task, showDate: true) }
+                        }
+                        if !allDay.isEmpty || !above.isEmpty {
+                            if !overdue.isEmpty { Divider().overlay(Color.hairline).padding(.vertical, 4) }
+                            ForEach(allDay, id: \.key) { event in
+                                Button {
+                                    mobile.openEvent(event, regularWidth: horizontalSizeClass == .regular)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        if event.copies != nil {
+                                            ColorTabs(event: event).frame(width: 24)
+                                        } else {
+                                            Circle().fill(event.tint).frame(width: 8, height: 8).frame(width: 18)
+                                        }
+                                        if event.isHiddenPreview == true { Image(systemName: "eye.slash") }
+                                        GlyphTitle(title: event.summary ?? "Untitled").lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        AccountBadgePill(event: event)
+                                    }
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                                    .inviteStyle(event)
+                                    .opacity(store.lampFocus ? 0.36 : (event.isHiddenPreview == true ? 0.45 : 1))
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu { CopyButtons(event: event); HideButtons(event: event) }
+                            }
+                            ForEach(above) { task in row(task) }
+                        }
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(Color.parchment)
+                    .padding(.horizontal)
+                    .padding(.bottom, 6)
                 }
-                // A few rows, then it scrolls, so the hours stay on screen.
-                .frame(height: min(CGFloat(rows), 4.5) * 44)
+                .frame(height: min(CGFloat(max(1, totalRows)) * 44, 220))
             }
             Divider().overlay(Color.hairline)
         }
         .background(Color.surface)
-    }
-
-    /// All-day events and tasks without a time.
-    private func allDayList(_ events: [Event], _ tasks: [TaskItem]) -> some View {
-        let summary = [events.isEmpty ? nil : count(events.count, "event"),
-                       tasks.isEmpty ? nil : count(tasks.count, "task")]
-            .compactMap { $0 }.joined(separator: ", ")
-        let hasLitTask = tasks.contains { LampFocusWindow.contains(taskDue: $0.due, allDay: $0.allDay, done: $0.done) }
-        return fold("All day", summary, color: .parchment, rows: events.count + tasks.count, open: $allDayOpen, dimHeader: store.lampFocus && !hasLitTask) {
-            ForEach(events, id: \.key) { event in
-                Button { mobile.route = .event(event) } label: {
-                    HStack(spacing: 8) {
-                        Group {
-                            if event.copies != nil { ColorTabs(event: event) }
-                            else { Capsule().fill(event.tint).frame(width: 4, height: 22) }
-                        }
-                        .frame(width: 32)
-                        if event.isHiddenPreview == true { Image(systemName: "eye.slash") }
-                        GlyphTitle(title: event.summary ?? "Untitled").lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(height: 44)
-                    .contentShape(Rectangle())
-                    .inviteStyle(event)
-                    .opacity(store.lampFocus ? 0.36 : (event.isHiddenPreview == true ? 0.45 : 1))
-                }
-                .buttonStyle(.plain)
-                .contextMenu { CopyButtons(event: event); HideButtons(event: event) }
-            }
-            ForEach(tasks) { task in row(task) }
-        }
     }
 
     /// A task in one of the folded lists. Hold a card to move its date.
@@ -467,7 +499,7 @@ struct DayGrid: View {
     private func chip(_ task: TaskItem) -> some View {
         HStack(spacing: 5) {
             TimelineCheckButton(task: task)
-            Button { mobile.route = Route(task) } label: {
+            Button { mobile.openTask(task, regularWidth: horizontalSizeClass == .regular) } label: {
                 GlyphTitle(title: task.title).strikethrough(task.done).lineLimit(1)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -560,7 +592,8 @@ struct DayGrid: View {
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(Color.brass)
                                 .padding(.leading, 8)
-                                .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
+                                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -626,7 +659,7 @@ struct DayGrid: View {
         let showJoinText = joinURL != nil && height >= 34
         let baseButton = Button {
             resizeSession = nil
-            mobile.route = .event(event)
+            mobile.openEvent(event, regularWidth: horizontalSizeClass == .regular)
         } label: {
             HStack(alignment: .top, spacing: 5) {
                 if event.copies == nil {
@@ -635,14 +668,14 @@ struct DayGrid: View {
                 } else if height <= 34 {
                     ColorTabs(event: event)
                 }
-                VStack(alignment: .leading, spacing: 1) {
-                    if event.copies != nil || event.isHiddenPreview == true {
-                        // Beside the title there is no width to spare, so they sit on their own line when tall.
-                        if height > 34 {
-                            HStack(spacing: 3) {
-                                if event.copies != nil { ColorTabs(event: event) }
-                                if event.isHiddenPreview == true { Image(systemName: "eye.slash").font(.caption2) }
+                VStack(alignment: .leading, spacing: 2) {
+                    if height >= 46 || event.copies != nil || event.isHiddenPreview == true {
+                        HStack(spacing: 4) {
+                            if height >= 46 && tileWidth >= 100 {
+                                AccountBadgePill(event: event)
                             }
+                            if event.copies != nil && height > 34 { ColorTabs(event: event) }
+                            if event.isHiddenPreview == true && height > 34 { Image(systemName: "eye.slash").font(.caption2) }
                         }
                     }
                     GlyphTitle(title: event.summary ?? "Untitled").font(.caption.weight(.semibold)).lineLimit(height > 40 ? 2 : 1)
@@ -651,7 +684,7 @@ struct DayGrid: View {
                     }
                 }
                 if joinURL != nil {
-                    Spacer(minLength: showJoinText ? 54 : 26)
+                    Spacer(minLength: showJoinText ? 54 : 36)
                 } else {
                     Spacer(minLength: 0)
                 }
@@ -720,18 +753,20 @@ struct DayGrid: View {
             if let url = joinURL, !isResizing {
                 Button { openURL(url) } label: {
                     HStack(spacing: 3) {
-                        Image(systemName: "video.fill").font(.system(size: 10, weight: .semibold))
+                        Image(systemName: "video.fill").font(.caption2.weight(.semibold))
                         if showJoinText {
                             Text("Join").font(.caption2.weight(.semibold))
                         }
                     }
                     .foregroundStyle(Color.canvas)
-                    .padding(.horizontal, showJoinText ? 7 : 6)
-                    .padding(.vertical, showJoinText ? 4 : 3)
+                    .padding(.horizontal, showJoinText ? 8 : 6)
+                    .padding(.vertical, 4)
                     .background(Color.brass, in: Capsule())
+                    .padding(4)
+                    .frame(minWidth: 44, minHeight: 44, alignment: height >= 34 ? .topTrailing : .trailing)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(4)
                 .accessibilityLabel(event.meetingJoinLabel)
             }
         }

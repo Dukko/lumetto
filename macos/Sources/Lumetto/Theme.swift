@@ -5,21 +5,63 @@ import AppKit
 import UIKit
 #endif
 
+/// Thread-safe holder for the active app theme so dynamic colors resolve without tearing down view trees.
+enum ThemeStore {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var _theme: AppTheme = .dark
+
+    static var current: AppTheme {
+        lock.lock()
+        defer { lock.unlock() }
+        return _theme
+    }
+
+    static func set(_ theme: AppTheme) {
+        lock.lock()
+        _theme = theme
+        lock.unlock()
+        Palette.current = theme.appPalette
+    }
+}
+
+private struct LumettoThemeKey: EnvironmentKey {
+    static let defaultValue: AppTheme = .dark
+}
+
+extension EnvironmentValues {
+    var lumettoTheme: AppTheme {
+        get { self[LumettoThemeKey.self] }
+        set { self[LumettoThemeKey.self] = newValue }
+    }
+}
+
 extension Color {
     init(hex: UInt32) {
         self.init(.sRGB, red: Double(hex >> 16 & 0xff) / 255, green: Double(hex >> 8 & 0xff) / 255, blue: Double(hex & 0xff) / 255)
     }
+
+    private static func dynamic(_ keyPath: KeyPath<Palette, Color>) -> Color {
+        #if os(iOS) && !WIDGET
+        Color(uiColor: UIColor { traits in
+            let dark = traits.userInterfaceStyle == .dark
+            return UIColor(ThemeStore.current.palette(dark: dark)[keyPath: keyPath])
+        })
+        #else
+        Palette.current[keyPath: keyPath]
+        #endif
+    }
+
     // The content colors of the current theme. Bars and sidebars are left to Liquid Glass.
-    static var brass: Color { Palette.current.brass }
-    static var canvas: Color { Palette.current.canvas }
-    static var surface: Color { Palette.current.surface }
-    static var hairline: Color { Palette.current.hairline }
-    static var parchment: Color { Palette.current.parchment }
-    static var muted: Color { Palette.current.muted }
-    static var work: Color { Palette.current.work }
-    static var personal: Color { Palette.current.personal }
-    static var reminder: Color { Palette.current.reminder }
-    static var danger: Color { Palette.current.danger }
+    static var brass: Color { dynamic(\.brass) }
+    static var canvas: Color { dynamic(\.canvas) }
+    static var surface: Color { dynamic(\.surface) }
+    static var hairline: Color { dynamic(\.hairline) }
+    static var parchment: Color { dynamic(\.parchment) }
+    static var muted: Color { dynamic(\.muted) }
+    static var work: Color { dynamic(\.work) }
+    static var personal: Color { dynamic(\.personal) }
+    static var reminder: Color { dynamic(\.reminder) }
+    static var danger: Color { dynamic(\.danger) }
 
     /// A color that follows the system's light or dark by itself, so nothing has to be rebuilt.
     static func either(dark: Color, light: Color) -> Color {
@@ -96,12 +138,62 @@ extension Color {
 }
 
 extension Event {
+    /// Short explicit text label fulfilling the Account Hue Rule on timeline cards and badges.
+    var accountBadgeLabel: String {
+        if isOOO { return "OOO" }
+        if let title = summary, title.localizedCaseInsensitiveContains("focus time") { return "Focus" }
+        switch account {
+        case "work": return "Work"
+        case "personal": return "Personal"
+        case "icloud": return "iCloud"
+        default:
+            if let cal = calendarName?.trimmingCharacters(in: .whitespacesAndNewlines), !cal.isEmpty {
+                return cal.count <= 10 ? cal : accountWord
+            }
+            return accountWord
+        }
+    }
+
+    var resolvedHex: String? {
+        if isOOO { return nil }
+        let key = "\(account ?? "personal")/\(calendarId ?? "primary")"
+        return SourceColors.chosen[key] ?? color ?? SourceColors.original[key]
+    }
+
     var tint: Color {
         if isOOO { return .work }
-        let key = "\(account ?? "personal")/\(calendarId ?? "primary")"
-        return Color(hexString: SourceColors.chosen[key]) ?? Color(hexString: color)
-            ?? Color(hexString: SourceColors.original[key]) ?? (account == "work" ? .work : .personal)
+        if let raw = resolvedHex {
+            #if os(iOS) && !WIDGET
+            return Color(uiColor: UIColor { traits in
+                let dark = traits.userInterfaceStyle == .dark
+                let adjusted = ColorContrast.adjustedHex(raw, onDark: dark, minContrast: 3.2)
+                return UIColor(Color(hexString: adjusted) ?? (self.account == "work" ? ThemeStore.current.palette(dark: dark).work : ThemeStore.current.palette(dark: dark).personal))
+            })
+            #else
+            let adjusted = ColorContrast.adjustedHex(raw, onDark: ThemeStore.current != .paper, minContrast: 3.2)
+            if let c = Color(hexString: adjusted) { return c }
+            #endif
+        }
+        return account == "work" ? .work : .personal
     }
+
+    func badgeTextTint(dark: Bool) -> Color {
+        let fallbackHex: String = {
+            if isOOO { return dark ? "#c76565" : "#b04848" }
+            if (summary ?? "").localizedCaseInsensitiveContains("focus time") {
+                return dark ? (ThemeStore.current == .midnight ? "#7aa2f7" : "#d49a3a") : "#96620f"
+            }
+            switch account {
+            case "work": return dark ? "#c76565" : "#b04848"
+            case "icloud": return dark ? "#6f9fcf" : "#3d72a8"
+            default: return dark ? "#6ba07d" : "#3f7a55"
+            }
+        }()
+        let sourceHex = resolvedHex ?? fallbackHex
+        let inkHex = ColorContrast.badgeTextHex(from: sourceHex, onDark: dark)
+        return Color(hexString: inkHex) ?? tint
+    }
+
     /// A meeting on several calendars has no one color: its tabs show them all.
     var blockTint: Color { copies == nil ? tint : .gray }
 }

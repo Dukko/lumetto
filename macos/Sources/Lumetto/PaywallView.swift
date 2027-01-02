@@ -11,8 +11,8 @@ struct ProBadge: View {
     var body: some View {
         if !entitlements.has(feature) {
             Text("PRO")
-                .font(.system(size: 9, weight: .bold, design: .rounded))
-                .tracking(0.6)
+                .font(.caption2.weight(.bold))
+                .tracking(0.5)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 2)
                 .foregroundStyle(Color.canvas)

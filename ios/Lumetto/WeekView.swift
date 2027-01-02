@@ -1,13 +1,17 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// Three days side by side on an hour grid, or the week as an agenda list. Seven columns are too
-/// narrow on a phone to hold a title.
+/// Multi-day schedule grid (1/3/5/7/List on iPad, merged 3D/List on iPhone) with drag-to-schedule
+/// and inline iPad side rails.
 struct WeekView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var mobile: Mobile
     @Environment(\.openURL) private var openURL
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.lumettoTheme) private var activeTheme
     @AppStorage("weekSpan") private var storedSpan = 3
+    @AppStorage("ipadWeekSpan") private var ipadSpan = 5
+    @AppStorage("ipadWeekSidebar") private var showIpadSidebar = true
     @AppStorage("firstHour") private var firstHour = 6
     @AppStorage("lastHour") private var lastHour = 23
     @AppStorage("openHour") private var openHour = 7
@@ -20,29 +24,44 @@ struct WeekView: View {
     @State private var showingDatePicker = false
     @State private var resizeSession: EventResizeSession? = nil
     @State private var resizeHapticTick = 0
+    @State private var hoverDay: Date? = nil
+    @State private var hoverMinutes: Int? = nil
+    @State private var snapHapticTick = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum WeekMode: Int {
+        case oneDay = 1
         case threeDay = 3
+        case fiveDay = 5
         case fullWeek = 70
         case agenda = 7
     }
 
-    private var storedMode: WeekMode { WeekMode(rawValue: storedSpan) ?? .threeDay }
+    private var isRegular: Bool { horizontalSizeClass == .regular }
     private var effectiveMode: WeekMode {
-        (storedMode == .fullWeek && horizontalSizeClass != .regular) ? .threeDay : storedMode
+        if isRegular {
+            return WeekMode(rawValue: ipadSpan) ?? .fiveDay
+        }
+        return WeekMode(rawValue: storedSpan) == .agenda ? .agenda : .threeDay
     }
-    private var spanDays: Int { effectiveMode == .threeDay ? 3 : 7 }
+    private var spanDays: Int {
+        switch effectiveMode {
+        case .oneDay: 1
+        case .threeDay: 3
+        case .fiveDay: 5
+        case .fullWeek, .agenda: 7
+        }
+    }
     private var compactSpanBinding: Binding<Int> {
         Binding(
-            get: { effectiveMode.rawValue },
+            get: { effectiveMode == .agenda ? WeekMode.agenda.rawValue : WeekMode.threeDay.rawValue },
             set: { storedSpan = $0 }
         )
     }
 
-    // Scales cleanly with Dynamic Type while keeping the rail slim and 3 columns roomy.
+    // Scales cleanly with Dynamic Type while keeping the rail slim and multi-day columns roomy.
     @ScaledMetric(relativeTo: .caption) private var typeScaleRef: CGFloat = 10
-    @ScaledMetric(relativeTo: .caption2) private var gutter: CGFloat = 30
+    @ScaledMetric(relativeTo: .caption2) private var gutter: CGFloat = 34
     @ScaledMetric(relativeTo: .caption) private var timeWidth: CGFloat = 58
     @ScaledMetric(relativeTo: .callout) private var todayBadgeSize: CGFloat = 32
 
@@ -56,11 +75,19 @@ struct WeekView: View {
         return base * max(0.85, min(1.35, typeScaleRef / 10))
     }
 
-    /// Three days start at the chosen one; seven are its calendar week.
+    /// Three or five days start at the chosen day; seven are its calendar week.
     private var days: [Date] {
         let cal = Calendar.current
         let start = spanDays == 7 ? cal.dateInterval(of: .weekOfYear, for: mobile.day)!.start : mobile.day
         return (0..<spanDays).map { cal.date(byAdding: .day, value: $0, to: start)! }
+    }
+
+    private var visibleRange: ClosedRange<Date> {
+        let cal = Calendar.current
+        let list = days
+        let first = cal.startOfDay(for: list.first ?? mobile.day)
+        let last = cal.startOfDay(for: list.last ?? first)
+        return first...max(first, last)
     }
 
     private struct ReminderCluster: Identifiable {
@@ -92,59 +119,191 @@ struct WeekView: View {
         var id: Date { day }
     }
 
+    private func bookedSummary(_ columns: [Column]) -> String? {
+        var seen = Set<String>()
+        var totalMins = 0
+        for col in columns {
+            for block in col.weekBlocks {
+                guard case .event(let ev) = block.item,
+                      !ev.isDeclined, !ev.isOOO, ev.isHiddenPreview != true,
+                      seen.insert(ev.key).inserted else { continue }
+                totalMins += max(0, block.end - block.start)
+            }
+        }
+        guard totalMins > 0 else { return nil }
+        return "\(EventResizeMath.durationLabel(minutes: totalMins)) booked"
+    }
+
     var body: some View {
+        let _ = activeTheme
         let tasks = store.tasksByDay
         let columns = days.map { column($0, tasks[$0] ?? []) }
         let weekBlocks = columns.flatMap(\.weekBlocks)
         let first = min(firstHour, weekBlocks.map { $0.start / 60 }.min() ?? firstHour)
         let last = max(lastHour, first + 1, weekBlocks.map { ($0.end + 59) / 60 }.max() ?? lastHour)
         let showsToday = days.contains { Calendar.current.isDateInToday($0) }
+        let capacityText = isRegular ? bookedSummary(columns) : nil
 
         NavigationStack {
-            VStack(spacing: 0) {
-                dateRangeBar(showsToday: showsToday)
-                weekNotices
-                if effectiveMode == .agenda {
-                    Divider().overlay(Color.hairline)
-                    agenda(columns)
+            Group {
+                if isRegular {
+                    HStack(spacing: 0) {
+                        if showIpadSidebar {
+                            DeskLeftSidebar(visibleRange: visibleRange)
+                                .frame(width: 218)
+                            Divider().overlay(Color.hairline)
+                        }
+                        if mobile.showIpadRightRail {
+                            DuoSplitContainer(storageKey: "splitRatio.week", primaryRatio: 0.72, minPaneWidth: 260) {
+                                centerPane(columns, first: first, last: last, showsToday: showsToday)
+                            } secondary: {
+                                DeskRightRail()
+                            }
+                        } else {
+                            centerPane(columns, first: first, last: last, showsToday: showsToday)
+                        }
+                    }
                 } else {
-                    header(columns)
-                    Divider().overlay(Color.hairline)
-                    dayColumnsGrid(columns, first: first, last: last, showsToday: showsToday)
+                    centerPane(columns, first: first, last: last, showsToday: showsToday)
                 }
             }
             .background(Color.canvas)
-            .overlay(alignment: .bottomTrailing) {
-                AddButton { mobile.route = .capture(.quick, day: mobile.day) }
-            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !showsToday {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Today") {
-                            withAnimation(.snappy) { mobile.select(.now) }
+                ToolbarItem(placement: .topBarLeading) {
+                    HStack(spacing: 6) {
+                        if isRegular {
+                            Button {
+                                let toggle = { showIpadSidebar.toggle() }
+                                if reduceMotion { toggle() } else { withAnimation(.snappy, toggle) }
+                            } label: {
+                                Image(systemName: "sidebar.left")
+                                    .foregroundStyle(showIpadSidebar ? Color.brass : .primary)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel(showIpadSidebar ? "Hide sidebar" : "Show sidebar")
                         }
-                        .fontWeight(.medium)
+
+                        Button {
+                            showingDatePicker = true
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(title)
+                                    .font(isRegular ? .headline : .subheadline.weight(.semibold))
+                                    .foregroundStyle(Color.parchment)
+                                    .lineLimit(1)
+                                    .contentTransition(.numericText())
+                                Image(systemName: "chevron.down")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Color.muted)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens date picker")
+                        .popover(isPresented: $showingDatePicker) {
+                            DatePicker(
+                                "Jump to date",
+                                selection: Binding(
+                                    get: { mobile.day },
+                                    set: {
+                                        mobile.select($0)
+                                        showingDatePicker = false
+                                    }
+                                ),
+                                displayedComponents: .date
+                            )
+                            .datePickerStyle(.graphical)
+                            .padding()
+                            .frame(minWidth: 320)
+                            .presentationCompactAdaptation(.popover)
+                        }
+
+                        if !showsToday {
+                            Button("Today") {
+                                if reduceMotion { mobile.select(.now) } else { withAnimation(.snappy) { mobile.select(.now) } }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.brass)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(Color.brass.opacity(0.14), in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                        }
+
+                        if let capacityText {
+                            Text(capacityText)
+                                .font(.caption2.weight(.medium))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.muted)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.surface, in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color.hairline, lineWidth: 0.75))
+                                .lineLimit(1)
+                        }
                     }
                 }
+
                 ToolbarItem(placement: .principal) {
-                    if horizontalSizeClass == .regular {
-                        Picker("View", selection: $storedSpan) {
-                            Text("3 Days").tag(WeekMode.threeDay.rawValue)
-                            Text("7 Days").tag(WeekMode.fullWeek.rawValue)
-                            Text("Agenda").tag(WeekMode.agenda.rawValue)
+                    if isRegular {
+                        Picker("View", selection: $ipadSpan) {
+                            Text("1").tag(WeekMode.oneDay.rawValue)
+                            Text("3").tag(WeekMode.threeDay.rawValue)
+                            Text("5").tag(WeekMode.fiveDay.rawValue)
+                            Text("7").tag(WeekMode.fullWeek.rawValue)
+                            Text("List").tag(WeekMode.agenda.rawValue)
                         }
                         .pickerStyle(.segmented)
-                        .frame(width: 244)
                     } else {
                         Picker("View", selection: compactSpanBinding) {
-                            Text("3 Days").tag(WeekMode.threeDay.rawValue)
-                            Text("Agenda").tag(WeekMode.agenda.rawValue)
+                            Text("3D").tag(WeekMode.threeDay.rawValue)
+                            Text("List").tag(WeekMode.agenda.rawValue)
                         }
                         .pickerStyle(.segmented)
-                        .frame(width: 176)
                     }
                 }
+
+                if isRegular {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            let apply = {
+                                store.toggleLampFocus()
+                                if store.lampFocus && !showsToday { mobile.select(.now) }
+                            }
+                            if reduceMotion { apply() } else { withAnimation(.snappy, apply) }
+                        } label: {
+                            Image(systemName: store.lampFocus ? "lamp.desk.fill" : "lamp.desk")
+                                .foregroundStyle(store.lampFocus ? Color.brass : .primary)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Lamp Focus")
+                        .accessibilityValue(store.lampFocus ? "On, next 3 hours" : "Off")
+                    }
+
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            let toggle = { mobile.showIpadRightRail.toggle() }
+                            if reduceMotion { toggle() } else { withAnimation(.snappy, toggle) }
+                        } label: {
+                            Image(systemName: "sidebar.right")
+                                .foregroundStyle(mobile.showIpadRightRail ? Color.brass : .primary)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(mobile.showIpadRightRail ? "Hide right rail" : "Show right rail")
+                    }
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    CaptureToolbarButton(day: mobile.day, showLabel: isRegular)
+                }
+
                 ToolbarItem(placement: .topBarTrailing) { MoreMenu() }
             }
         }
@@ -152,81 +311,27 @@ struct WeekView: View {
             reminderClusterSheet(cluster)
         }
         .sensoryFeedback(.selection, trigger: storedSpan)
+        .sensoryFeedback(.selection, trigger: ipadSpan)
         .sensoryFeedback(.selection, trigger: mobile.day)
+        .sensoryFeedback(.selection, trigger: snapHapticTick)
         .sensoryFeedback(.impact(weight: .light), trigger: longPressTick)
         .sensoryFeedback(.impact(flexibility: .rigid), trigger: zoomBoundTick)
         .sensoryFeedback(.selection, trigger: resizeHapticTick)
     }
 
-    // MARK: - Top Range Bar & Notices
-
-    private func dateRangeBar(showsToday: Bool) -> some View {
-        HStack(spacing: 4) {
-            Button {
-                showingDatePicker = true
-            } label: {
-                HStack(spacing: 4) {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.parchment)
-                        .contentTransition(.numericText())
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.muted)
-                }
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
+    private func centerPane(_ columns: [Column], first: Int, last: Int, showsToday: Bool) -> some View {
+        VStack(spacing: 0) {
+            weekNotices
+            if store.lampFocus && showsToday { LampFocusBanner() }
+            if effectiveMode == .agenda {
+                Divider().overlay(Color.hairline)
+                agenda(columns)
+            } else {
+                header(columns)
+                Divider().overlay(Color.hairline)
+                dayColumnsGrid(columns, first: first, last: last, showsToday: showsToday)
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens date picker")
-            .popover(isPresented: $showingDatePicker) {
-                DatePicker(
-                    "Jump to date",
-                    selection: Binding(
-                        get: { mobile.day },
-                        set: {
-                            mobile.select($0)
-                            showingDatePicker = false
-                        }
-                    ),
-                    displayedComponents: .date
-                )
-                .datePickerStyle(.graphical)
-                .padding()
-                .frame(minWidth: 320)
-                .presentationCompactAdaptation(.popover)
-            }
-            Spacer(minLength: 8)
-            Button {
-                withAnimation(.snappy) { mobile.step(days: -spanDays) }
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color.muted)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.vertical, -6)
-            .accessibilityLabel(spanDays == 7 ? "Previous week" : "Previous 3 days")
-
-            Button {
-                withAnimation(.snappy) { mobile.step(days: spanDays) }
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color.muted)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.vertical, -6)
-            .accessibilityLabel(spanDays == 7 ? "Next week" : "Next 3 days")
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 6)
-        .padding(.vertical, 2)
-        .background(Color.surface)
     }
 
     @ViewBuilder private var weekNotices: some View {
@@ -476,7 +581,7 @@ struct WeekView: View {
 
                 if hasOverflow {
                     Button {
-                        withAnimation(.snappy) { allDayOpen.toggle() }
+                        if reduceMotion { allDayOpen.toggle() } else { withAnimation(.snappy) { allDayOpen.toggle() } }
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "chevron.down")
@@ -486,7 +591,7 @@ struct WeekView: View {
                                 .font(.caption2.weight(.medium))
                         }
                         .foregroundStyle(Color.muted)
-                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -564,7 +669,7 @@ struct WeekView: View {
     private func allDayEventPill(_ event: Event, showGlyph: Bool) -> some View {
         let tint = event.blockTint
         let title = event.summary ?? "Untitled"
-        return Button { mobile.route = .event(event) } label: {
+        return Button { mobile.openEvent(event, regularWidth: isRegular) } label: {
             HStack(spacing: 4) {
                 Group {
                     if showGlyph {
@@ -585,8 +690,8 @@ struct WeekView: View {
                 }
             }
             .padding(.horizontal, 5)
-            .padding(.vertical, 3)
-            .frame(maxWidth: .infinity, minHeight: 21, alignment: .leading)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
             .background(tint.opacity(0.22), in: .rect(cornerRadius: 5))
             .overlay {
                 RoundedRectangle(cornerRadius: 5)
@@ -602,7 +707,7 @@ struct WeekView: View {
 
     private func allDayTaskPill(_ task: TaskItem) -> some View {
         let tint = task.tint
-        return Button { mobile.route = Route(task) } label: {
+        return Button { mobile.openTask(task, regularWidth: isRegular) } label: {
             HStack(spacing: 4) {
                 Circle()
                     .strokeBorder(tint, lineWidth: 1.5)
@@ -615,8 +720,8 @@ struct WeekView: View {
                     .allowsTightening(true)
             }
             .padding(.horizontal, 5)
-            .padding(.vertical, 3)
-            .frame(maxWidth: .infinity, minHeight: 21, alignment: .leading)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
             .background(tint.opacity(0.18), in: .rect(cornerRadius: 5))
             .overlay {
                 RoundedRectangle(cornerRadius: 5)
@@ -652,9 +757,12 @@ struct WeekView: View {
                 Color.surface.opacity(0.28)
             }
 
-            // Hour & adaptive sub-hour gridlines + long-press to create.
+            // Hour & adaptive sub-hour gridlines + long-press to create + VoiceOver slot action.
             VStack(spacing: 0) {
                 ForEach(first..<last, id: \.self) { hour in
+                    let slot = Calendar.current.date(bySettingHour: hour % 24, minute: 0, second: 0, of: column.day)!
+                    let hourLabel = slot.formatted(.dateTime.hour())
+                    let dayLabel = column.day.formatted(.dateTime.weekday(.short).day())
                     Color.clear
                         .frame(height: hourHeight)
                         .overlay(alignment: .top) {
@@ -685,7 +793,11 @@ struct WeekView: View {
                         .onLongPressGesture {
                             guard resizeSession == nil else { return }
                             longPressTick += 1
-                            let slot = Calendar.current.date(bySettingHour: hour % 24, minute: 0, second: 0, of: column.day)!
+                            mobile.route = .newEvent(slot)
+                        }
+                        .accessibilityElement()
+                        .accessibilityLabel("\(dayLabel), \(hourLabel) empty slot")
+                        .accessibilityAction(named: "New event at \(hourLabel)") {
                             mobile.route = .newEvent(slot)
                         }
                 }
@@ -716,6 +828,49 @@ struct WeekView: View {
                 }
             }
 
+            // Drag landing shadow preview when scheduling a task or dragging an event across columns.
+            if let hDay = hoverDay, Calendar.current.isDate(hDay, inSameDayAs: column.day), let mins = hoverMinutes {
+                let cal = Calendar.current
+                let slotStart = cal.date(bySettingHour: mins / 60 % 24, minute: mins % 60, second: 0, of: column.day) ?? column.day
+                if let ev = store.draggingEvent {
+                    let dur = (ev.startDate != nil && ev.endDate != nil) ? max(20, Int((ev.endDate!.timeIntervalSince(ev.startDate!) / 60).rounded())) : 60
+                    let slotEnd = slotStart.addingTimeInterval(Double(dur * 60))
+                    DropLandingShadow(
+                        tint: ev.tint,
+                        timeLabel: "\(slotStart.clock) – \(slotEnd.clock)",
+                        title: ev.summary,
+                        isTask: false,
+                        flipPillBelow: mins <= first * 60 + 15
+                    )
+                    .frame(height: max(28, CGFloat(dur) / 60 * hourHeight - 2))
+                    .padding(.horizontal, 2)
+                    .offset(y: CGFloat(mins - first * 60) / 60 * hourHeight)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.11), value: mins)
+                } else {
+                    let task = store.draggingTask
+                    let isCard: Bool = {
+                        if case .card = task { return true }
+                        return task == nil
+                    }()
+                    DropLandingShadow(
+                        tint: task?.tint ?? .brass,
+                        timeLabel: slotStart.clock,
+                        title: task?.title,
+                        isTask: true,
+                        isCard: isCard,
+                        flipPillBelow: mins <= first * 60 + 15
+                    )
+                    .frame(height: max(28, 30.0 / 60 * hourHeight - 2))
+                    .padding(.horizontal, 2)
+                    .offset(y: CGFloat(mins - first * 60) / 60 * hourHeight)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.11), value: mins)
+                }
+            }
+
+            if isToday {
+                LampBeamOverlay(day: column.day, firstHour: first, lastHour: last, hourHeight: hourHeight, active: store.lampFocus)
+            }
+
             // Live current-time indicator line with leading dot on Today's column.
             if isToday {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -742,6 +897,19 @@ struct WeekView: View {
         .overlay(alignment: .leading) {
             Color.hairline.opacity(0.8).frame(width: 0.75)
         }
+        .onDrop(
+            of: [.utf8PlainText],
+            delegate: WeekColumnDropDelegate(
+                day: column.day,
+                firstHour: first,
+                lastHour: last,
+                hourHeight: hourHeight,
+                store: store,
+                hoverDay: $hoverDay,
+                hoverMinutes: $hoverMinutes,
+                snapHapticTick: $snapHapticTick
+            )
+        )
     }
 
     @ViewBuilder
@@ -804,9 +972,12 @@ struct WeekView: View {
 
         let baseTile = Button {
             resizeSession = nil
-            mobile.route = .event(event)
+            mobile.openEvent(event, regularWidth: isRegular)
         } label: {
-            VStack(alignment: .leading, spacing: 1.5) {
+            VStack(alignment: .leading, spacing: 2) {
+                if height >= 54 && !narrow && !denseColumn && tileWidth >= 88 {
+                    AccountBadgePill(event: event)
+                }
                 HStack(alignment: .top, spacing: 3) {
                     Group {
                         if narrow || denseColumn {
@@ -823,10 +994,10 @@ struct WeekView: View {
                     if joinURL != nil && !showJoinPill {
                         Spacer(minLength: 2)
                         Image(systemName: "video.fill")
-                            .font(.system(size: 8, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(Color.brass)
                     } else if showJoinPill {
-                        Spacer(minLength: showJoinText ? 44 : 22)
+                        Spacer(minLength: showJoinText ? 44 : 26)
                     }
                 }
 
@@ -870,6 +1041,12 @@ struct WeekView: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens event details")
         .clipShape(.rect(cornerRadius: 7))
+        .onDrag {
+            guard !event.isReadOnly, !isResizing else { return NSItemProvider() }
+            store.draggingTask = nil
+            store.draggingEvent = event
+            return NSItemProvider(object: "event:\(event.account ?? "personal"):\(event.id)" as NSString)
+        }
         .contextMenu { eventContextMenu(event, resizeDay: day, startMinutes: startMinutes, endMinutes: endMinutes) }
 
         let withResizeAction = Group {
@@ -890,19 +1067,21 @@ struct WeekView: View {
             }
             if let url = joinURL, showJoinPill, !isResizing {
                 Button { openURL(url) } label: {
-                    HStack(spacing: 2.5) {
-                        Image(systemName: "video.fill").font(.system(size: 8.5, weight: .semibold))
+                    HStack(spacing: 3) {
+                        Image(systemName: "video.fill").font(.caption2.weight(.semibold))
                         if showJoinText {
-                            Text("Join").font(.system(size: 10, weight: .semibold))
+                            Text("Join").font(.caption2.weight(.semibold))
                         }
                     }
                     .foregroundStyle(Color.canvas)
-                    .padding(.horizontal, showJoinText ? 6 : 5)
+                    .padding(.horizontal, showJoinText ? 7 : 6)
                     .padding(.vertical, 3)
                     .background(Color.brass, in: Capsule())
+                    .padding(3)
+                    .frame(minWidth: 44, minHeight: 44, alignment: .topTrailing)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(3)
                 .accessibilityLabel(event.meetingJoinLabel)
             }
         }
@@ -1167,7 +1346,7 @@ struct WeekView: View {
             }
             .foregroundStyle(today ? Color.brass : Color.parchment)
             .padding(.horizontal)
-            .frame(minHeight: 38)
+            .frame(minHeight: 44)
             .background(Color.surface)
             .overlay(alignment: .bottom) { Color.hairline.opacity(0.6).frame(height: 0.5) }
             .contentShape(Rectangle())
@@ -1181,7 +1360,7 @@ struct WeekView: View {
         let timed = column.blocks.sorted { ($0.start, $0.end) < ($1.start, $1.end) }
         if column.allDay.isEmpty && column.above.isEmpty && timed.isEmpty {
             Text("Nothing scheduled").font(.footnote).foregroundStyle(Color.muted)
-                .padding(.horizontal).frame(minHeight: 36)
+                .padding(.horizontal).frame(minHeight: 44)
         }
         ForEach(column.allDay, id: \.key) { eventRow($0, time: "All day") }
         ForEach(column.above) { taskRow($0, time: "") }
@@ -1351,5 +1530,86 @@ private extension View {
             .allowsHitTesting(false)
         }
         .opacity(event.isHiddenPreview == true ? 0.45 : 1)
+    }
+}
+
+/// Live 15-minute-snapped drop target delegate for dragging tasks or events across WeekView columns.
+private struct WeekColumnDropDelegate: DropDelegate {
+    let day: Date
+    let firstHour: Int
+    let lastHour: Int
+    let hourHeight: CGFloat
+    let store: Store
+    @Binding var hoverDay: Date?
+    @Binding var hoverMinutes: Int?
+    @Binding var snapHapticTick: Int
+
+    private func snappedMinutes(_ y: CGFloat) -> Int {
+        let raw = Double(firstHour * 60) + Double(y / max(1, hourHeight)) * 60
+        let rounded = Int((raw / 15).rounded()) * 15
+        return max(firstHour * 60, min(max(firstHour * 60, lastHour * 60 - 15), rounded))
+    }
+
+    func validateDrop(info: DropInfo) -> Bool {
+        info.hasItemsConforming(to: [.utf8PlainText])
+    }
+
+    func dropEntered(info: DropInfo) {
+        updateHover(info.location.y)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        updateHover(info.location.y)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        if let hDay = hoverDay, Calendar.current.isDate(hDay, inSameDayAs: day) {
+            hoverDay = nil
+            hoverMinutes = nil
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let mins = snappedMinutes(info.location.y)
+        hoverDay = nil
+        hoverMinutes = nil
+        let draggedEvent = store.draggingEvent
+        store.draggingEvent = nil
+        store.draggingTask = nil
+        guard let provider = info.itemProviders(for: [.utf8PlainText]).first else { return false }
+        let targetStore = store
+        let targetDay = day
+        let cal = Calendar.current
+        let targetDate = cal.date(bySettingHour: mins / 60 % 24, minute: mins % 60, second: 0, of: targetDay) ?? targetDay
+        provider.loadDataRepresentation(forTypeIdentifier: UTType.utf8PlainText.identifier) { data, _ in
+            guard let data, let id = String(data: data, encoding: .utf8), !id.isEmpty else { return }
+            Task { @MainActor in
+                if id.hasPrefix("event:") {
+                    let ev = draggedEvent ?? targetStore.events.first {
+                        "event:\($0.account ?? "personal"):\($0.id)" == id
+                    }
+                    guard let ev, !ev.isReadOnly, let oldStart = ev.startDate, let oldEnd = ev.endDate else { return }
+                    let dur = max(15 * 60, oldEnd.timeIntervalSince(oldStart))
+                    let targetEnd = targetDate.addingTimeInterval(dur)
+                    if abs(targetDate.timeIntervalSince(oldStart)) >= 60 {
+                        await targetStore.move(ev, start: targetDate, end: targetEnd)
+                    }
+                } else {
+                    targetStore.drop(id, at: targetDate, timed: true)
+                }
+            }
+        }
+        return true
+    }
+
+    private func updateHover(_ y: CGFloat) {
+        let mins = snappedMinutes(y)
+        let sameDay = hoverDay.map { Calendar.current.isDate($0, inSameDayAs: day) } ?? false
+        if !sameDay || hoverMinutes != mins {
+            hoverDay = day
+            hoverMinutes = mins
+            snapHapticTick += 1
+        }
     }
 }

@@ -56,6 +56,20 @@ struct LumettoApp: App {
                 Button("Vault Tab") { mobile.page = .vault }.keyboardShortcut("4", modifiers: [.command])
                 Button("Search") { mobile.page = .search }.keyboardShortcut("k", modifiers: [.command])
                 Divider()
+                Button(store.lampFocus ? "Turn Off Lamp Focus" : "Lamp Focus") {
+                    withAnimation(.snappy) {
+                        store.toggleLampFocus()
+                        if store.lampFocus && !Calendar.current.isDateInToday(mobile.day) {
+                            mobile.page = .today
+                            mobile.select(.now)
+                        }
+                    }
+                }
+                .keyboardShortcut("l", modifiers: [.command])
+                Button("Got Time?…") { mobile.route = .gotTime }.keyboardShortcut("g", modifiers: [.command, .shift])
+                Button("Assistant") { mobile.route = .agent }.keyboardShortcut("j", modifiers: [.command])
+                Button("Settings…") { mobile.route = .settings }.keyboardShortcut(",", modifiers: [.command])
+                Divider()
                 Button("Refresh") {
                     Task { await store.forceRefresh(showFeedback: true) }
                 }
@@ -159,13 +173,12 @@ struct RootView: View {
     private var toastLift: CGFloat {
         if horizontalSizeClass == .regular { return hasNext ? 76 : 28 }
         if verticalSizeClass == .compact { return 72 }
-        return 130
+        return hasNext ? 132 : 78
     }
 
     var body: some View {
-        // Before any child draws. The .id below redraws them all when another theme is picked;
-        // light and dark switch by themselves, leaving sheets and scrolling alone.
-        Palette.current = theme.appPalette
+        // Update thread-safe ThemeStore before drawing; dynamic UIColor resolves changes in place without .id(theme) teardown.
+        ThemeStore.set(theme)
         return Group {
             if readyToLaunch {
                 mainTabs
@@ -176,7 +189,7 @@ struct RootView: View {
                 }
             }
         }
-        .id(theme)
+        .environment(\.lumettoTheme, theme)
         .sheet(item: $entitlements.paywallFeature) { feature in
             PaywallSheet(highlightedFeature: feature)
         }
@@ -408,24 +421,30 @@ struct NextUp: View {
             let now = context.date
             if let event = store.nextMeeting(after: now), let start = event.startDate, let end = event.endDate {
                 HStack(spacing: 10) {
-                    Capsule().fill(event.tint).frame(width: 4, height: 28)
-                    Button { mobile.route = .event(event) } label: {
-                        VStack(alignment: .leading, spacing: 0) {
+                    Circle().fill(event.tint).frame(width: 9, height: 9)
+                    Button { mobile.openEvent(event, regularWidth: false) } label: {
+                        VStack(alignment: .leading, spacing: 1) {
                             GlyphTitle(title: event.summary ?? "Untitled").font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Text(start <= now ? "Now · until \(end.clock)" : "\(start.clock) · in \(countdown(start.timeIntervalSince(now)))")
-                                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                            Text(start <= now ? "Now · until \(end.clock) · \(event.accountBadgeLabel)" : "\(start.clock) · in \(countdown(start.timeIntervalSince(now))) · \(event.accountBadgeLabel)")
+                                .font(.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     if let url = event.meetingURL {
                         Button { openURL(url) } label: {
                             Label(event.meetingShortJoinLabel, systemImage: "video.fill")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 32)
+                                .background(Color.brass, in: Capsule())
+                                .foregroundStyle(Color.canvas)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.brass)
-                        .controlSize(.small)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(event.meetingJoinLabel)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -434,9 +453,8 @@ struct NextUp: View {
                     .font(.subheadline).foregroundStyle(.secondary)
             }
         }
-        // The glass alone lets the list behind show through the words.
+        // Native translucent Liquid Glass surface so scrolled hours softly show beneath NextUp.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.surface)
     }
 
     private func countdown(_ seconds: TimeInterval) -> String {

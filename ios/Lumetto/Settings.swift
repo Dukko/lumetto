@@ -36,8 +36,10 @@ struct SettingsSheet: View {
     @State private var confirmSignOut = false
     @State private var showingOnboarding = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.lumettoTheme) private var activeTheme
 
     var body: some View {
+        let _ = activeTheme
         NavigationStack {
             Form {
                 Section("Appearance") {
@@ -167,7 +169,6 @@ struct SettingsSheet: View {
             }
             // An open sheet doesn't pick up the new accent from the view under it.
             .tint(theme.palette(dark: scheme == .dark).brass)
-            .id(theme)  // the menu rows keep their first accent otherwise
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(role: .close) { dismiss() } } }
@@ -342,6 +343,7 @@ private struct CalendarChoices: View {
                 } label: {
                     Image(systemName: "plus")
                 }
+                .accessibilityLabel("Add calendar")
             }
         }
         .sheet(item: $activeSheet) { sheet in
@@ -475,6 +477,8 @@ private struct CalendarChoices: View {
                         } label: {
                             Image(systemName: "info.circle")
                                 .foregroundStyle(.secondary)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                         .accessibilityLabel("Edit \(cal.name)")

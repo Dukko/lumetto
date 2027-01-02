@@ -7,7 +7,7 @@ struct CaptureSheet: View {
     @Environment(\.dismiss) private var dismiss
     @SwiftUI.FocusState private var focused: Bool
     @StateObject private var model: CaptureModel
-    @State private var detent = PresentationDetent.medium
+    @State private var detent = PresentationDetent.large
     @State private var asking = false
 
     /// Something typed or dictated, or items waiting to be confirmed.
@@ -30,25 +30,61 @@ struct CaptureSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Picker("Type", selection: $model.kind) {
-                    ForEach(CaptureKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(CaptureKind.allCases, id: \.self) { kind in
+                                let selected = model.kind == kind
+                                Button {
+                                    model.kind = kind
+                                    model.switched(to: kind)
+                                    detent = .large
+                                } label: {
+                                    Text(kind.rawValue)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(selected ? Color.canvas : Color.parchment)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .background(selected ? Color.brass : Color.surface, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(selected ? Color.brass : Color.hairline, lineWidth: 0.75))
+                                        .frame(minHeight: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
                 }
-                .pickerStyle(.segmented).labelsHidden()
                 .listRowBackground(Color.clear)
-                .onChange(of: model.kind) { _, new in model.switched(to: new) }
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 switch model.kind {
                 case .quick:
                     Section {
                         TextField("Dentist Tuesday at 3, remind me the day before", text: $model.line, axis: .vertical)
                             .lineLimit(1...4)
                             .focused($focused)
-                            .onChange(of: model.line) { model.lineChanged() }
+                            .onChange(of: model.line) {
+                                model.lineChanged()
+                                if !model.line.isEmpty { detent = .large }
+                            }
                             .task(id: model.line) { if !model.smart { await model.readBack() } }
                     } footer: {
                         if model.review.isEmpty {
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 6) {
                                 if !model.preview.isEmpty {
-                                    Text(model.preview)
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "sparkles")
+                                            .foregroundStyle(Color.brass)
+                                        Text(model.preview)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(Color.parchment)
+                                    }
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color.surface, in: RoundedRectangle(cornerRadius: 9))
+                                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.brass.opacity(0.45), lineWidth: 0.75))
                                 } else if model.smart {
                                     Text("Type or dictate several things at once. You can check them before anything is saved.")
                                 }

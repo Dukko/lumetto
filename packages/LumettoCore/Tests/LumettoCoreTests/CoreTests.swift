@@ -1096,3 +1096,33 @@ final class CarPlayCoreTests: XCTestCase {
         XCTAssertLessThan(abs(frac.timeIntervalSince(whole)), 0.2)
     }
 }
+
+final class ColorContrastTests: XCTestCase {
+    func testDarkNavyLiftedOnDarkSurface() throws {
+        let input = "#0e1526"
+        let adjusted = ColorContrast.adjustedHex(input, onDark: true, minContrast: 3.2)
+        XCTAssertNotEqual(adjusted, input)
+        let ratio = try XCTUnwrap(ColorContrast.contrastRatio(between: adjusted, and: ColorContrast.darkSurfaceHex))
+        XCTAssertGreaterThanOrEqual(ratio, 3.2)
+    }
+
+    func testBrightYellowDeepenedOnPaperSurface() throws {
+        let input = "#f7eb63"
+        let adjusted = ColorContrast.adjustedHex(input, onDark: false, minContrast: 3.2)
+        XCTAssertNotEqual(adjusted, input)
+        let ratio = try XCTUnwrap(ColorContrast.contrastRatio(between: adjusted, and: ColorContrast.lightSurfaceHex))
+        XCTAssertGreaterThanOrEqual(ratio, 3.2)
+    }
+
+    func testAccessibleColorsRemainUnchanged() {
+        XCTAssertEqual(ColorContrast.adjustedHex("#d49a3a", onDark: true, minContrast: 3.2), "#d49a3a")
+        XCTAssertEqual(ColorContrast.adjustedHex("#96620f", onDark: false, minContrast: 3.2), "#96620f")
+    }
+
+    func testBadgeTextReachesAA() throws {
+        let darkInk = ColorContrast.badgeTextHex(from: "#c76565", onDark: true)
+        let lightInk = ColorContrast.badgeTextHex(from: "#6ba07d", onDark: false)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(ColorContrast.contrastRatio(between: darkInk, and: ColorContrast.darkSurfaceHex)), 4.5)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(ColorContrast.contrastRatio(between: lightInk, and: ColorContrast.lightSurfaceHex)), 4.5)
+    }
+}
